@@ -7,6 +7,13 @@ full history is in git. Versions follow the tags in the repository.
 ## Unreleased
 
 ### Added
+- Frame-matched 3D (`<Prop>_prop_3d.csv`) and per-camera 2D (`<Camera>_<Prop>_prop_2d.csv`) physical-prop
+  tracking CSV exports for wheels, ladders (clicked steps + generated rungs), belts, and balls in
+  `File → Export Changes…` and the `Exports` tab, `Edit → Pick Prop Tracking Features…` (plus inline
+  `Export Changes` access) for undoable feature/output subset selection, optional derived kinematic
+  channels (`turn_deg`, `angular_velocity_deg_s`, `rim_speed`, `travel`, `speed`, `quat_w/qx/qy/qz`,
+  `angular_speed_deg_s`) with one-click live timeline plotting, and direct 1-to-1 frame-matched CSV
+  re-import through `3D Tracking (EKS)` and `Tracking Data (2D/3D)` (D-256).
 - Registered `3D reprojection skeleton` overlay (`tracking.reprojection_skeleton`) with live 3D
   skeleton connectivity, independent raw/reprojected marker and skeleton layer toggles, solo-white vs
   dual pastel sky-blue skeleton comparison rendering (keeping body-part marker colours synced with the

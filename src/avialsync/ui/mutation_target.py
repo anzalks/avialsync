@@ -398,6 +398,10 @@ class WindowMutationTarget:
         with self.replaying():
             self._window.reprojection_selection.apply_snapshot(selection)
 
+    def set_prop_tracking_selection(self, selection: dict[str, Any]) -> None:
+        with self.replaying():
+            self._window.prop_tracking_selection.apply_snapshot(selection)
+
     def apply_sync(
         self, source_id: str, offset: float, drift_ms_per_hour: float, evidence: Any
     ) -> None:

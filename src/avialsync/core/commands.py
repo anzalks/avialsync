@@ -55,6 +55,7 @@ __all__ = [
     "RemoveSourceCommand",
     "ReorderVideosCommand",
     "SetReprojectionMarkersCommand",
+    "SetPropTrackingSelectionCommand",
     "ResetSessionCommand",
 ]
 
@@ -882,6 +883,22 @@ class SetReprojectionMarkersCommand:
 
     def revert(self, target: MutationTarget) -> None:
         target.set_reprojection_markers(self.before)
+
+
+@dataclasses.dataclass
+class SetPropTrackingSelectionCommand:
+    """Change per-prop 3D/2D tracking features, export targets, and derived channels."""
+
+    before: dict[str, Any]
+    after: dict[str, Any]
+    command_id: str = "prop.tracking_selection"
+    label: str = "Select prop tracking features"
+
+    def apply(self, target: MutationTarget) -> None:
+        target.set_prop_tracking_selection(self.after)
+
+    def revert(self, target: MutationTarget) -> None:
+        target.set_prop_tracking_selection(self.before)
 
 
 @dataclasses.dataclass

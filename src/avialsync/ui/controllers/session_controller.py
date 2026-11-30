@@ -223,6 +223,8 @@ def build_session_state(window: MainWindow) -> SessionState:
         extra["pinned_channels"] = _pinned_channel_entries(window)
     if "reprojection_markers" in SessionState.__dataclass_fields__:
         extra["reprojection_markers"] = window.reprojection_selection.to_dict()
+    if "prop_tracking" in SessionState.__dataclass_fields__:
+        extra["prop_tracking"] = window.prop_tracking_selection.to_dict()
 
     return SessionState(
         videos=videos,

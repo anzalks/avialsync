@@ -8085,3 +8085,31 @@ writes undoable, session-persisted per-camera marker subsets into the single hea
 hidden on the camera's reprojection overlay and keep their original 2D values untouched in exported CSVs,
 with zero discrepancy between display and export. `is_own_sidecar` excludes `*_reprojected.csv` from
 folder re-import scans.
+
+## 2026-11-30 · D-256 · Frame-matched 3D/2D physical-prop tracking CSV export, feature picker, and derived channels
+
+**Context.** Physical props (`Wheel`, `Ladder`, `BeltProp`, `BallProp`) evaluated 3D geometry and projected
+overlays only transiently for the current frame on screen: users could not export frame-by-frame 3D prop
+landmark trajectories or per-camera 2D prop projections as tracking CSVs, restrict exports to a subset of
+bars/rungs/marks, inspect or plot derived prop kinematics (`turn_deg`, `angular_velocity_deg_s`,
+`rim_speed`, `travel`, `speed`, `quat_w/qx/qy/qz`, `angular_speed_deg_s`), or open exported prop CSVs back
+in AvialSync aligned 1-to-1 with existing camera videos and pose trackers.
+
+**Decision.** `core/prop_tracking_selection.py` (`PropTrackingSelectionStore`, `prop_features_for`,
+`derived_specs_for_prop`) is the single headless authority for per-prop landmark subsets, 3D/2D output
+targets, and optional derived kinematic channels, mutated via `SetPropTrackingSelectionCommand` and saved
+in `SessionState.prop_tracking`. `Edit → Pick Prop Tracking Features…` (`ui/prop_tracking_dialog.py`, also
+reachable inline inside `Export Changes…`) configures those subsets, offers `Clicked Reference Only`
+filtering and one-click live plotting (`DerivedPropChannelsWorker` → `PlotPane`), and updates
+`ExportChangesDialog` immediately with zero discrepancy. `core/prop_tracking_eval.py`,
+`core/prop_tracking_export.py`, and `engine/prop_tracking_job.py` evaluate all four prop kinds off the UI
+thread on the exact session 3D pose or per-camera presentation-time frame grid (linearly interpolating
+scalar bindings without bridging gaps, SLERPing ball quaternions, and encoding wheel camera-facing bar
+visibility in 2D `likelihood`), publishing `<Prop>_prop_3d.csv` (`fnum`, `<feature>_x/_y/_z`, optional
+derived channels, `time_s`) and `<Camera>_<Prop>_prop_2d.csv` (DeepLabCut 3-row header) with `.json`
+provenance sidecars (`prop-tracking-3d`, `prop-tracking-2d`). `AOLEksLoader` claims `*_prop_3d.csv` at
+`0.95`, preserves exact exported `time_s` master timestamps, and imports recognized derived kinematic
+columns alongside XYZ triplets (`BatchImportDialog` defaults `*_prop_3d.csv` to `3D pose`);
+`TrackingLoader` claims `*_prop_2d.csv` at `1.0` and `calibrate_overlay_timing` locks it to its camera's
+exact presentation times; `DropScanWorker` skips both suffixes during directory scans while leaving
+direct file opens/drops active in `LoaderRegistry`.

@@ -15,6 +15,7 @@ import polars as pl
 
 from avialsync.core.errors import MissingColumnError, NonMonotonicTimeError, SourceOpenError
 from avialsync.core.pose import PosePoint, PoseSchema, split_channel
+from avialsync.core.prop_tracking_selection import is_derived_prop_channel
 from avialsync.core.source import ChannelInfo, TimeSeriesSource
 
 logger = logging.getLogger(__name__)
@@ -61,7 +62,9 @@ class AOLEksLoader(TimeSeriesSource):
         self._path: Path | None = None
         self._config: dict[str, Any] = {}
         self._xyz_channels: list[str] = []
+        self._derived_channels: list[tuple[str, str]] = []
         self._has_fnum: bool = False
+        self._has_time_s: bool = False
         self._col_mapping: dict[str, str] = {}
 
     def is_frame_indexed(self) -> bool:
@@ -70,7 +73,7 @@ class AOLEksLoader(TimeSeriesSource):
 
     @classmethod
     def can_open(cls, path: Path) -> float:
-        """Detect EKS CSV by filename pattern and header structure."""
+        """Detect EKS or 3D prop tracking CSV by filename pattern and header structure."""
         if path.is_dir():
             return 0.0
         if path.suffix.lower() != ".csv":
@@ -91,12 +94,16 @@ class AOLEksLoader(TimeSeriesSource):
         except (OSError, UnicodeError):
             return 0.0
         cols = [c.strip() for c in header.split(",")]
+        if path.name.lower().endswith("_prop_3d.csv") and (
+            _complete_triplets(cols) or any(is_derived_prop_channel(c) is not None for c in cols)
+        ):
+            return 0.95
         if _complete_triplets(cols):
             return 0.85
         return 0.0
 
     def open(self, path: Path, config: dict[str, Any]) -> None:
-        """Read headers and identify x/y/z channels."""
+        """Read headers and identify x/y/z and optional prop kinematic channels."""
         self._path = path
         self._config = config
 
@@ -105,11 +112,17 @@ class AOLEksLoader(TimeSeriesSource):
 
         all_cols = [c.strip() for c in header_line.split(",")]
         self._has_fnum = "fnum" in all_cols
+        self._has_time_s = path.name.lower().endswith("_prop_3d.csv") and "time_s" in all_cols
 
-        # Extract only _x, _y, _z columns
+        # Extract _x, _y, _z columns plus recognized derived prop kinematic columns
         raw_xyz = [c for c in all_cols if split_channel(c) is not None]
+        self._derived_channels = [
+            (c, unit)
+            for c in all_cols
+            if split_channel(c) is None and (unit := is_derived_prop_channel(c)) is not None
+        ]
 
-        if not raw_xyz:
+        if not raw_xyz and not self._derived_channels:
             raise SourceOpenError(
                 f"No x/y/z coordinate columns found in EKS file: {path}. "
                 "Check that this is a pose-3d EKS export with <bodypart>_x/_y/_z columns."
@@ -138,6 +151,8 @@ class AOLEksLoader(TimeSeriesSource):
                 self._xyz_channels.append(c)
 
         self._col_mapping = dict(zip(self._xyz_channels, raw_xyz, strict=True))
+        for dcol, _dunit in self._derived_channels:
+            self._col_mapping[dcol] = dcol
 
         bodyparts = []
         for ch in self._xyz_channels:
@@ -172,30 +187,27 @@ class AOLEksLoader(TimeSeriesSource):
         return PoseSchema(points=points, frame_indexed=True)
 
     def channels(self) -> list[ChannelInfo]:
-        """Return one ChannelInfo per x/y/z coordinate.
+        """Return one ChannelInfo per x/y/z coordinate and optional derived prop channel.
 
         EKS rows are one video frame each, so the sample rate is exactly the
         camera fps supplied by the AOL manifest.
         """
         unit = "mm"  # EKS 3D coordinates are typically in mm
         rate_hz = float(self._config.get("fps", 0.0)) or None
-        return [
+        xyz_infos = [
             ChannelInfo(name=ch, unit=unit, dtype="Float64", rate_hz=rate_hz)
             for ch in self._xyz_channels
         ]
+        derived_infos = [
+            ChannelInfo(name=dcol, unit=dunit, dtype="Float64", rate_hz=rate_hz)
+            for dcol, dunit in self._derived_channels
+        ]
+        return [*xyz_infos, *derived_infos]
 
     def read_chunks(self, ch: str) -> Iterator[tuple[np.ndarray, np.ndarray]]:
-        """Yield (time, value) chunks for one channel.
-
-        Compatibility path for the frozen v1 contract; the importer prefers
-        ``read_all_chunks``.  A caller that loops over every channel still pays
-        one pass each — that is inherent to the per-channel API shape — but each
-        pass now projects only the requested column instead of all of them, so
-        a 15-channel file costs 15 single-column scans rather than 15 scans of
-        45 columns (V-05).
-        """
-        if ch not in self._xyz_channels:
-            raise MissingColumnError(ch, list(self._xyz_channels))
+        """Yield (time, value) chunks for one channel."""
+        if ch not in self._col_mapping:
+            raise MissingColumnError(ch, list(self._col_mapping))
         for chunk in self.read_all_chunks(channels=(ch,)):
             if ch in chunk:
                 yield chunk[ch]
@@ -229,6 +241,9 @@ class AOLEksLoader(TimeSeriesSource):
         use_cols = list(selected.values())
         if self._has_fnum:
             use_cols.append("fnum")
+        use_time_s = self._has_time_s and "start_epoch" not in self._config
+        if use_time_s:
+            use_cols.append("time_s")
 
         schema_overrides = {col: pl.Float64 for col in use_cols}
 
@@ -248,14 +263,19 @@ class AOLEksLoader(TimeSeriesSource):
         start_epoch = float(self._config.get("start_epoch", 0.0))
 
         for batch in reader:
-            # Build time array from frame numbers
+            # Build time array from frame numbers (or exact exported master time_s)
             if self._has_fnum:
                 fnum = batch["fnum"].cast(pl.Float64).to_numpy()
             else:
                 # Each row is one frame, use row index
                 fnum = np.arange(row_offset, row_offset + len(batch), dtype=np.float64)
 
-            t = (fnum / fps) + start_epoch
+            fallback_t = (fnum / fps) + start_epoch
+            if use_time_s:
+                raw_ts = batch["time_s"].cast(pl.Float64).to_numpy()
+                t = np.where(np.isfinite(raw_ts), raw_ts, fallback_t)
+            else:
+                t = fallback_t
 
             # Map original cols back to stripped channel names for yielding
             values: dict[str, np.ndarray] = {}

@@ -237,6 +237,12 @@ Two product laws govern that phase and outrank convention:
   `core/reprojection_selection.py`, `ui/reprojection_markers_dialog.py`), and drop-in `*_reprojected.csv`
   export via `File → Export Changes…` / `Exports` (`core/reprojected_pose_export.py`,
   `engine/reprojected_pose_job.py`, `ui/reprojected_pose_export.py`, D-255)
+- Frame-matched 3D (`*_prop_3d.csv`) and per-camera 2D (`*_prop_2d.csv`) physical-prop trajectory CSV
+  exports (`Wheel`, `Ladder`, `BeltProp`, `BallProp`), undoable landmark/target/derived-channel picker
+  (`Edit → Pick Prop Tracking Features…`, `core/prop_tracking_selection.py`, `ui/prop_tracking_dialog.py`),
+  live derived kinematic channel plotting (`DerivedPropChannelsWorker`), and direct 1-to-1 frame-matched
+  re-import via `AOLEksLoader` and `TrackingLoader` (`core/prop_tracking_eval.py`,
+  `core/prop_tracking_export.py`, `engine/prop_tracking_job.py`, `ui/prop_tracking_export.py`, D-256)
 - Keyboard shortcuts dialog (`?` key)
 - Snapshot / data slice / video clip export
 - Stimulus-grid MP4 export: select a sensor rising threshold and event window, review events on a

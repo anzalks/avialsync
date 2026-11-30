@@ -32,6 +32,7 @@ def restore_workspace_snapshot(window: MainWindow, snapshot: Any) -> None:
 def _restore_chrome_and_sync(window: MainWindow, state: Any) -> None:
     window.overlay_state.load(state.overlays)
     window.reprojection_selection.load(getattr(state, "reprojection_markers", None))
+    window.prop_tracking_selection.load(getattr(state, "prop_tracking", None))
     window._apply_overlay_state()
     video_levels.restore(window, state.display_levels)
     window._show_original_tracker = state.show_original_tracker

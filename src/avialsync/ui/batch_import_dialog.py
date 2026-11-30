@@ -458,9 +458,11 @@ class BatchImportDialog(QDialog):
         """
         if not isinstance(loader, type) or not issubclass(loader, TimeSeriesSource):
             return None
+        path = self._candidates[row][0]
+        if path.name.lower().endswith("_prop_3d.csv") and "pose3d" in loader.pose_roles():
+            return ["pose3d", ""]
         if "overlay2d" not in loader.pose_roles():
             return None
-        path = self._candidates[row][0]
         matched = self._auto_pair_video(path)
         if matched is not None:
             return ["overlay2d", matched]

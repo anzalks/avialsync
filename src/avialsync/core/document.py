@@ -233,6 +233,9 @@ class MutationTarget(Protocol):
     def set_reprojection_markers(self, selection: dict[str, tuple[str, ...]]) -> None:
         """Apply per-camera 3D-to-2D reprojection marker subsets."""
 
+    def set_prop_tracking_selection(self, selection: dict[str, Any]) -> None:
+        """Apply per-prop 3D/2D tracking feature subsets, targets, and derived toggles."""
+
     def apply_sync(
         self, source_id: str, offset: float, drift_ms_per_hour: float, evidence: Any
     ) -> None:

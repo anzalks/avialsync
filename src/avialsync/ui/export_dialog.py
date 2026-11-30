@@ -51,6 +51,8 @@ from avialsync.ui.tables import ThemedTable
 __all__ = [
     "ANNOTATIONS",
     "CORRECTED_POSE",
+    "PROP_TRACKING_2D",
+    "PROP_TRACKING_3D",
     "REPROJECTED_POSE",
     "RETRAINING_SET",
     "ExportItem",
@@ -60,6 +62,8 @@ __all__ = [
 #: What an artifact is. The kind decides which writer runs, never the label.
 ANNOTATIONS = "annotations"
 CORRECTED_POSE = "corrected_pose"
+PROP_TRACKING_3D = "prop_tracking_3d"
+PROP_TRACKING_2D = "prop_tracking_2d"
 REPROJECTED_POSE = "reprojected_pose"
 RETRAINING_SET = "retraining_set"
 
@@ -94,6 +98,8 @@ class ExportChangesDialog(QDialog):
         *,
         on_pick_reprojection: Callable[[ExportChangesDialog], list[ExportItem] | None]
         | None = None,
+        on_pick_prop_features: Callable[[ExportChangesDialog], list[ExportItem] | None]
+        | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(tr("Export Changes"))
@@ -101,6 +107,7 @@ class ExportChangesDialog(QDialog):
         self.resize(980, 340)
         self._items: list[ExportItem] = []
         self._on_pick_reprojection = on_pick_reprojection
+        self._on_pick_prop_features = on_pick_prop_features
 
         layout = QVBoxLayout(self)
 
@@ -151,6 +158,18 @@ class ExportChangesDialog(QDialog):
             )
             pick_btn.clicked.connect(self._handle_pick_reprojection)
             self._pick_markers_button = pick_btn
+        self._pick_props_button: QPushButton | None = None
+        if on_pick_prop_features is not None:
+            prop_btn = buttons.addButton(
+                tr("Pick Prop Tracking Features…"),
+                QDialogButtonBox.ButtonRole.ActionRole,
+            )
+            prop_btn.setAccessibleName(tr("Pick prop tracking features and derived channels"))
+            prop_btn.setAccessibleDescription(
+                tr("Choose which 3D/2D prop landmarks and kinematic channels are exported")
+            )
+            prop_btn.clicked.connect(self._handle_pick_prop_features)
+            self._pick_props_button = prop_btn
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -162,6 +181,13 @@ class ExportChangesDialog(QDialog):
         if self._on_pick_reprojection is None:
             return
         updated = self._on_pick_reprojection(self)
+        if updated is not None:
+            self.set_items(updated, preserve_edits=True)
+
+    def _handle_pick_prop_features(self) -> None:
+        if self._on_pick_prop_features is None:
+            return
+        updated = self._on_pick_prop_features(self)
         if updated is not None:
             self.set_items(updated, preserve_edits=True)
 

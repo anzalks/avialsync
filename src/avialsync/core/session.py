@@ -213,6 +213,8 @@ class SessionState:
     pinned_channels: list[dict[str, str]] = dataclasses.field(default_factory=list)
     #: Per-camera selected 3D marker names for 2D reprojection & export.
     reprojection_markers: dict[str, list[str]] = dataclasses.field(default_factory=dict)
+    #: Per-prop tracking feature subsets, targets, and derived-channel toggles.
+    prop_tracking: dict[str, dict[str, Any]] = dataclasses.field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialise to a JSON-compatible dict (always writes version 15)."""
@@ -251,6 +253,7 @@ class SessionState:
                 str(video): [str(name) for name in names]
                 for video, names in self.reprojection_markers.items()
             },
+            "prop_tracking": {str(name): dict(cfg) for name, cfg in self.prop_tracking.items()},
         }
 
     def exact_pairs(self) -> list[tuple[NDArray[np.float64], NDArray[np.float64]]]:
@@ -292,6 +295,16 @@ class SessionState:
             if isinstance(raw_reproj, dict)
             else {}
         )
+        raw_prop_tracking = data.get("prop_tracking")
+        prop_tracking = (
+            {
+                str(name): dict(cfg)
+                for name, cfg in raw_prop_tracking.items()
+                if name and isinstance(cfg, dict)
+            }
+            if isinstance(raw_prop_tracking, dict)
+            else {}
+        )
         return cls(
             videos=parse_video_entries(data, VideoEntry),
             imaging=parse_imaging_entries(data, ImagingEntry),
@@ -313,6 +326,7 @@ class SessionState:
             plot_view_mode=mode,
             pinned_channels=pinned,
             reprojection_markers=reproj_markers,
+            prop_tracking=prop_tracking,
         )
 
     def save(self, path: Path) -> None:

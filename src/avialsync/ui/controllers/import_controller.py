@@ -474,7 +474,7 @@ def register_tracking_source(
     combined_role = "pose3d_overlay2d"
     if role in ("pose3d", combined_role):
         pose = inspection.pose if isinstance(inspection, SourceInspection) else None
-        if role == combined_role and pose is not None:
+        if pose is not None:
             world_channels = [
                 point.channel(axis)
                 for point in pose.points_with("x", "y", "z")

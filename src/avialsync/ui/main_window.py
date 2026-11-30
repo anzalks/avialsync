@@ -44,6 +44,7 @@ from avialsync.core.identity_swaps import SwapGroup, SwapStore
 from avialsync.core.inspection import SourceInspection
 from avialsync.core.point_edits import PointEditStore
 from avialsync.core.pose import PoseSchema
+from avialsync.core.prop_tracking_selection import PropTrackingSelectionStore
 from avialsync.core.reprojection_selection import ReprojectionSelectionStore
 from avialsync.core.session import (
     SessionState,
@@ -194,6 +195,7 @@ class MainWindow(QMainWindow):
     _act_next_suspect: QAction
     _act_add_marker: QAction
     _act_pick_reprojection_markers: QAction
+    _act_pick_prop_features: QAction
     _act_add_prop: QAction
     _act_mark_range: QAction
     _act_prev_marker: QAction
@@ -249,50 +251,32 @@ class MainWindow(QMainWindow):
         # Initialized before menu preconditions read the recovery offer.
         self.session_runtime = SessionRuntimeState()
 
-        # The one place that knows whether this session has unsaved changes.
-        # Dirty state, undo, and the autosave trigger all derive from
-        # its log rather than being tracked separately -- which is why the
-        # title was a constant string and closing preserved nothing before it.
+        # Single authority for dirty state, undo, and autosave triggers.
         self.document = Document()
         self.document.observe_dirty(self._on_dirty_changed)
-        # Held down while undo/redo drives the widgets, so replaying a command
-        # does not record itself as a fresh edit and leave the stack unable to
-        # unwind. Set before `_mutations`, which reads it.
+        # Held down while undo/redo replays widget mutations without re-recording.
         self._recording_suspended = False
         self._mutations = WindowMutationTarget(self)
-        #: Last mapping recorded per source, so an offset command knows what to
-        #: return to. The signal carries only the new value.
         self._recorded_mappings: dict[str, tuple[float, float]] = {}
-        #: The camera the user last touched, so an action with no explicit
-        #: target acts on the one they meant rather than on the first pane.
         self._selected_video_path: str | None = None
-        #: Which overlay layers show, globally and per camera. Nothing is
-        #: drawn over a frame that the user cannot turn off.
         self.overlay_state = OverlayState()
         self.reprojection_selection = ReprojectionSelectionStore()
         self.reprojection_selection.observe(self._on_reprojection_selection_changed)
+        self.prop_tracking_selection = PropTrackingSelectionStore()
+        self.prop_tracking_selection.observe(self._on_reprojection_selection_changed)
         apply_point_labels_default(self, repaint=False)
-        #: Hand corrections to tracked points. Sparse, and written
-        #: beside each pose file the moment they are made; the pose files
-        #: themselves and their caches are never written.
         self.point_edits = PointEditStore()
         self.point_edits.observe(self._on_point_edits_changed)
-        #: Hand-placed 3D markers (Add 3D Marker), written beside the pose
-        #: files like corrections; the calibration that triangulates them; and
-        #: the placement in progress, if any.
         self.custom_markers = CustomMarkerStore()
         self.custom_markers.observe(self._on_custom_markers_changed)
         self._calibration_state: calibration_controller.CalibrationState | None = None
         self._marker_placement: custom_marker_controller.MarkerPlacement | None = None
         self._announced_marker_files = False
-        #: Wheels placed through Props, the one being placed, the one
-        #: whose encoder the next click checks, and what drawing them needs:
-        #: bars per frame, encoder readers, and the session's own hint.
         self.wheel_state = WheelState()
         self.props_app = PropsApp(self)
+        self.props_app.store.observe(lambda _name: self._on_reprojection_selection_changed())
         self.wheels = self.props_app.wheels
         self.wheels.observe(self._on_wheels_changed)
-        #: One callable, so the grid can tell "no wheel" from "same wheel source".
         self.wheel_state.pane_source = lambda path, t: wheel_display.pane_drawing(self, path, t)
 
     def _init_tracking_state(self) -> None:
@@ -1187,6 +1171,7 @@ class MainWindow(QMainWindow):
         """Clear transient playback, bout, plot-mode, and suspect-cache state."""
         self._suspect_cache = None
         self.reprojection_selection.clear()
+        self.prop_tracking_selection.clear()
         self.changes_panel.ethogram_bar.cancel_active_bouts()
         self.transport.reset_transport_state()
         self.plot_pane.set_view_mode("stacked")

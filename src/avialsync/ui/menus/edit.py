@@ -11,6 +11,8 @@ from PySide6.QtWidgets import QMenu, QMenuBar
 from avialsync.ui import ethogram_bar, pose_suspects
 from avialsync.ui.controllers import custom_marker_controller, identity_view
 from avialsync.ui.i18n import tr
+from avialsync.ui.prop_tracking_dialog import open_prop_tracking_dialog
+from avialsync.ui.prop_tracking_export import can_pick_prop_features
 from avialsync.ui.reprojected_pose_export import can_pick_reprojection_markers
 from avialsync.ui.reprojection_markers_dialog import open_reprojection_markers_dialog
 from avialsync.ui.undo_adapter import install_edit_menu
@@ -30,6 +32,7 @@ def build_edit_menu(window: MainWindow, menu: QMenuBar, _reg: Register) -> QMenu
     _edit_tracking(window, window._edit_menu, _reg)
     _edit_suspects(window, window._edit_menu, _reg)
     _edit_geometry(window, window._edit_menu, _reg)
+    _edit_props(window, window._edit_menu, _reg)
     _edit_annotations(window, window._edit_menu, _reg)
     return window._edit_menu
 
@@ -130,10 +133,25 @@ def _edit_geometry(window: MainWindow, edit_menu: QMenu, _reg: Register) -> None
     )
     _reg(window._act_pick_reprojection_markers, "Edit")
 
+
+def _edit_props(window: MainWindow, edit_menu: QMenu, _reg: Register) -> None:
+    """Add physical prop inspector and prop tracking feature selection commands."""
     window._act_add_prop = edit_menu.addAction(tr("Add Physical Prop…"))
     window._act_add_prop.setToolTip(tr("Open the physical props inspector"))
     window._act_add_prop.triggered.connect(window.props_app.show)
     _reg(window._act_add_prop, "Edit")
+
+    window._act_pick_prop_features = edit_menu.addAction(tr("Pick Prop Tracking Features…"))
+    window._act_pick_prop_features.setToolTip(
+        tr("Choose which 3D/2D physical-prop landmarks and derived channels to export")
+    )
+    window._act_pick_prop_features.triggered.connect(lambda: open_prop_tracking_dialog(window))
+    window._require(
+        window._act_pick_prop_features,
+        lambda: can_pick_prop_features(window),
+        tr("Add a physical prop and load a camera video or 3D tracking source first."),
+    )
+    _reg(window._act_pick_prop_features, "Edit")
 
 
 def _edit_annotations(window: MainWindow, edit_menu: QMenu, _reg: Register) -> None:
