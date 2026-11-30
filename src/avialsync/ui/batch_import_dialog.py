@@ -143,6 +143,7 @@ class BatchImportDialog(QDialog):
         # DeepLabCut export names every artifact after the same model and
         # snapshot, so what tells `..._el.csv` from `..._full.mp4` is the tail.
         # The same reasoning, and the same choice, as `ui/elided_label.py`.
+        self._table.setWordWrap(False)
         self._table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self._table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
         self._table.verticalHeader().hide()

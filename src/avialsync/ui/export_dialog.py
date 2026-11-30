@@ -43,7 +43,7 @@ from PySide6.QtWidgets import (
 )
 
 from avialsync.core.dlc_export import training_csv_path
-from avialsync.ui.export_destinations import choose_file, choose_folder, remember, suggested
+from avialsync.ui.export_destinations import choose_file, choose_folder
 from avialsync.ui.i18n import tr
 from avialsync.ui.tables import ThemedTable
 
@@ -90,7 +90,9 @@ class ExportChangesDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(tr("Export Changes"))
         self.setMinimumSize(900, 320)
+        self.resize(980, 340)
         self._items = items
+        has_retraining = any(item.kind == RETRAINING_SET for item in items)
 
         layout = QVBoxLayout(self)
 
@@ -106,12 +108,19 @@ class ExportChangesDialog(QDialog):
 
         self._table = ThemedTable(len(items), len(_COLUMNS))
         self._table.setHorizontalHeaderLabels([tr(name) for name in _COLUMNS])
+        # Disable word-wrap so Windows drive colons ("C:\...") never break onto a
+        # clipped second line ("C:..."), and middle-elide long paths so both the
+        # root folder and the target filename stay readable.
+        self._table.setWordWrap(False)
+        self._table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         header = self._table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        self._table.setColumnHidden(2, not has_retraining)
+        self._table.setColumnHidden(3, not has_retraining)
         self._table.verticalHeader().hide()
         self._table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
         self._table.setAccessibleName(tr("Artifacts to export"))
@@ -130,8 +139,9 @@ class ExportChangesDialog(QDialog):
             title.setToolTip(item.detail)
             self._table.setItem(row, 0, title)
 
-            destination = QTableWidgetItem(str(suggested("changes", item.target)))
-            destination.setToolTip(str(item.target))
+            target_text = str(item.target)
+            destination = QTableWidgetItem(target_text)
+            destination.setToolTip(target_text)
             self._table.setItem(row, 1, destination)
 
             if item.kind == RETRAINING_SET:
@@ -178,8 +188,14 @@ class ExportChangesDialog(QDialog):
                     scorer_widget.textChanged.connect(self._update_can_export)
         self._update_can_export()
 
-    def _update_can_export(self) -> None:
-        """A selected training set needs a scorer before it can be written."""
+    def _update_can_export(self, changed: object = None) -> None:
+        """Keep destination tooltips synced and validate any selected training scorer."""
+        if isinstance(changed, QTableWidgetItem) and changed.column() == 1:
+            text = changed.text().strip()
+            if changed.toolTip() != text:
+                self._table.blockSignals(True)
+                changed.setToolTip(text)
+                self._table.blockSignals(False)
         valid = True
         for row, item in enumerate(self._items):
             title = self._table.item(row, 0)
@@ -239,7 +255,6 @@ class ExportChangesDialog(QDialog):
             if not text:
                 continue
             target = Path(text)
-            remember("changes", target)
             if item.kind == RETRAINING_SET:
                 profile = self._table.cellWidget(row, 2)
                 scorer = self._table.cellWidget(row, 3)

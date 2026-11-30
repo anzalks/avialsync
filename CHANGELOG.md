@@ -13,6 +13,12 @@ full history is in git. Versions follow the tags in the repository.
   3D view), and drop-in per-camera `*_reprojected.csv` export in `File → Export Changes…` and the
   `Exports` tab preserving headers, `scorer`, and `likelihood` untouched (D-255).
 
+### Fixed
+- `Export Changes`, `Relink`, and `Batch Import` tables disable multi-line cell word-wrapping and
+  middle-elide long paths so Windows drive colons (`C:\…`) no longer break onto a clipped second line
+  as `C:...`, while `Export Changes` hides unused retraining `Format` / `Scorer` columns and keeps
+  per-row default destinations beside each recording (D-255).
+
 ## 0.1.14 — 2026-11-25
 
 ### Added

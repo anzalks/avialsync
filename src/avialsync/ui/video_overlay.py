@@ -461,7 +461,9 @@ class PaintCanvas(MarkerOverlayMixin):
             )
 
         reproj_points = self._resolve_reprojection() if want_reproject else []
-        ordered_tracks = sorted(self.tracks, key=lambda track: track.is_ensemble) if want_raw else []
+        ordered_tracks = (
+            sorted(self.tracks, key=lambda track: track.is_ensemble) if want_raw else []
+        )
         has_ensemble = any(track.is_ensemble for track in ordered_tracks)
         track_batches = [
             (
@@ -509,7 +511,8 @@ class PaintCanvas(MarkerOverlayMixin):
                 points=reproj_points,
                 skeleton_color=reproj_skel_rgb,
                 dashed_skeleton=raw_has_visible,
-                show_labels=self._point_labels_visible and not (raw_has_visible and draw_raw_points),
+                show_labels=self._point_labels_visible
+                and not (raw_has_visible and draw_raw_points),
             )
 
         legend_entries = list(drawn) if len(drawn) > 1 else []
@@ -589,9 +592,7 @@ class PaintCanvas(MarkerOverlayMixin):
 
         pts = self._resolve(track) if resolved is None else resolved
         if self._trails_visible and draw_markers and pts:
-            draw_motion_trails(
-                painter, track, pts, scale, offset_x, offset_y, trail_frame_count()
-            )
+            draw_motion_trails(painter, track, pts, scale, offset_x, offset_y, trail_frame_count())
         any_drawn = False
         if self._skeleton_2d_visible and primary and len(pts) >= 2:
             draw_2d_skeleton(

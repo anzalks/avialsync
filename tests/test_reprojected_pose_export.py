@@ -32,7 +32,12 @@ from avialsync.engine.export_worker import ReaderReference
 from avialsync.ui import recovery
 from avialsync.ui.controllers import changes_export_controller
 from avialsync.ui.controllers.calibration_controller import CalibrationState
-from avialsync.ui.export_dialog import ANNOTATIONS, REPROJECTED_POSE
+from avialsync.ui.export_dialog import (
+    ANNOTATIONS,
+    REPROJECTED_POSE,
+    ExportChangesDialog,
+    ExportItem,
+)
 from avialsync.ui.main_window import MainWindow
 from avialsync.ui.reprojected_pose_export import (
     can_export_reprojected_pose,
@@ -500,3 +505,59 @@ def test_worker_cancellation_and_missing_video_raise_export_error(tmp_path: Path
 
     for r in readers:
         r.source_reader.close()
+
+
+def test_export_changes_dialog_shows_full_windows_paths_without_drive_colon_wrap(
+    qtbot, tmp_path: Path
+) -> None:
+    """Long Windows paths must middle-elide cleanly instead of wrapping at 'C:...'."""
+    from PySide6.QtCore import Qt
+
+    from avialsync.ui import export_destinations
+
+    # Even if an earlier Browse saved another folder, rows still default beside their own data.
+    other_dir = tmp_path / "other_folder"
+    other_dir.mkdir()
+    export_destinations.remember("changes", other_dir / "old.csv")
+
+    deep_target = Path(
+        r"C:\Users\researcher\Documents\experiments\2026_11_30_session_04\pose_2d"
+        r"\FaceCam_eks_reprojected.csv"
+    )
+    item = ExportItem(
+        kind=REPROJECTED_POSE,
+        title="Reprojected 2D pose — FaceCam_eks.csv",
+        detail="Reprojected pose",
+        target=deep_target,
+    )
+    dialog = ExportChangesDialog([item])
+    qtbot.addWidget(dialog)
+    dialog.show()
+
+    assert dialog._table.wordWrap() is False
+    assert dialog._table.textElideMode() == Qt.TextElideMode.ElideMiddle
+    assert dialog._table.isColumnHidden(2) is True
+    assert dialog._table.isColumnHidden(3) is True
+    dest_item = dialog._table.item(0, 1)
+    assert dest_item is not None
+    assert Path(dest_item.text()) == deep_target
+    assert Path(dest_item.toolTip()) == deep_target
+
+    # Render the Destination cell and confirm text extends well past the 'C:' prefix!
+    qtbot.waitExposed(dialog)
+    grabbed = dialog._table.viewport().grab().toImage()
+    col_x = dialog._table.columnViewportPosition(1)
+    col_w = dialog._table.columnWidth(1)
+    row_y = dialog._table.rowViewportPosition(0)
+    row_h = dialog._table.rowHeight(0)
+    assert col_w > 250
+    bg = grabbed.pixelColor(col_x + col_w - 4, row_y + 2)
+    far_right_glyphs = sum(
+        1
+        for x in range(col_x + 80, col_x + min(col_w - 10, 260))
+        for y in range(row_y + 3, row_y + row_h - 3)
+        if abs(grabbed.pixelColor(x, y).lightness() - bg.lightness()) > 30
+    )
+    assert far_right_glyphs > 25, (
+        "path text must render across the Destination column, not stop at 'C:...'"
+    )

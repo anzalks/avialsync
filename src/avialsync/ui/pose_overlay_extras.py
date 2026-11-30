@@ -54,6 +54,7 @@ def skeleton_comparison_colors(
         return SOLO_SKELETON_COLOR, DUAL_REPROJECTION_SKELETON_COLOR
     return SOLO_SKELETON_COLOR, SOLO_SKELETON_COLOR
 
+
 _LOUPE_SIZE = 136
 _LOUPE_ZOOM = 5.0
 _cached_settings_revision: int = -1
