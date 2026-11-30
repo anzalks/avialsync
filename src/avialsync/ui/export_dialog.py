@@ -25,6 +25,7 @@ set decodes a video frame for every corrected image.
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -86,13 +87,20 @@ class ExportItem:
 class ExportChangesDialog(QDialog):
     """Choose which artifacts to write, and where each one goes."""
 
-    def __init__(self, items: list[ExportItem], parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        items: list[ExportItem],
+        parent: QWidget | None = None,
+        *,
+        on_pick_reprojection: Callable[[ExportChangesDialog], list[ExportItem] | None]
+        | None = None,
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle(tr("Export Changes"))
         self.setMinimumSize(900, 320)
         self.resize(980, 340)
-        self._items = items
-        has_retraining = any(item.kind == RETRAINING_SET for item in items)
+        self._items: list[ExportItem] = []
+        self._on_pick_reprojection = on_pick_reprojection
 
         layout = QVBoxLayout(self)
 
@@ -106,7 +114,7 @@ class ExportChangesDialog(QDialog):
         intro.setWordWrap(True)
         layout.addWidget(intro)
 
-        self._table = ThemedTable(len(items), len(_COLUMNS))
+        self._table = ThemedTable(0, len(_COLUMNS))
         self._table.setHorizontalHeaderLabels([tr(name) for name in _COLUMNS])
         # Disable word-wrap so Windows drive colons ("C:\...") never break onto a
         # clipped second line ("C:..."), and middle-elide long paths so both the
@@ -119,27 +127,92 @@ class ExportChangesDialog(QDialog):
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
-        self._table.setColumnHidden(2, not has_retraining)
-        self._table.setColumnHidden(3, not has_retraining)
         self._table.verticalHeader().hide()
         self._table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
         self._table.setAccessibleName(tr("Artifacts to export"))
         self._table.setAccessibleDescription(
             tr("Tick what to write, and where each file should go")
         )
+        layout.addWidget(self._table)
 
-        for row, item in enumerate(items):
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText(tr("Export"))
+        self._pick_markers_button: QPushButton | None = None
+        if on_pick_reprojection is not None:
+            pick_btn = buttons.addButton(
+                tr("Pick Reprojection Markers…"),
+                QDialogButtonBox.ButtonRole.ActionRole,
+            )
+            pick_btn.setAccessibleName(tr("Pick reprojection markers per camera view"))
+            pick_btn.setAccessibleDescription(
+                tr("Choose which 3D markers are reprojected and exported for each camera")
+            )
+            pick_btn.clicked.connect(self._handle_pick_reprojection)
+            self._pick_markers_button = pick_btn
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self._export_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        self._table.itemChanged.connect(self._update_can_export)
+        self.set_items(items)
+
+    def _handle_pick_reprojection(self) -> None:
+        if self._on_pick_reprojection is None:
+            return
+        updated = self._on_pick_reprojection(self)
+        if updated is not None:
+            self.set_items(updated, preserve_edits=True)
+
+    def _capture_row_edits(self) -> dict[tuple[str, str, str], tuple[bool, str, str, str]]:
+        saved: dict[tuple[str, str, str], tuple[bool, str, str, str]] = {}
+        for row, item in enumerate(self._items):
+            title = self._table.item(row, 0)
+            dest = self._table.item(row, 1)
+            if title is None or dest is None:
+                continue
+            prof_w = self._table.cellWidget(row, 2)
+            scor_w = self._table.cellWidget(row, 3)
+            prof = (
+                str(prof_w.currentData() or item.profile)
+                if isinstance(prof_w, QComboBox)
+                else item.profile
+            )
+            scor = scor_w.text() if isinstance(scor_w, QLineEdit) else item.scorer
+            saved[(item.kind, item.source_id, item.video)] = (
+                title.checkState() == Qt.CheckState.Checked,
+                dest.text(),
+                prof,
+                scor,
+            )
+        return saved
+
+    def set_items(self, items: list[ExportItem], *, preserve_edits: bool = False) -> None:
+        """Populate or refresh export rows, keeping user edits for matching items."""
+        prior = self._capture_row_edits() if preserve_edits else {}
+        self._items = list(items)
+        has_retraining = any(item.kind == RETRAINING_SET for item in self._items)
+        self._table.blockSignals(True)
+        self._table.setRowCount(len(self._items))
+        self._table.setColumnHidden(2, not has_retraining)
+        self._table.setColumnHidden(3, not has_retraining)
+
+        for row, item in enumerate(self._items):
+            prev = prior.get((item.kind, item.source_id, item.video))
+            checked = prev[0] if prev is not None else item.selected
+            target_text = prev[1] if prev is not None else str(item.target)
+            prof_val = prev[2] if prev is not None else item.profile
+            scor_val = prev[3] if prev is not None else item.scorer
+
             title = QTableWidgetItem(item.title)
             title.setFlags(
                 (title.flags() & ~Qt.ItemFlag.ItemIsEditable) | Qt.ItemFlag.ItemIsUserCheckable
             )
-            title.setCheckState(Qt.CheckState.Checked if item.selected else Qt.CheckState.Unchecked)
-            # The explanation rides on the row rather than under it: a second
-            # line of grey text per artifact turns a four-row dialog into a wall.
+            title.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
             title.setToolTip(item.detail)
             self._table.setItem(row, 0, title)
 
-            target_text = str(item.target)
             destination = QTableWidgetItem(target_text)
             destination.setToolTip(target_text)
             self._table.setItem(row, 1, destination)
@@ -153,15 +226,19 @@ class ExportChangesDialog(QDialog):
                     tr("Training format for {title}").format(title=item.title)
                 )
                 profile.setAccessibleDescription(tr("Choose the project format for these labels"))
-                profile.setCurrentIndex(max(0, profile.findData(item.profile)))
+                profile.setCurrentIndex(max(0, profile.findData(prof_val)))
                 self._table.setCellWidget(row, 2, profile)
 
                 scorer = QLineEdit(self._table)
-                scorer.setText(item.scorer)
+                scorer.setText(scor_val)
                 scorer.setPlaceholderText(tr("Project scorer"))
                 scorer.setAccessibleName(tr("Project scorer for {title}").format(title=item.title))
                 scorer.setAccessibleDescription(tr("Enter the scorer name used by your project"))
+                scorer.textChanged.connect(self._update_can_export)
                 self._table.setCellWidget(row, 3, scorer)
+            else:
+                self._table.removeCellWidget(row, 2)
+                self._table.removeCellWidget(row, 3)
 
             browse = QPushButton(tr("Browse…"))
             browse.setAccessibleName(
@@ -170,22 +247,7 @@ class ExportChangesDialog(QDialog):
             browse.clicked.connect(lambda _checked=False, index=row: self._browse(index))
             self._table.setCellWidget(row, 4, browse)
 
-        layout.addWidget(self._table)
-
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
-        )
-        buttons.button(QDialogButtonBox.StandardButton.Ok).setText(tr("Export"))
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-        self._export_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
-        self._table.itemChanged.connect(self._update_can_export)
-        for row, item in enumerate(items):
-            if item.kind == RETRAINING_SET:
-                scorer_widget = self._table.cellWidget(row, 3)
-                if isinstance(scorer_widget, QLineEdit):
-                    scorer_widget.textChanged.connect(self._update_can_export)
+        self._table.blockSignals(False)
         self._update_can_export()
 
     def _update_can_export(self, changed: object = None) -> None:
@@ -196,6 +258,12 @@ class ExportChangesDialog(QDialog):
                 self._table.blockSignals(True)
                 changed.setToolTip(text)
                 self._table.blockSignals(False)
+        if not self._items:
+            self._export_button.setEnabled(False)
+            self._export_button.setToolTip(
+                tr("Select at least one artifact or reprojection marker to export")
+            )
+            return
         valid = True
         for row, item in enumerate(self._items):
             title = self._table.item(row, 0)

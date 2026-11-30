@@ -230,6 +230,9 @@ class MutationTarget(Protocol):
     def set_video_order(self, order: tuple[str, ...]) -> None:
         """Arrange loaded camera panes in *order*."""
 
+    def set_reprojection_markers(self, selection: dict[str, tuple[str, ...]]) -> None:
+        """Apply per-camera 3D-to-2D reprojection marker subsets."""
+
     def apply_sync(
         self, source_id: str, offset: float, drift_ms_per_hour: float, evidence: Any
     ) -> None:

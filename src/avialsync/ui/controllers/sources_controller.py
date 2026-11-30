@@ -41,6 +41,7 @@ def on_video_remove_requested(window: MainWindow, path: str) -> None:
     window._video_frame_times.pop(path, None)
     window._overlay_sources.pop(path, None)
     window.overlay_state.forget_camera(path)
+    window.reprojection_selection.forget_camera(path)
     window._sync_provenance = [
         entry for entry in window._sync_provenance if entry.target_id != path
     ]

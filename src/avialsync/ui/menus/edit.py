@@ -11,6 +11,8 @@ from PySide6.QtWidgets import QMenu, QMenuBar
 from avialsync.ui import ethogram_bar, pose_suspects
 from avialsync.ui.controllers import custom_marker_controller, identity_view
 from avialsync.ui.i18n import tr
+from avialsync.ui.reprojected_pose_export import can_pick_reprojection_markers
+from avialsync.ui.reprojection_markers_dialog import open_reprojection_markers_dialog
 from avialsync.ui.undo_adapter import install_edit_menu
 
 if TYPE_CHECKING:
@@ -113,6 +115,20 @@ def _edit_geometry(window: MainWindow, edit_menu: QMenu, _reg: Register) -> None
     )
     _reg(window._act_add_marker, "Edit")
     window.view_toolbar.install_add_marker_action(window._act_add_marker)
+
+    window._act_pick_reprojection_markers = edit_menu.addAction(tr("Pick Reprojection Markers…"))
+    window._act_pick_reprojection_markers.setToolTip(
+        tr("Choose which 3D markers are reprojected onto each camera view and exported")
+    )
+    window._act_pick_reprojection_markers.triggered.connect(
+        lambda: open_reprojection_markers_dialog(window)
+    )
+    window._require(
+        window._act_pick_reprojection_markers,
+        lambda: can_pick_reprojection_markers(window),
+        tr("Load 3D tracking and calibrated camera videos before picking reprojection markers."),
+    )
+    _reg(window._act_pick_reprojection_markers, "Edit")
 
     window._act_add_prop = edit_menu.addAction(tr("Add Physical Prop…"))
     window._act_add_prop.setToolTip(tr("Open the physical props inspector"))

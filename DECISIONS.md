@@ -8076,5 +8076,12 @@ Changes…` and the `Exports` inspector tab (`ChangesExportWorker` + `Reprojecte
 `core/reprojected_pose_export.py`) offer one `<Stem>_reprojected.csv` per calibrated camera beside its
 data, cloning existing 2D DLC/Lightning Pose headers, `scorer`, `likelihood`, smoother columns, and
 2D-only landmarks verbatim while replacing matched `(point, x)`/`(point, y)` cells with depth-gated
-camera projections (and recording provenance in the companion `.json` sidecar). `is_own_sidecar`
-excludes `*_reprojected.csv` from folder re-import scans.
+camera projections (and recording provenance in the companion `.json` sidecar). `Edit → Pick
+Reprojection Markers…` (`ui/reprojection_markers_dialog.py`, also reachable inside `Export Changes…`)
+writes undoable, session-persisted per-camera marker subsets into the single headless authority
+`core/reprojection_selection.py::ReprojectionSelectionStore` (`SetReprojectionMarkersCommand`); both
+`calibration_controller.reprojected` (live camera overlays and skeletons) and `ui/reprojected_pose_export`
+(export eligibility, row summaries, and worker snapshots) read from that store so unselected markers stay
+hidden on the camera's reprojection overlay and keep their original 2D values untouched in exported CSVs,
+with zero discrepancy between display and export. `is_own_sidecar` excludes `*_reprojected.csv` from
+folder re-import scans.

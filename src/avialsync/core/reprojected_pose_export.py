@@ -53,6 +53,7 @@ class ReprojectedCopyReport:
     projected_rows: int = 0
     projected_points: int = 0
     cleared_points: int = 0
+    landmarks: tuple[str, ...] = ()
 
 
 def reprojected_copy_path(source: Path | str) -> Path:
@@ -156,13 +157,13 @@ def write_reprojected_copy(
                 f"{source_path.name} has no DeepLabCut or LightningPose header block; "
                 "its first rows are not scorer/[individuals/]bodyparts/coords."
             )
-        targets = _target_columns(header_block, projected)
+        targets, matched_landmarks = _target_columns(header_block, projected)
         header = [list(line) for line in header_block.lines]
         rows = itertools.chain(peeked[header_block.rows :], reader)
         result: list[ReprojectedCopyReport] = []
 
         def write(temporary: Path) -> None:
-            result.append(_stream_copy(rows, temporary, header, targets))
+            result.append(_stream_copy(rows, temporary, header, targets, matched_landmarks))
 
         publish(target_path, write, kind="reprojected-pose", sources=provenance_sources)
         report = result[0]
@@ -174,17 +175,19 @@ def write_reprojected_copy(
 def _target_columns(
     header_block: PoseHeader,
     projected: Mapping[str, np.ndarray],
-) -> list[tuple[int, int, np.ndarray]]:
+) -> tuple[list[tuple[int, int, np.ndarray]], tuple[str, ...]]:
     columns = header_block.column_index()
     ordered_2d = list(dict.fromkeys(point for point, _coord in header_block.columns if point))
     matched = match_3d_to_2d_names(tuple(projected), ordered_2d)
     targets: list[tuple[int, int, np.ndarray]] = []
+    landmarks: list[str] = []
     for point_2d, point_3d in matched.items():
         x_col = columns.get((point_2d, "x"))
         y_col = columns.get((point_2d, "y"))
         if x_col is not None and y_col is not None:
             targets.append((x_col, y_col, np.asarray(projected[point_3d], dtype=np.float64)))
-    return targets
+            landmarks.append(point_2d)
+    return targets, tuple(landmarks)
 
 
 def _stream_copy(
@@ -192,6 +195,7 @@ def _stream_copy(
     temporary: Path,
     header: list[list[str]],
     targets: list[tuple[int, int, np.ndarray]],
+    landmarks: tuple[str, ...],
 ) -> ReprojectedCopyReport:
     rows = 0
     projected_rows = 0
@@ -216,6 +220,7 @@ def _stream_copy(
         projected_rows=projected_rows,
         projected_points=projected_points,
         cleared_points=cleared_points,
+        landmarks=landmarks,
     )
 
 
@@ -271,7 +276,15 @@ def write_reprojected_csv(
     result: list[ReprojectedCopyReport] = []
 
     def write(temporary: Path) -> None:
-        result.append(_stream_standalone(temporary, header, arrays, max(0, int(frame_count))))
+        result.append(
+            _stream_standalone(
+                temporary,
+                header,
+                arrays,
+                max(0, int(frame_count)),
+                tuple(str(part) for part in bodyparts),
+            )
+        )
 
     publish(target_path, write, kind="reprojected-pose", sources=provenance_sources)
     report = result[0]
@@ -310,6 +323,7 @@ def _stream_standalone(
     header: list[list[str]],
     arrays: list[np.ndarray],
     frame_count: int,
+    landmarks: tuple[str, ...],
 ) -> ReprojectedCopyReport:
     projected_rows = 0
     projected_points = 0
@@ -339,6 +353,7 @@ def _stream_standalone(
         projected_rows=projected_rows,
         projected_points=projected_points,
         cleared_points=cleared_points,
+        landmarks=landmarks,
     )
 
 
@@ -348,18 +363,17 @@ def _write_provenance(
     session: Path | None,
     report: ReprojectedCopyReport,
 ) -> None:
-    write_companion(
-        target_path,
-        record(
-            "reprojected-pose",
-            sources,
-            session=session,
-            edit_counts={
-                "rows": report.rows,
-                "projected_rows": report.projected_rows,
-                "projected_points": report.projected_points,
-                "cleared_points": report.cleared_points,
-            },
-        ),
-        sources=sources,
+    payload = record(
+        "reprojected-pose",
+        sources,
+        session=session,
+        edit_counts={
+            "rows": report.rows,
+            "projected_rows": report.projected_rows,
+            "projected_points": report.projected_points,
+            "cleared_points": report.cleared_points,
+            "landmarks": len(report.landmarks),
+        },
     )
+    payload["reprojected_landmarks"] = list(report.landmarks)
+    write_companion(target_path, payload, sources=sources)

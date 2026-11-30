@@ -35,10 +35,12 @@ from avialsync.ui.export_dialog import (
 from avialsync.ui.i18n import tr
 from avialsync.ui.job_manager import on_ui_thread
 from avialsync.ui.reprojected_pose_export import (
+    can_pick_reprojection_markers,
     ensure_reprojection_ready,
     reprojected_export_items,
     reprojected_job_for,
 )
+from avialsync.ui.reprojection_markers_dialog import open_reprojection_markers_dialog
 
 if TYPE_CHECKING:
     from avialsync.ui.main_window import MainWindow
@@ -161,7 +163,13 @@ def _present_export_dialog(window: MainWindow) -> None:
         )
         return
 
-    dialog = ExportChangesDialog(items, window)
+    def _pick_reprojection(dlg: ExportChangesDialog) -> list[ExportItem] | None:
+        if open_reprojection_markers_dialog(window, parent=dlg):
+            return available_exports(window)
+        return None
+
+    picker = _pick_reprojection if can_pick_reprojection_markers(window) else None
+    dialog = ExportChangesDialog(items, window, on_pick_reprojection=picker)
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return
     chosen = dialog.selected_items()

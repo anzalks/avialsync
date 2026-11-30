@@ -66,7 +66,7 @@ def run_reprojected_pose_job(
             session=job.session,
         )
     return (
-        f"{report.projected_points} reprojected point(s) in "
+        f"{len(report.landmarks)} marker(s), {report.projected_points} reprojected point(s) in "
         f"{report.rows} row(s) → {job.target.name}"
     )
 

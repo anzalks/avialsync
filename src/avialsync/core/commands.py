@@ -54,6 +54,7 @@ __all__ = [
     "AddSourceCommand",
     "RemoveSourceCommand",
     "ReorderVideosCommand",
+    "SetReprojectionMarkersCommand",
     "ResetSessionCommand",
 ]
 
@@ -865,6 +866,22 @@ class ReorderVideosCommand:
 
     def revert(self, target: MutationTarget) -> None:
         target.set_video_order(self.before)
+
+
+@dataclasses.dataclass
+class SetReprojectionMarkersCommand:
+    """Change which 3D markers are reprojected and exported per camera view."""
+
+    before: dict[str, tuple[str, ...]]
+    after: dict[str, tuple[str, ...]]
+    command_id: str = "reprojection.markers"
+    label: str = "Select reprojection markers"
+
+    def apply(self, target: MutationTarget) -> None:
+        target.set_reprojection_markers(self.after)
+
+    def revert(self, target: MutationTarget) -> None:
+        target.set_reprojection_markers(self.before)
 
 
 @dataclasses.dataclass

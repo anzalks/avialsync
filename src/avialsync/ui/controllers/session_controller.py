@@ -221,6 +221,8 @@ def build_session_state(window: MainWindow) -> SessionState:
         extra["plot_view_mode"] = window.plot_pane.view_mode
     if "pinned_channels" in SessionState.__dataclass_fields__:
         extra["pinned_channels"] = _pinned_channel_entries(window)
+    if "reprojection_markers" in SessionState.__dataclass_fields__:
+        extra["reprojection_markers"] = window.reprojection_selection.to_dict()
 
     return SessionState(
         videos=videos,

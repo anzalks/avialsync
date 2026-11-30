@@ -28,6 +28,7 @@ from avialsync.core.commands import (
     SetImagingViewCommand,
     SetOriginalTrackerVisibleCommand,
     SetOverlayVisibleCommand,
+    SetReprojectionMarkersCommand,
     SetSourceMappingCommand,
     SetSourceMappingsCommand,
     SetSourceVisibleCommand,
@@ -69,6 +70,7 @@ class FakeTarget:
         self.imaging_layouts: dict[str, dict[str, Any]] = {}
         self.sync_evidence: dict[str, Any] = {}
         self.video_order: tuple[str, ...] = ("cam1", "cam2")
+        self.reprojection_markers: dict[str, tuple[str, ...]] = {}
         self.cleared = 0
         self.captures = 0
 
@@ -186,6 +188,9 @@ class FakeTarget:
     def set_video_order(self, order: tuple[str, ...]) -> None:
         self.video_order = tuple(order)
 
+    def set_reprojection_markers(self, selection: dict[str, tuple[str, ...]]) -> None:
+        self.reprojection_markers = dict(selection)
+
     def apply_sync(
         self, source_id: str, offset: float, drift_ms_per_hour: float, evidence: Any
     ) -> None:
@@ -201,6 +206,7 @@ class FakeTarget:
             "tracking_visible": dict(self.tracking_visible),
             "original_tracker_visible": self.original_tracker_visible,
             "video_order": self.video_order,
+            "reprojection_markers": dict(self.reprojection_markers),
         }
 
     def restore_workspace(self, snapshot: Any) -> None:
@@ -210,6 +216,7 @@ class FakeTarget:
         self.tracking_visible = dict(snapshot["tracking_visible"])
         self.original_tracker_visible = snapshot["original_tracker_visible"]
         self.video_order = snapshot["video_order"]
+        self.reprojection_markers = dict(snapshot.get("reprojection_markers", {}))
 
     def clear_workspace(self) -> None:
         self.cleared += 1
@@ -219,6 +226,7 @@ class FakeTarget:
         self.tracking_visible.clear()
         self.original_tracker_visible = False
         self.video_order = ()
+        self.reprojection_markers.clear()
 
 
 @pytest.fixture()
@@ -249,6 +257,7 @@ def _all_commands() -> list[Any]:
         RelabelMarkerCommand(index=0, before="spike", after="burst"),
         MoveMarkerCommand(index=0, before=(1.0, None), after=(2.5, None)),
         ReorderVideosCommand(before=("cam1", "cam2"), after=("cam2", "cam1")),
+        SetReprojectionMarkersCommand(before={}, after={"cam1": ("nose",)}),
         SetSourceVisibleCommand("cam1", visible=False),
         SetChannelVisibleCommand("ephys", "ch3", visible=False),
         SetOverlayVisibleCommand("tracking.legend", visible=False),

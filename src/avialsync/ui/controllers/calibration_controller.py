@@ -335,7 +335,10 @@ def reprojected(window: MainWindow, video: str, t_master: float) -> list[tuple[s
     positions = np.vstack(
         [canvas.positions.reshape(-1, 3), *(xyz.reshape(1, 3) for _, xyz in custom)]
     )
-    finite = np.all(np.isfinite(positions), axis=1)
+    allowed = np.array(
+        [window.reprojection_selection.allows(video, name) for name in names], dtype=bool
+    )
+    finite = np.all(np.isfinite(positions), axis=1) & allowed
     # A point behind the camera projects to a mirror image in front of it.
     depth = positions @ model.rotation_matrix()[2] + model.translation[2]
     keep = finite & (depth > 0)

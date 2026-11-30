@@ -394,6 +394,10 @@ class WindowMutationTarget:
             window.video_grid.reorder_panes(order)
             window.sidebar.reorder_videos(order)
 
+    def set_reprojection_markers(self, selection: dict[str, tuple[str, ...]]) -> None:
+        with self.replaying():
+            self._window.reprojection_selection.apply_snapshot(selection)
+
     def apply_sync(
         self, source_id: str, offset: float, drift_ms_per_hour: float, evidence: Any
     ) -> None:

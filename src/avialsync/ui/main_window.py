@@ -44,6 +44,7 @@ from avialsync.core.identity_swaps import SwapGroup, SwapStore
 from avialsync.core.inspection import SourceInspection
 from avialsync.core.point_edits import PointEditStore
 from avialsync.core.pose import PoseSchema
+from avialsync.core.reprojection_selection import ReprojectionSelectionStore
 from avialsync.core.session import (
     SessionState,
     SyncProvenance,
@@ -192,6 +193,7 @@ class MainWindow(QMainWindow):
     _act_prev_suspect: QAction
     _act_next_suspect: QAction
     _act_add_marker: QAction
+    _act_pick_reprojection_markers: QAction
     _act_add_prop: QAction
     _act_mark_range: QAction
     _act_prev_marker: QAction
@@ -267,6 +269,8 @@ class MainWindow(QMainWindow):
         #: Which overlay layers show, globally and per camera. Nothing is
         #: drawn over a frame that the user cannot turn off.
         self.overlay_state = OverlayState()
+        self.reprojection_selection = ReprojectionSelectionStore()
+        self.reprojection_selection.observe(self._on_reprojection_selection_changed)
         apply_point_labels_default(self, repaint=False)
         #: Hand corrections to tracked points. Sparse, and written
         #: beside each pose file the moment they are made; the pose files
@@ -800,24 +804,17 @@ class MainWindow(QMainWindow):
         return action
 
     def _refresh_action_availability(self) -> None:
-        """Re-answer every registered precondition.
-
-        Cheap by construction: each precondition is a container check against
-        state the window already holds, and there are a couple of dozen of
-        them. It runs on the events that change what is loaded rather than on a
-        timer, plus whenever a menu is about to be shown, so a command reached
-        by shortcut or through the palette is as correctly enabled as one
-        reached by opening the menu it lives in.
-        """
+        """Re-answer every registered precondition."""
         for action, precondition, reason, original_tip in self._action_preconditions:
             try:
                 available = bool(precondition())
             except (AttributeError, RuntimeError):
-                # A pane or reader torn down mid-refresh answers nothing; an
-                # action that cannot prove it is available is not.
                 available = False
-            action.setEnabled(available)
-            action.setToolTip(original_tip if available else reason)
+            try:
+                action.setEnabled(available)
+                action.setToolTip(original_tip if available else reason)
+            except RuntimeError:
+                continue
 
     def _sweep_accessibility(self) -> None:
         """Name the widgets that were built after the window was.
@@ -1189,12 +1186,19 @@ class MainWindow(QMainWindow):
     def reset_transient_ui_state(self) -> None:
         """Clear transient playback, bout, plot-mode, and suspect-cache state."""
         self._suspect_cache = None
+        self.reprojection_selection.clear()
         self.changes_panel.ethogram_bar.cancel_active_bouts()
         self.transport.reset_transport_state()
         self.plot_pane.set_view_mode("stacked")
         clear_pins = getattr(self.plot_pane, "clear_pending_pins", None)
         if callable(clear_pins):
             clear_pins()
+
+    def _on_reprojection_selection_changed(self) -> None:
+        if getattr(self, "video_grid", None) is not None:
+            self.video_grid.refresh_point_edits()
+        if getattr(self, "_action_preconditions", None) is not None:
+            self._refresh_action_availability()
 
     def _start_session_load(self, path: Path) -> None:
         session_controller.start_session_load(self, path)
