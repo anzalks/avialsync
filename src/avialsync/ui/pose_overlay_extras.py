@@ -3,11 +3,21 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt
-from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontMetrics,
+    QImage,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPolygonF,
+)
 
 from avialsync.core.reprojected_pose_export import match_3d_to_2d_names
 from avialsync.core.settings_schema import setting_for
@@ -22,15 +32,19 @@ if TYPE_CHECKING:
 
 __all__ = [
     "DUAL_REPROJECTION_SKELETON_COLOR",
+    "LegendEntry",
+    "LegendLayout",
     "SOLO_SKELETON_COLOR",
     "confidence_threshold",
     "draw_2d_skeleton",
     "draw_epipolar_guides",
     "draw_magnifier_loupe",
     "draw_motion_trails",
+    "draw_overlay_legend",
     "epipolar_guides_for",
     "infer_2d_edges",
     "invalidate_overlay_settings_cache",
+    "layout_overlay_legend",
     "marker_radius",
     "skeleton_comparison_colors",
     "style_point_by_confidence",
@@ -355,6 +369,8 @@ def draw_magnifier_loupe(
     scale: float,
     offset_x: float,
     offset_y: float,
+    *,
+    top_left_y: int = 34,
 ) -> None:
     """Paint a 5x corner magnifier inset around *video_xy* during precision edits."""
     if image is None or image.isNull() or widget_width < 180 or widget_height < 180:
@@ -362,14 +378,13 @@ def draw_magnifier_loupe(
     vx, vy = video_xy
     cursor_wx = offset_x + vx * scale
     # Place inset in top-right unless the cursor is already in the right half, in
-    # which case place it in top-left (below the header readout).
+    # which case place it in top-left (below the header readout and any legend).
     margin = 10
-    top = 34
-    left = (
-        margin
-        if cursor_wx > widget_width * 0.5
-        else max(margin, widget_width - _LOUPE_SIZE - margin)
-    )
+    on_left = cursor_wx > widget_width * 0.5
+    top = max(34, top_left_y) if on_left else 34
+    if top + _LOUPE_SIZE + margin > widget_height:
+        top = max(margin, widget_height - _LOUPE_SIZE - margin)
+    left = margin if on_left else max(margin, widget_width - _LOUPE_SIZE - margin)
     target = QRectF(left, top, _LOUPE_SIZE, _LOUPE_SIZE)
 
     half_patch = (_LOUPE_SIZE / _LOUPE_ZOOM) * 0.5
@@ -435,3 +450,135 @@ def epipolar_guides_for(
         if len(curve) >= 2:
             guides.append((name, curve))
     return guides
+
+
+LegendEntry = tuple[str, tuple[int, int, int]] | tuple[str, tuple[int, int, int], str]
+_LEGEND_PAD_X = 8
+_LEGEND_PAD_Y = 5
+_LEGEND_GAP_X = 6
+_LEGEND_ROW_GAP = 3
+_LEGEND_DOT = 8
+
+
+@dataclass(frozen=True)
+class LegendLayout:
+    """Resolved non-overlapping bounding box and elided rows for a video legend."""
+
+    rect: QRectF
+    rows: tuple[tuple[str, tuple[int, int, int], str], ...]
+    font: QFont
+    swatch_width: int
+    row_height: int
+
+
+def layout_overlay_legend(
+    base_font: QFont,
+    entries: Sequence[LegendEntry],
+    widget_width: int,
+    widget_height: int,
+    chrome: Sequence[QRectF] = (),
+    *,
+    picture_bounds: QRectF | None = None,
+    snapshot_mode: bool = False,
+) -> LegendLayout | None:
+    """Place the overlay legend below top-left chrome, clear of zoom and view readouts."""
+    if not entries or widget_width < 64 or widget_height < 48:
+        return None
+    normalized: list[tuple[str, tuple[int, int, int], str]] = [
+        (item[0], item[1], item[2] if len(item) == 3 else "dot") for item in entries
+    ]
+    font = QFont(base_font)
+    if font.pointSizeF() > 0:
+        font.setPointSizeF(max(7.5, font.pointSizeF() * 0.9))
+    elif font.pixelSize() > 0:
+        font.setPixelSize(max(10, round(font.pixelSize() * 0.9)))
+    metrics = QFontMetrics(font)
+
+    margin = 8
+    swatch_w = 16 if any(kind != "dot" for _, _, kind in normalized) else _LEGEND_DOT
+    row_h = max(metrics.height(), _LEGEND_DOT)
+    height = _LEGEND_PAD_Y * 2 + row_h * len(normalized) + _LEGEND_ROW_GAP * (len(normalized) - 1)
+    max_box_w = max(56, widget_width - margin * 2)
+    chrome_w = _LEGEND_PAD_X * 2 + swatch_w + _LEGEND_GAP_X
+    max_text_w = max(20, max_box_w - chrome_w)
+    rows = tuple(
+        (metrics.elidedText(label, Qt.TextElideMode.ElideRight, max_text_w), color, kind)
+        for label, color, kind in normalized
+    )
+    width = min(max_box_w, chrome_w + max(metrics.horizontalAdvance(lbl) for lbl, _, _ in rows))
+
+    if snapshot_mode and picture_bounds is not None and picture_bounds.isValid():
+        left = max(
+            margin, min(round(picture_bounds.left()) + margin, widget_width - width - margin)
+        )
+        top = max(
+            margin, min(round(picture_bounds.top()) + margin, widget_height - height - margin)
+        )
+        return LegendLayout(QRectF(left, top, width, height), rows, font, swatch_w, row_h)
+
+    def _fit_column(col_left: int) -> int | None:
+        col_right = col_left + width
+        top = margin
+        bottom_limit = widget_height - margin
+        for rect in chrome:
+            if not rect.isValid() or rect.right() <= col_left or rect.left() >= col_right:
+                continue
+            if rect.top() <= margin + 4:
+                top = max(top, int(np.ceil(rect.bottom())) + 3)
+            else:
+                bottom_limit = min(bottom_limit, int(np.floor(rect.top())) - 3)
+        return top if top + height <= bottom_limit else None
+
+    left = margin
+    placed_top = _fit_column(left)
+    if placed_top is None:
+        right_left = max(margin, widget_width - width - margin)
+        placed_top = _fit_column(right_left)
+        if placed_top is not None:
+            left = right_left
+    if placed_top is None:
+        return None
+    return LegendLayout(QRectF(left, placed_top, width, height), rows, font, swatch_w, row_h)
+
+
+def draw_overlay_legend(painter: QPainter, plan: LegendLayout) -> None:
+    """Paint a pre-positioned overlay legend pill with dot or solid/dashed line swatches."""
+    painter.save()
+    painter.setFont(plan.font)
+    metrics = painter.fontMetrics()
+    rect = plan.rect
+    painter.setPen(QPen(QColor(255, 255, 255, 28), 1.0))
+    painter.setBrush(QColor(12, 14, 18, 178))
+    painter.drawRoundedRect(rect, 5.0, 5.0)
+
+    for idx, (label, color, kind) in enumerate(plan.rows):
+        row_top = rect.top() + _LEGEND_PAD_Y + idx * (plan.row_height + _LEGEND_ROW_GAP)
+        cy = row_top + plan.row_height * 0.5
+        if kind == "dot":
+            cx = rect.left() + _LEGEND_PAD_X + plan.swatch_width * 0.5
+            painter.setPen(QPen(QColor(0, 0, 0, 180), 1.0))
+            painter.setBrush(QColor(*color))
+            painter.drawEllipse(QPointF(cx, cy), _LEGEND_DOT * 0.5, _LEGEND_DOT * 0.5)
+        else:
+            x1 = rect.left() + _LEGEND_PAD_X + 1.0
+            x2 = rect.left() + _LEGEND_PAD_X + plan.swatch_width - 1.0
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            halo = QPen(QColor(0, 0, 0, 190), 3.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            stroke = QPen(QColor(*color, 240), 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            if kind == "dashed_line":
+                seg = min(5.0, (x2 - x1) * 0.36)
+                for seg_a, seg_b in ((x1, x1 + seg), (x2 - seg, x2)):
+                    painter.setPen(halo)
+                    painter.drawLine(QPointF(seg_a, cy), QPointF(seg_b, cy))
+                    painter.setPen(stroke)
+                    painter.drawLine(QPointF(seg_a, cy), QPointF(seg_b, cy))
+            else:
+                painter.setPen(halo)
+                painter.drawLine(QPointF(x1, cy), QPointF(x2, cy))
+                painter.setPen(stroke)
+                painter.drawLine(QPointF(x1, cy), QPointF(x2, cy))
+        painter.setPen(QColor(242, 244, 248))
+        tx = round(rect.left() + _LEGEND_PAD_X + plan.swatch_width + _LEGEND_GAP_X)
+        ty = round(row_top + (plan.row_height - metrics.height()) * 0.5 + metrics.ascent())
+        painter.drawText(tx, ty, label)
+    painter.restore()

@@ -198,7 +198,7 @@ def test_dual_overlay_keeps_marker_colors_and_splits_skeletons_into_white_and_pa
     tail_rgb = color_for_point("tail")
 
     _host, canvas = _make_canvas(qtbot)
-    track, readers = _build_two_point_track(tmp_path, (40.0, 50.0), (160.0, 50.0))
+    track, readers = _build_two_point_track(tmp_path, (40.0, 80.0), (160.0, 80.0))
     canvas.set_tracks([track])
     canvas.set_reprojection_source(lambda _t: [("nose", 40.0, 140.0), ("tail", 160.0, 140.0)])
     canvas.set_skeleton_edges_source(lambda: [("nose", "tail")])
@@ -210,13 +210,13 @@ def test_dual_overlay_keeps_marker_colors_and_splits_skeletons_into_white_and_pa
 
     img = _render_opaque(canvas)
     # Both raw dots and reprojected crosses stay synced with the 3D viewer per body part!
-    assert _matches_rgb(img.pixelColor(40, 50), nose_rgb)
-    assert _matches_rgb(img.pixelColor(160, 50), tail_rgb)
+    assert _matches_rgb(img.pixelColor(40, 80), nose_rgb)
+    assert _matches_rgb(img.pixelColor(160, 80), tail_rgb)
     assert _matches_rgb(img.pixelColor(40, 140), nose_rgb)
     assert _matches_rgb(img.pixelColor(160, 140), tail_rgb)
 
     # Raw 2D skeleton stays white (solid); reprojected skeleton uses pastel sky blue (dashed).
-    assert _is_whiteish(img.pixelColor(100, 50)), "raw 2D skeleton stays white in dual mode"
+    assert _is_whiteish(img.pixelColor(100, 80)), "raw 2D skeleton stays white in dual mode"
     assert any(_is_pastel_blue(img.pixelColor(x, 140)) for x in range(85, 116)), (
         "dashed reprojected skeleton switches to pastel sky blue in dual mode"
     )
@@ -276,3 +276,113 @@ def test_window_wires_reprojection_skeleton_toggle_per_camera_undo_and_3d_sync(
     finally:
         if isValid(win):
             win.close()
+
+
+def test_video_legend_avoids_bottom_right_view_coordinates_and_all_pane_chrome(
+    qtbot, tmp_path: Path
+) -> None:
+    """Legend moves below top-left camera name while keeping x/y zoom readout untouched."""
+    from PySide6.QtCore import QPointF, QRectF
+
+    from avialsync.ui.pose_overlay_extras import layout_overlay_legend
+    from avialsync.ui.video_pane import VideoPane
+
+    pane = VideoPane()
+    qtbot.addWidget(pane)
+    try:
+        pane.resize(420, 260)
+        pane.surface.set_frame(np.zeros((240, 320, 3), dtype=np.uint8))
+        pane.set_label("FaceCam")
+        pane.show()
+        qtbot.waitExposed(pane)
+
+        # Zoom and pan so the bottom-right '2.50x  x +18  y -7' readout is active.
+        pane.surface.set_view_transform(2.5, 18.0, -7.0)
+        QApplication.processEvents()
+
+        readout_rect = pane.surface.view_readout_rect()
+        assert readout_rect is not None
+        # Coordinates readout stays anchored in the bottom-right corner.
+        assert readout_rect.right() >= pane.surface.width() - 12
+        assert readout_rect.bottom() >= pane.surface.height() - 12
+
+        track, readers = _build_two_point_track(tmp_path, (80.0, 90.0), (200.0, 90.0))
+        canvas = pane.paint_canvas
+        canvas.set_tracks([track])
+        canvas.set_reprojection_source(lambda _t: [("nose", 80.0, 140.0), ("tail", 200.0, 140.0)])
+        canvas.set_skeleton_edges_source(lambda: [("nose", "tail")])
+        canvas.set_points_visible(True)
+        canvas.set_skeleton_2d_visible(True)
+        canvas.set_reprojection_visible(True)
+        canvas.set_reprojection_skeleton_visible(True)
+
+        geom = canvas._video_scale()
+        assert geom is not None
+        bounds, base_chrome = canvas._label_area(*geom)
+        entries = [
+            ("2D skeleton", SOLO_SKELETON_COLOR, "line"),
+            ("3D reprojection skeleton", DUAL_REPROJECTION_SKELETON_COLOR, "dashed_line"),
+        ]
+        plan = layout_overlay_legend(
+            canvas.font(),
+            entries,
+            canvas.width(),
+            canvas.height(),
+            base_chrome,
+            picture_bounds=bounds,
+        )
+        assert plan is not None
+        assert plan.rect.left() == pytest.approx(8.0)
+        assert plan.rect.top() > pane.lbl_name.geometry().bottom()
+        for raw_chrome in pane.chrome_rects():
+            assert not plan.rect.intersects(QRectF(raw_chrome)), (
+                f"legend {plan.rect} overlapped pane chrome {raw_chrome}"
+            )
+
+        # Render PaintCanvas alone and verify legend swatches draw in top-left, zero ink in
+        # bottom-right readout area!
+        overlay_img = QImage(canvas.width(), canvas.height(), QImage.Format.Format_ARGB32)
+        overlay_img.fill(QColor(0, 0, 0, 0))
+        canvas.render(overlay_img)
+
+        rx0 = max(0, readout_rect.left())
+        ry0 = max(0, readout_rect.top())
+        assert all(
+            overlay_img.pixelColor(x, y).alpha() == 0
+            for x in range(rx0, min(canvas.width(), readout_rect.right()))
+            for y in range(ry0, min(canvas.height(), readout_rect.bottom()))
+        ), "overlay legend must not draw any pixels over the bottom-right x/y readout"
+
+        lx0 = int(plan.rect.left())
+        ly0 = int(plan.rect.top())
+        ly1 = int(plan.rect.bottom())
+        assert any(
+            _is_pastel_blue(overlay_img.pixelColor(x, y))
+            for x in range(lx0 + 6, lx0 + 28)
+            for y in range(ly0 + 4, ly1 - 2)
+        ), "dashed pastel-blue swatch rendered inside top-left legend"
+
+        # Narrow pane elides cleanly instead of overflowing horizontally.
+        narrow = layout_overlay_legend(canvas.font(), entries, 130, 220, ())
+        assert narrow is not None
+        assert narrow.rect.right() <= 122
+        assert "…" in narrow.rows[1][0]
+
+        # Snapshot mode anchors inside the visible picture rectangle.
+        snap = layout_overlay_legend(
+            canvas.font(),
+            entries,
+            420,
+            260,
+            base_chrome,
+            picture_bounds=QRectF(QPointF(40.0, 30.0), QPointF(380.0, 230.0)),
+            snapshot_mode=True,
+        )
+        assert snap is not None
+        assert snap.rect.left() == pytest.approx(48.0)
+        assert snap.rect.top() == pytest.approx(38.0)
+
+        for r in readers:
+            r.source_reader.close()
+    finally:
+        pane.close()

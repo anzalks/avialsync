@@ -29,11 +29,14 @@ from avialsync.ui.marker_overlay import (
 from avialsync.ui.overlay_registry import default_visible_for
 from avialsync.ui.pose_overlay_extras import (
     SOLO_SKELETON_COLOR,
+    LegendEntry,
     confidence_threshold,
     draw_2d_skeleton,
     draw_epipolar_guides,
     draw_magnifier_loupe,
     draw_motion_trails,
+    draw_overlay_legend,
+    layout_overlay_legend,
     marker_radius,
     skeleton_comparison_colors,
     style_point_by_confidence,
@@ -442,24 +445,7 @@ class PaintCanvas(MarkerOverlayMixin):
         offset_y: float,
     ) -> None:
         """Draw the registered video layers with an active painter."""
-        bounds, chrome = self._label_area(scale, offset_x, offset_y)
-        if props:
-            draw_props(painter, props, scale, offset_x, offset_y, bounds, chrome)
-        if epipolar:
-            draw_epipolar_guides(painter, epipolar, scale, offset_x, offset_y)
-
-        if wheel is not None:
-            # Under the tracking, so a bar never hides the paw standing on it.
-            draw_wheel(
-                painter,
-                wheel,
-                scale,
-                offset_x,
-                offset_y,
-                show_facing=self._wheel_visible,
-                show_hidden=self._wheel_hidden_visible,
-            )
-
+        bounds, base_chrome = self._label_area(scale, offset_x, offset_y)
         reproj_points = self._resolve_reprojection() if want_reproject else []
         ordered_tracks = (
             sorted(self.tracks, key=lambda track: track.is_ensemble) if want_raw else []
@@ -482,9 +468,55 @@ class PaintCanvas(MarkerOverlayMixin):
             reprojection_active=reproj_has_visible,
         )
 
-        drawn: list[tuple[str, tuple[int, int, int]]] = []
+        visible_tracks = [
+            track
+            for track, is_primary, resolved in track_batches
+            if (self._skeleton_2d_visible and is_primary and len(resolved) >= 2)
+            or (draw_raw_points and bool(resolved))
+        ]
+        legend_entries: list[LegendEntry] = (
+            [(track.label, track.color, "dot") for track in visible_tracks]
+            if len(visible_tracks) > 1
+            else []
+        )
+        if (
+            raw_has_visible
+            and reproj_has_visible
+            and self._skeleton_2d_visible
+            and self._reprojection_skeleton_visible
+        ):
+            legend_entries.append((tr("2D skeleton"), raw_skel_rgb, "line"))
+            legend_entries.append((tr("3D reprojection skeleton"), reproj_skel_rgb, "dashed_line"))
+        legend_plan = (
+            self._legend_plan(painter, legend_entries, base_chrome, bounds)
+            if self._show_legend and len(legend_entries) > 1
+            else None
+        )
+        chrome = (
+            (*base_chrome, legend_plan.rect.adjusted(-3, -3, 3, 3))
+            if legend_plan is not None
+            else base_chrome
+        )
+
+        if props:
+            draw_props(painter, props, scale, offset_x, offset_y, bounds, chrome)
+        if epipolar:
+            draw_epipolar_guides(painter, epipolar, scale, offset_x, offset_y)
+
+        if wheel is not None:
+            # Under the tracking, so a bar never hides the paw standing on it.
+            draw_wheel(
+                painter,
+                wheel,
+                scale,
+                offset_x,
+                offset_y,
+                show_facing=self._wheel_visible,
+                show_hidden=self._wheel_hidden_visible,
+            )
+
         for track, is_primary, resolved in track_batches:
-            if self._draw_track(
+            self._draw_track(
                 painter,
                 track,
                 scale,
@@ -494,8 +526,7 @@ class PaintCanvas(MarkerOverlayMixin):
                 is_primary=is_primary,
                 draw_markers=draw_raw_points,
                 skeleton_color=raw_skel_rgb,
-            ):
-                drawn.append((track.label, track.color))
+            )
 
         if loose_active:
             self._draw_loose_readers(
@@ -515,17 +546,8 @@ class PaintCanvas(MarkerOverlayMixin):
                 and not (raw_has_visible and draw_raw_points),
             )
 
-        legend_entries = list(drawn) if len(drawn) > 1 else []
-        if (
-            raw_has_visible
-            and reproj_has_visible
-            and self._skeleton_2d_visible
-            and self._reprojection_skeleton_visible
-        ):
-            legend_entries.append((tr("2D skeleton"), raw_skel_rgb))
-            legend_entries.append((tr("3D reprojection skeleton"), reproj_skel_rgb))
-        if self._show_legend and len(legend_entries) > 1:
-            self._draw_legend(painter, legend_entries)
+        if legend_plan is not None:
+            draw_overlay_legend(painter, legend_plan)
 
         if draw_custom:
             self._draw_custom(painter, scale, offset_x, offset_y)
@@ -535,6 +557,11 @@ class PaintCanvas(MarkerOverlayMixin):
         if self._loupe_visible and self._loupe_video_xy is not None:
             surface = getattr(self.parent(), "surface", None)
             image = getattr(surface, "_image", None) if surface is not None else None
+            loupe_top_left = (
+                int(np.ceil(legend_plan.rect.bottom())) + 6
+                if legend_plan is not None and legend_plan.rect.left() < self.width() * 0.5
+                else 34
+            )
             draw_magnifier_loupe(
                 painter,
                 image,
@@ -544,6 +571,7 @@ class PaintCanvas(MarkerOverlayMixin):
                 scale,
                 offset_x,
                 offset_y,
+                top_left_y=loupe_top_left,
             )
 
     def _label_area(
@@ -706,40 +734,35 @@ class PaintCanvas(MarkerOverlayMixin):
             if self._point_labels_visible and point.name:
                 self._draw_point_label(painter, label_font, qcolor, point.name, x, y)
 
-    def _draw_legend(
-        self, painter: QPainter, entries: list[tuple[str, tuple[int, int, int]]]
-    ) -> None:
-        """Name each overlaid source so colour is never the only distinction."""
-        font = QFont(painter.font())
-        font.setPointSize(max(7, font.pointSize() - 1))
-        painter.setFont(font)
-        metrics = painter.fontMetrics()
+    def _legend_plan(
+        self,
+        painter: QPainter,
+        entries: list[LegendEntry],
+        chrome: tuple[QRectF, ...],
+        bounds: QRectF,
+    ):
+        """Compute a non-overlapping legend box below top-left chrome."""
+        surface = getattr(self.parent(), "surface", None)
+        snapshot_mode = surface is not None and not getattr(surface, "readout_shown", True)
+        return layout_overlay_legend(
+            painter.font(),
+            entries,
+            self.width(),
+            self.height(),
+            chrome,
+            picture_bounds=bounds,
+            snapshot_mode=snapshot_mode,
+        )
 
-        swatch = 8
-        padding = 6
-        spacing = 4
-        line_height = max(metrics.height(), swatch) + spacing
-        width = max(metrics.horizontalAdvance(label) for label, _ in entries) + swatch + padding * 3
-        height = line_height * len(entries) + padding
-        left = self.width() - width - 8
-        top = self.height() - height - 8
-
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(0, 0, 0, 140))
-        painter.drawRoundedRect(left, top, width, height, 4, 4)
-
-        y = top + padding
-        for label, color in entries:
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(*color))
-            painter.drawEllipse(left + padding, y + 2, swatch, swatch)
-            painter.setPen(QColor(240, 240, 240))
-            painter.drawText(
-                left + padding * 2 + swatch,
-                y + metrics.ascent(),
-                label,
-            )
-            y += line_height
+    def _draw_legend(self, painter: QPainter, entries: list[LegendEntry]) -> None:
+        """Name each overlaid source or skeleton without covering pane readouts."""
+        geometry = self._video_scale()
+        bounds, chrome = (
+            self._label_area(*geometry) if geometry is not None else (QRectF(self.rect()), ())
+        )
+        plan = self._legend_plan(painter, entries, chrome, bounds)
+        if plan is not None:
+            draw_overlay_legend(painter, plan)
 
     def update_time(self, t: float) -> None:
         """Move the overlay to *t*, repainting only if it has marks to move.

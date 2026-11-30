@@ -625,6 +625,22 @@ class VideoSurface(QWidget):
         """
         return f"{self._zoom:.2f}×  x {self._pan.x():+.0f}  y {self._pan.y():+.0f}"
 
+    def view_readout_rect(self) -> QRect | None:
+        """Bounding box of the bottom-right zoom/pan readout when shown."""
+        if (
+            not self.readout_shown
+            or self.is_default_view
+            or self.width() <= 0
+            or self.height() <= 0
+        ):
+            return None
+        readout = self.view_readout()
+        metrics = self.fontMetrics()
+        advance = metrics.horizontalAdvance(readout)
+        left = max(6, self.width() - advance - 8)
+        top = max(0, self.height() - 8 - metrics.ascent())
+        return QRect(left, top, advance + 2, metrics.height() + 2)
+
 
 _OSD_DETAILS = ("compact", "full")
 
@@ -1387,6 +1403,11 @@ class VideoPane(VideoTimingMixin, QWidget):
             if label.isVisible() and label.width() > 0
         ]
         rects.append(QRect(self.zoom_controls.pos(), self.zoom_controls.sizeHint()))
+        readout_rect = self.surface.view_readout_rect()
+        if readout_rect is not None:
+            rects.append(
+                QRect(self.surface.mapTo(self, readout_rect.topLeft()), readout_rect.size())
+            )
         return tuple(rects)
 
     def _osd_reserve(self) -> int:

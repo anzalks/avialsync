@@ -14,6 +14,10 @@ full history is in git. Versions follow the tags in the repository.
   `Exports` tab preserving headers, `scorer`, and `likelihood` untouched (D-255).
 
 ### Fixed
+- Video overlay track/skeleton legends now anchor below the top-left camera header with solid/dashed
+  limb swatches, right-edge elision on narrow tiles, and full chrome avoidance (`chrome_rects`), keeping
+  the bottom-right zoom/pan coordinate readout (`x`, `y`) unobstructed and preventing prop/wheel/loupe
+  collisions (D-255).
 - `Export Changes`, `Relink`, and `Batch Import` tables disable multi-line cell word-wrapping and
   middle-elide long paths so Windows drive colons (`C:\…`) no longer break onto a clipped second line
   as `C:...`, while `Export Changes` hides unused retraining `Format` / `Scorer` columns and keeps
