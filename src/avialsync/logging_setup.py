@@ -29,9 +29,15 @@ A log line is for whoever launched the process from a shell.
 
 from __future__ import annotations
 
+import io
 import logging
 import os
 import sys
+import tempfile
+from pathlib import Path
+from typing import TextIO
+
+from avialsync.core.cache import cache_root
 
 #: Env var overriding the console level, e.g. ``AVIALSYNC_LOG_LEVEL=DEBUG``.
 LEVEL_ENV = "AVIALSYNC_LOG_LEVEL"
@@ -43,6 +49,55 @@ _FORMAT = "%(levelname)s %(name)s: %(message)s"
 
 #: Marks the handler as ours, so a second call replaces rather than duplicates.
 _HANDLER_NAME = "avialsync-console"
+_MAX_STARTUP_LOG_BYTES = 1_048_576
+_FALLBACK_STREAM: TextIO | None = None
+
+
+def startup_log_path() -> Path:
+    """Return a writable per-user log path for consoleless desktop launches."""
+    candidates = (
+        cache_root() / "logs" / "startup.log",
+        Path(tempfile.gettempdir()) / "avialsync-startup.log",
+    )
+    for candidate in candidates:
+        try:
+            candidate.parent.mkdir(parents=True, exist_ok=True)
+            return candidate
+        except OSError:
+            continue
+    return candidates[-1]
+
+
+def ensure_standard_streams() -> Path | None:
+    """Attach a writable stream when a ``console=False`` GUI launch has ``None``.
+
+    Double-clicking a frozen Windows ``runw.exe`` or macOS ``.app`` bundle sets
+    ``sys.stdout`` and ``sys.stderr`` to ``None``. Any ``argparse`` message,
+    ``warnings.warn``, or ``StreamHandler(sys.stderr)`` write then raises
+    ``AttributeError`` unless a fallback file or memory stream is installed.
+    """
+    global _FALLBACK_STREAM
+    if sys.stdout is not None and sys.stderr is not None:
+        return None
+    log_path: Path | None = None
+    if _FALLBACK_STREAM is None or _FALLBACK_STREAM.closed:
+        candidate = startup_log_path()
+        try:
+            if candidate.is_file() and candidate.stat().st_size > _MAX_STARTUP_LOG_BYTES:
+                candidate.write_text("", encoding="utf-8")
+            _FALLBACK_STREAM = candidate.open("a", encoding="utf-8", buffering=1)
+            log_path = candidate
+        except OSError:
+            _FALLBACK_STREAM = io.StringIO()
+    else:
+        name = getattr(_FALLBACK_STREAM, "name", None)
+        if isinstance(name, str) and name:
+            log_path = Path(name)
+    if sys.stdout is None:
+        sys.stdout = _FALLBACK_STREAM
+    if sys.stderr is None:
+        sys.stderr = _FALLBACK_STREAM
+    return log_path
 
 
 class DedupeFilter(logging.Filter):
@@ -93,6 +148,7 @@ def configure_logging() -> logging.Handler:
     for existing in [h for h in root.handlers if h.get_name() == _HANDLER_NAME]:
         root.removeHandler(existing)
 
+    ensure_standard_streams()
     handler = logging.StreamHandler(sys.stderr)
     handler.set_name(_HANDLER_NAME)
     handler.setFormatter(logging.Formatter(_FORMAT))

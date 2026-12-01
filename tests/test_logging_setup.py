@@ -15,6 +15,7 @@ anonymous voice, the second one repeated once per channel carrying the unit.
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 import pytest
 
@@ -162,3 +163,45 @@ def test_configuring_twice_does_not_double_every_line(console) -> None:
 
     after = sum(1 for h in root.handlers if h.get_name() == "avialsync-console")
     assert before == after == 1
+
+
+def test_consoleless_null_streams_and_startup_crash_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windowed ``console=False`` builds have None stdio; logging and crash reports must survive."""
+    import sys
+
+    import avialsync.logging_setup as ls
+    from avialsync.ui.feedback.startup_error import report_startup_failure
+
+    monkeypatch.setattr(ls, "cache_root", lambda: tmp_path)
+    monkeypatch.setattr(ls, "_FALLBACK_STREAM", None)
+    orig_out, orig_err = sys.stdout, sys.stderr
+    root = logging.getLogger()
+    before_handlers, before_level = list(root.handlers), root.level
+    try:
+        sys.stdout = None  # type: ignore[assignment]
+        sys.stderr = None  # type: ignore[assignment]
+        handler = configure_logging()
+        assert sys.stdout is not None and sys.stderr is not None
+        logging.getLogger("avialsync.startup").warning("windowed warning test")
+        handler.flush()
+
+        try:
+            raise RuntimeError("simulated fatal startup error")
+        except RuntimeError as err:
+            crash_path = report_startup_failure(err, show_dialog=False)
+
+        assert crash_path == tmp_path / "logs" / "startup.log"
+        assert crash_path is not None and crash_path.is_file()
+        content = crash_path.read_text(encoding="utf-8")
+        assert "windowed warning test" in content
+        assert "simulated fatal startup error" in content
+    finally:
+        if ls._FALLBACK_STREAM is not None and not ls._FALLBACK_STREAM.closed:
+            ls._FALLBACK_STREAM.close()
+        ls._FALLBACK_STREAM = None
+        sys.stdout = orig_out
+        sys.stderr = orig_err
+        root.handlers = before_handlers
+        root.setLevel(before_level)

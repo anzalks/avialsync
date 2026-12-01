@@ -27,9 +27,24 @@ SolidCompression=yes
 WizardStyle=modern
 SetupIconFile=avialsync.ico
 ArchitecturesInstallIn64BitMode=x64 arm64
+CloseApplications=yes
+ChangesAssociations=yes
+
+; Remove any prior `_internal` runtime directory before extracting an upgrade so
+; stale hashed DLLs or moved extension modules from an earlier version cannot
+; collide with the newly bundled PySide6 / PyAV / NumPy / SciPy libraries.
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\_internal"
+Type: files; Name: "{app}\{#MyAppExeName}"
 
 [Files]
 Source: "..\..\dist\avialsync\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+
+[Registry]
+Root: HKA; Subkey: "Software\Classes\.avv\OpenWithProgids"; ValueType: string; ValueName: "AvialSyncSession.avv"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\AvialSyncSession.avv"; ValueType: string; ValueName: ""; ValueData: "AvialSync Session"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\AvialSyncSession.avv\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#MyAppExeName},0"
+Root: HKA; Subkey: "Software\Classes\AvialSyncSession.avv\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

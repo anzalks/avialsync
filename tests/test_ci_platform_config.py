@@ -202,12 +202,24 @@ def test_macos_disk_image_ships_a_launchable_application() -> None:
     release_workflow = WORKFLOW_PATHS[1].read_text(encoding="utf-8")
     spec = Path("packaging/avialsync.spec").read_text(encoding="utf-8")
     make_dmg = Path("packaging/macos/make_dmg.sh").read_text(encoding="utf-8")
+    notarize = Path("packaging/macos/sign_notarize.sh").read_text(encoding="utf-8")
+    inno = Path("packaging/windows/avialsync.iss").read_text(encoding="utf-8")
+    appimage = Path("packaging/linux/make_appimage.sh").read_text(encoding="utf-8")
 
     assert "name='AvialSync.app'" in spec
     assert "bundle_identifier=" in spec
+    assert "upx=False" in spec and "upx=True" not in spec
     assert "make_dmg.sh dist/AvialSync.app" in release_workflow
-    assert '*.app) cp -R "$bundle_dir" "$staging_dir/AvialSync.app"' in make_dmg
+    assert "sign_notarize.sh adhoc dist/AvialSync.app" in release_workflow
+    assert "adhoc_sign_app()" in notarize
+    assert '*.app) ditto "$bundle_dir" "$staging_dir/AvialSync.app"' in make_dmg
+    assert "[InstallDelete]" in inno and r'Name: "{app}\_internal"' in inno
+    assert "unset PYTHONHOME PYTHONPATH QT_PLUGIN_PATH QML2_IMPORT_PATH" in appimage
     assert "needs: verify_release_ref" in release_workflow
+    for shell_script in Path("packaging").rglob("*.sh"):
+        assert "\r" not in shell_script.read_bytes().decode("utf-8"), (
+            f"{shell_script} has CRLF line endings; macOS/Linux bash rejects CRLF options"
+        )
 
 
 def test_signing_is_wired_but_optional() -> None:

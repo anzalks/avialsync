@@ -128,24 +128,63 @@ def smoke_drop_in_plugins(bundle_dir: Path, timeout: float = 60.0) -> None:
                 raise RuntimeError(f"The bundle did not load the drop-in {name!r}:\n{text}")
 
 
+def smoke_consoleless_launch(bundle_dir: Path, timeout: float = 30.0) -> None:
+    """Verify launching with no attached stdio handles and macOS Finder ``-psn_*`` args."""
+    executable = bundle_executable(bundle_dir)
+    env = os.environ.copy()
+    env["QT_QPA_PLATFORM"] = "offscreen"
+    env["AVIALSYNC_SMOKE_DEADLINE_S"] = f"{max(5.0, timeout - 5.0):.1f}"
+    extra: dict[str, object] = {}
+    if sys.platform == "win32":
+        extra["creationflags"] = getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+    try:
+        subprocess.run(
+            [str(executable), "-psn_0_12345", "--smoke-test"],
+            cwd=bundle_dir,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+            timeout=timeout,
+            **extra,  # type: ignore[arg-type]
+        )
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError(
+            f"Consoleless AvialSync launch did not close within {timeout:.0f} seconds"
+        ) from error
+    except subprocess.CalledProcessError as error:
+        raise RuntimeError(
+            f"Consoleless AvialSync launch exited with code {error.returncode}"
+        ) from error
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle_dir", type=Path)
     parser.add_argument("--timeout", type=float, default=20.0)
     parser.add_argument("--demo", action="store_true")
     parser.add_argument(
+        "--consoleless",
+        action="store_true",
+        help="Also launch detached with DEVNULL stdio and a Finder -psn_* token.",
+    )
+    parser.add_argument(
         "--qt-platform",
         default="offscreen",
         help="Qt platform plugin to require; 'xcb' needs a running display server.",
     )
     args = parser.parse_args()
+    resolved = args.bundle_dir.resolve()
     smoke_bundle(
-        args.bundle_dir.resolve(),
+        resolved,
         args.timeout,
         demo=args.demo,
         qt_platform=args.qt_platform,
     )
-    smoke_drop_in_plugins(args.bundle_dir.resolve())
+    if args.consoleless:
+        smoke_consoleless_launch(resolved)
+    smoke_drop_in_plugins(resolved)
     print(f"AvialSync bundle smoke test passed ({args.qt_platform}, drop-in plugins)")
 
 

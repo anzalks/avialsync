@@ -8,6 +8,7 @@
 # developer's login keychain, because CI has none.
 #
 #   sign_notarize.sh sign     dist/AvialSync.app
+#   sign_notarize.sh adhoc    dist/AvialSync.app
 #   sign_notarize.sh notarize installer-output/AvialSync.dmg
 #
 # Environment:
@@ -19,8 +20,8 @@
 #   MACOS_NOTARY_TEAM_ID        team identifier                  (notarize)
 set -euo pipefail
 
-action=${1:?"usage: sign_notarize.sh <sign|notarize> <path>"}
-target=${2:?"usage: sign_notarize.sh <sign|notarize> <path>"}
+action=${1:?"usage: sign_notarize.sh <sign|adhoc|notarize> <path>"}
+target=${2:?"usage: sign_notarize.sh <sign|adhoc|notarize> <path>"}
 
 require_env() {
     for name in "$@"; do
@@ -72,11 +73,33 @@ notarize_dmg() {
     xcrun stapler validate "$target"
 }
 
+adhoc_sign_app() {
+    # When no Apple Developer ID certificate is configured, nested wheels keep
+    # third-party Team IDs while the main executable is ad-hoc signed, causing
+    # LaunchServices/amfid on Apple Silicon to reject the bundle at launch even
+    # after Gatekeeper approval. Re-sign nested Mach-O files and frameworks
+    # bottom-up with a uniform ad-hoc signature ("-") before sealing the .app.
+    while IFS= read -r -d '' binary; do
+        codesign --force --sign - "$binary"
+    done < <(find "$target/Contents" -type f \( -name '*.dylib' -o -name '*.so' \) -print0)
+    while IFS= read -r -d '' framework; do
+        codesign --force --sign - "$framework"
+    done < <(find "$target/Contents" -depth -type d -name '*.framework' -print0)
+    if [ -d "$target/Contents/MacOS" ]; then
+        while IFS= read -r -d '' executable; do
+            codesign --force --sign - "$executable"
+        done < <(find "$target/Contents/MacOS" -type f -print0)
+    fi
+    codesign --force --sign - "$target"
+    codesign --verify --deep --strict --verbose=2 "$target"
+}
+
 case "$action" in
     sign) sign_app ;;
+    adhoc) adhoc_sign_app ;;
     notarize) notarize_dmg ;;
     *)
-        echo "sign_notarize.sh: unknown action '$action'; use sign or notarize." >&2
+        echo "sign_notarize.sh: unknown action '$action'; use sign, adhoc, or notarize." >&2
         exit 1
         ;;
 esac

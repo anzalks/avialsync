@@ -154,3 +154,25 @@ def test_linux_release_proves_the_bundle_opens_on_a_real_display() -> None:
     # Qt 6 loads these through the xcb plugin; a desktop has them, so the check
     # is of the bundle's own plugin set rather than of the runner image.
     assert "libxcb-cursor0" in release_workflow
+
+
+def test_consoleless_smoke_passes_finder_psn_and_devnull_stdio(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Installed desktop launchers detach stdio and macOS Finder may pass -psn_*."""
+    smoke = _load_smoke_module()
+    executable = tmp_path / ("avialsync.exe" if smoke.sys.platform == "win32" else "avialsync")
+    executable.touch()
+    calls: list[tuple[list[str], dict[str, object]]] = []
+
+    def fake_run(command: list[str], **kwargs: object) -> None:
+        calls.append((command, kwargs))
+
+    monkeypatch.setattr(smoke.subprocess, "run", fake_run)
+    smoke.smoke_consoleless_launch(tmp_path, timeout=15.0)
+
+    command, kwargs = calls[0]
+    assert command == [str(executable), "-psn_0_12345", "--smoke-test"]
+    assert kwargs["stdin"] == subprocess.DEVNULL
+    assert kwargs["stdout"] == subprocess.DEVNULL
+    assert kwargs["stderr"] == subprocess.DEVNULL

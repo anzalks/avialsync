@@ -53,6 +53,25 @@ def test_bare_launch_opens_nothing() -> None:
     assert args.path is None
 
 
+def test_finder_psn_and_open_with_file_arguments_are_accepted(tmp_path: Path) -> None:
+    """macOS Finder -psn_* tokens and OS 'Open With' bare paths must launch cleanly."""
+    session = tmp_path / "trial.avv"
+    session.write_text("{}", encoding="utf-8")
+
+    psn_only = _parse_args(["-psn_0_98765"])
+    assert psn_only.command is None and psn_only.path is None
+
+    open_with_file = _parse_args([str(session)])
+    assert open_with_file.command == "open" and open_with_file.path == session
+
+    psn_plus_folder = _parse_args(["-psn_0_98765", str(tmp_path)])
+    assert psn_plus_folder.command == "open" and psn_plus_folder.path == tmp_path
+
+    # Unknown non-existent words still fail on the CLI rather than opening empty
+    with pytest.raises(SystemExit):
+        _parse_args(["not-a-command-or-existing-path"])
+
+
 def test_open_routes_through_the_drag_and_drop_scan(tmp_path: Path, qtbot) -> None:
     """`open` and dropping the same path must not drift apart.
 

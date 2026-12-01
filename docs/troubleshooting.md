@@ -1,5 +1,20 @@
 # Troubleshooting
 
+## An installed desktop app does not open
+
+If a desktop installer (`AvialSync-Setup.exe`, `AvialSync.dmg`, or `AvialSync.AppImage`) fails to
+open a window after you grant the operating system's first-launch security prompt, check the
+diagnostic log written automatically on consoleless launches:
+
+- **Windows:** `%LOCALAPPDATA%\avialsync\Cache\logs\startup.log`
+- **macOS:** `~/Library/Caches/avialsync/logs/startup.log`
+- **Linux:** `~/.cache/avialsync/logs/startup.log`
+
+On macOS 15+, if Gatekeeper still blocks a downloaded `.dmg` copy after moving **AvialSync** to
+Applications, open **System Settings → Privacy & Security → Open Anyway** or run
+`xattr -dr com.apple.quarantine /Applications/AvialSync.app`. On Linux distributions without FUSE 2,
+run `./AvialSync.AppImage --appimage-extract-and-run`.
+
 ## A startup error naming numpy or quantities
 
 A traceback ending in `AttributeError: type object 'numpy.ndarray' has no attribute 'ptp'`, raised

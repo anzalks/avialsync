@@ -45,6 +45,13 @@ full history is in git. Versions follow the tags in the repository.
   (remapping relinked camera paths) and `prop_tracking` feature selections instead of resetting them
   to defaults, and `Export Snapshot` (`Ctrl+E`) now renders sticky pinned plot rows as well as active
   `Grouped`, `Overlaid`, and `Heatmap` plot modes (D-252, D-255, D-256).
+- Desktop installers now survive consoleless (`sys.stdout`/`sys.stderr = None`) launches and write
+  unexpected startup tracebacks to `<cache_root>/logs/startup.log` (with a diagnostic dialog on
+  desktop builds), accept macOS Finder `-psn_*` launch flags, Finder file-open events, and bare
+  `"Open With"` `.avv`/folder arguments, ad-hoc re-sign nested frameworks and stage `AvialSync.app`
+  with `ditto` on unsigned macOS builds, clean prior `_internal` DLL trees on Windows Inno Setup
+  upgrades with `upx=False`, and isolate Linux `AppImage` launches from host `PYTHONHOME` /
+  `PYTHONPATH` / `QT_PLUGIN_PATH` variables.
 - `avialsync --version` (`-V`) prints the running package version cleanly on the CLI without starting Qt,
   and frozen PyInstaller bundles now ship the root AGPL-3.0-or-later `LICENSE` file alongside
   `CITATION.cff` (D-076, D-228).

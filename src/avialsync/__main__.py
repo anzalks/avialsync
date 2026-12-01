@@ -11,8 +11,26 @@ from pathlib import Path
 from avialsync import __version__
 
 
+def _normalize_launch_argv(argv: list[str]) -> list[str]:
+    """Strip macOS Finder ``-psn_*`` tokens and promote bare existing paths to ``open``."""
+    cleaned = [arg for arg in argv if not arg.startswith("-psn_")]
+    if (
+        len(cleaned) == 1
+        and cleaned[0] not in ("demo", "open", "plugin-check")
+        and not cleaned[0].startswith("-")
+    ):
+        try:
+            exists = Path(cleaned[0]).exists()
+        except OSError:
+            exists = False
+        if exists:
+            return ["open", cleaned[0]]
+    return cleaned
+
+
 def _parse_args(argv: list[str]) -> argparse.Namespace:
     """Parse the supported AvialSync command-line arguments."""
+    cleaned = _normalize_launch_argv(argv)
     parser = argparse.ArgumentParser(prog="avialsync")
     parser.add_argument(
         "-V",
@@ -41,7 +59,7 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
         type=Path,
         help="plugin-check: also write the report here (an installed app has no terminal).",
     )
-    args = parser.parse_args(argv)
+    args = parser.parse_args(cleaned)
     if args.command == "open":
         if args.path is None:
             parser.error("open needs a path: avialsync open <session.avv|folder>")
@@ -77,20 +95,10 @@ def _plugin_check(path: Path | None, output: Path | None) -> int:
     return 0 if report.ok else 1
 
 
-def main() -> None:
-    args = _parse_args(sys.argv[1:])
-    if args.command == "plugin-check":
-        sys.exit(_plugin_check(args.path, args.output))
-
-    # Before anything can log. Without this the stdlib's last-resort handler
-    # prints bare messages, so AvialSync's own reports and a dependency's are
-    # indistinguishable on the terminal.
-    from avialsync.logging_setup import configure_logging
-
-    configure_logging()
-
-    from PySide6.QtCore import QTimer
-    from PySide6.QtGui import QIcon
+def _launch_gui(args: argparse.Namespace) -> int:
+    """Construct the Qt application and main window and enter the event loop."""
+    from PySide6.QtCore import QEvent, QObject, QTimer
+    from PySide6.QtGui import QFileOpenEvent, QIcon
     from PySide6.QtWidgets import QApplication
 
     from avialsync.demo import DEMO_CHANNEL_COUNT, DEMO_VIDEO_COUNT, DemoLaunch
@@ -99,7 +107,7 @@ def main() -> None:
     from avialsync.ui.theme import load_saved_font_size, load_saved_theme
     from avialsync.ui.time_format import apply_number_locale
 
-    app = QApplication(sys.argv)
+    app = QApplication(sys.argv[:1])
     app_icon = QIcon(str(files("avialsync.resources").joinpath("avialsync.png")))
     app.setWindowIcon(app_icon)
 
@@ -112,10 +120,7 @@ def main() -> None:
     apply_number_locale()
 
     # Qt sets LC_NUMERIC from the user's locale, so "1.5" parses as 1 in a
-    # decimal-comma locale. This existed for libmpv, whose option parser was
-    # locale-sensitive; PyAV's is not, so the decoder no longer needs it. It is
-    # kept because the change is process-wide and cheap to hold, not because
-    # anything still depends on it — see MIGRATION_PYAV.md step 8.
+    # decimal-comma locale.
     locale.setlocale(locale.LC_NUMERIC, "C")
 
     load_saved_theme(app)
@@ -123,6 +128,19 @@ def main() -> None:
 
     win = MainWindow()
     win.setWindowIcon(app_icon)
+
+    class _FinderFileOpenFilter(QObject):
+        def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+            if event.type() == QEvent.Type.FileOpen and isinstance(event, QFileOpenEvent):
+                target = event.file()
+                if target:
+                    QTimer.singleShot(0, lambda p=Path(target): win.open_path(p))
+                    return True
+            return super().eventFilter(watched, event)
+
+    file_open_filter = _FinderFileOpenFilter(app)
+    app.installEventFilter(file_open_filter)
+
     win.show()
     demo_launch = DemoLaunch(win) if args.command == "demo" else None
     if demo_launch is not None:
@@ -135,9 +153,6 @@ def main() -> None:
         QTimer.singleShot(250, win.close)
     elif args.smoke_test:
         smoke_started = time.monotonic()
-        # The harness sets this below its own timeout so this deadline fires
-        # first and reports what the demo was still waiting for. A slow runner
-        # needs a longer budget than a workstation, so it is not a constant.
         smoke_deadline = float(os.environ.get("AVIALSYNC_SMOKE_DEADLINE_S", "110"))
 
         def poll_demo_ready() -> None:
@@ -169,7 +184,27 @@ def main() -> None:
             QTimer.singleShot(50, poll_demo_ready)
 
         QTimer.singleShot(50, poll_demo_ready)
-    sys.exit(app.exec())
+    return int(app.exec())
+
+
+def main() -> None:
+    os.environ.setdefault("PYTHONNOUSERSITE", "1")
+    from avialsync.logging_setup import configure_logging, ensure_standard_streams
+
+    ensure_standard_streams()
+    args = _parse_args(sys.argv[1:])
+    if args.command == "plugin-check":
+        sys.exit(_plugin_check(args.path, args.output))
+
+    configure_logging()
+    try:
+        code = _launch_gui(args)
+    except Exception as exc:
+        from avialsync.ui.feedback.startup_error import report_startup_failure
+
+        report_startup_failure(exc)
+        sys.exit(1)
+    sys.exit(code)
 
 
 if __name__ == "__main__":

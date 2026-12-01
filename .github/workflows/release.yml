@@ -283,7 +283,7 @@ jobs:
         run: python -c "import av; print(f'PyAV {av.__version__} with bundled FFmpeg')"
       - run: python packaging/build_bundle.py --dist-dir dist
       - name: Smoke test the bundle
-        run: python packaging/smoke_test.py dist/avialsync --demo --timeout 300
+        run: python packaging/smoke_test.py dist/avialsync --demo --timeout 300 --consoleless
       - name: Prove the Linux bundle opens on a real display
         if: runner.os == 'Linux'
         # Every other check runs offscreen, which never loads the xcb plugin a
@@ -323,6 +323,14 @@ jobs:
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
           MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
         run: bash packaging/macos/sign_notarize.sh sign dist/AvialSync.app
+      - name: Ad-hoc sign the macOS application bundle when unsigned
+        # Without Developer ID credentials, nested frameworks keep vendor Team
+        # IDs while the main executable is ad-hoc, causing LaunchServices/amfid
+        # on Apple Silicon to reject the .app even after Gatekeeper approval.
+        if: runner.os == 'macOS' && env.MACOS_CERTIFICATE_P12 == ''
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+        run: bash packaging/macos/sign_notarize.sh adhoc dist/AvialSync.app
       - name: Smoke test the macOS application bundle
         if: runner.os == 'macOS'
         # The .app is what the disk image ships, so it is what must start.

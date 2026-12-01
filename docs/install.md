@@ -164,8 +164,9 @@ The `pip` install below is also entirely per-user.
 The artifacts are not yet code-signed or notarized, so the operating system reports an unidentified
 developer the first time you open one.
 
-- **macOS:** right-click **AvialSync** and choose **Open** once, or run
-  `xattr -dr com.apple.quarantine /Applications/AvialSync.app`.
+- **macOS:** open **AvialSync** once, then in **System Settings → Privacy & Security** select **Open
+  Anyway** (on macOS 14 and earlier, right-click **AvialSync** and choose **Open**), or clear
+  quarantine directly with `xattr -dr com.apple.quarantine /Applications/AvialSync.app`.
 - **Windows:** choose **More info → Run anyway** in the SmartScreen prompt.
 
 ### Support boundaries

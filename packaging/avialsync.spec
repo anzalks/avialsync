@@ -93,7 +93,9 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    # UPX corrupts Windows Control Flow Guard / Qt6 / PyAV DLLs and invalidates
+    # Mach-O code signatures on macOS.
+    upx=False,
     console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
@@ -106,7 +108,7 @@ coll = COLLECT(
     a.binaries,
     a.datas,
     strip=False,
-    upx=True,
+    upx=False,
     upx_exclude=[],
     name='avialsync',
 )
@@ -134,7 +136,15 @@ if sys.platform == "darwin":
             'CFBundleDisplayName': 'AvialSync',
             'CFBundleShortVersionString': release_version,
             'CFBundleVersion': full_version,
+            'NSPrincipalClass': 'NSApplication',
             'NSHighResolutionCapable': True,
             'LSApplicationCategoryType': 'public.app-category.education',
+            'CFBundleDocumentTypes': [
+                {
+                    'CFBundleTypeName': 'AvialSync Session',
+                    'CFBundleTypeExtensions': ['avv'],
+                    'CFBundleTypeRole': 'Editor',
+                }
+            ],
         },
     )

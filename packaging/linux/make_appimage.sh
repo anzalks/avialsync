@@ -13,6 +13,8 @@ mkdir -p "$appdir/usr/avialsync"
 cp -R "$bundle_dir/." "$appdir/usr/avialsync/"
 cat > "$appdir/AppRun" <<'EOF'
 #!/usr/bin/env sh
+unset PYTHONHOME PYTHONPATH QT_PLUGIN_PATH QML2_IMPORT_PATH
+export PYTHONNOUSERSITE=1
 exec "$(dirname "$0")/usr/avialsync/avialsync" "$@"
 EOF
 chmod +x "$appdir/AppRun"
