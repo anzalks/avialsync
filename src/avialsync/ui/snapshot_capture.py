@@ -248,44 +248,93 @@ def capture_imaging_tile(pane: Any) -> SnapshotTile | None:
 
 
 def plot_aspect(plot_pane: Any) -> float | None:
-    """Width over height of the whole channel stack, or None when there is none.
+    """Width over height of the active plot stack(s), or None when there is none.
 
     Read before anything is rendered: the figure's width is settled against
     this, so a forty-row stack narrows the page instead of being stretched to a
     multi-camera row's width.
     """
-    stack = _plot_stack(plot_pane)
-    if stack is None:
+    stacks = _active_plot_stacks(plot_pane)
+    if not stacks:
         return None
-    return stack.width() / stack.height()
+    total_height = sum(stack.height() for stack in stacks)
+    return stacks[0].width() / total_height if total_height > 0 else None
 
 
-def _plot_stack(plot_pane: Any) -> QWidget | None:
-    """The channel stack widget, when it has visible rows with a real size."""
-    if not getattr(plot_pane, "channels", None):
-        return None
-    stack: QWidget = plot_pane.graphics_layout
-    if stack.width() <= 0 or stack.height() <= 0:
-        return None
-    return stack
+def _active_plot_stacks(plot_pane: Any) -> list[QWidget]:
+    """Return the visible plot stack widget(s) in top-to-bottom order."""
+    channels = list(getattr(plot_pane, "channels", None) or ())
+    visible_channels = [ch for ch in channels if getattr(ch, "visible", True)]
+    if not visible_channels:
+        return []
+    pane_layout = plot_pane.layout() if isinstance(plot_pane, QWidget) else None
+    if pane_layout is not None:
+        pane_layout.activate()
+    if getattr(plot_pane, "view_mode", "stacked") != "stacked":
+        mode_view = getattr(plot_pane, "_mode_view", None)
+        mode_stack = getattr(mode_view, "graphics_layout", None)
+        if isinstance(mode_stack, QWidget) and mode_stack.width() > 0 and mode_stack.height() > 0:
+            return [mode_stack]
+    stacks: list[QWidget] = []
+    pinned_stack = getattr(plot_pane, "_pinned_layout", None)
+    has_pinned = any(getattr(ch, "pinned_in_layout", False) for ch in visible_channels)
+    has_unpinned = any(not getattr(ch, "pinned_in_layout", False) for ch in visible_channels)
+    if (
+        has_pinned
+        and isinstance(pinned_stack, QWidget)
+        and pinned_stack.width() > 0
+        and pinned_stack.height() > 0
+    ):
+        stacks.append(pinned_stack)
+    main_stack = getattr(plot_pane, "graphics_layout", None)
+    if (
+        (has_unpinned or not stacks)
+        and isinstance(main_stack, QWidget)
+        and main_stack.width() > 0
+        and main_stack.height() > 0
+    ):
+        stacks.append(main_stack)
+    return stacks
+
+
+def _stack_images_vertically(images: list[QImage]) -> QImage:
+    """Combine one or more rendered plot bands vertically without seams."""
+    if len(images) == 1:
+        return images[0]
+    width = max(img.width() for img in images)
+    height = sum(img.height() for img in images)
+    combined = QImage(max(1, width), max(1, height), QImage.Format.Format_ARGB32_Premultiplied)
+    combined.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(combined)
+    try:
+        y = 0
+        for img in images:
+            painter.drawImage(0, y, img)
+            y += img.height()
+    finally:
+        painter.end()
+    return combined
 
 
 def capture_plot_image(plot_pane: Any, content_width: int) -> QImage | None:
-    """Render the whole channel stack at the figure's width.
+    """Render the active plot presentation (including pinned rows or mode canvas).
 
-    The stack widget is rendered, not the scroll area around it: it already
-    carries the height its rows need, so rows below the fold — the ones the old
-    export cut in half — come out with the rest.
+    The stack widget(s) are rendered, not the scroll area around them: they
+    already carry the height their rows or group bands need, so content below
+    the fold comes out intact.
     """
-    stack = _plot_stack(plot_pane)
-    if stack is None:
+    stacks = _active_plot_stacks(plot_pane)
+    if not stacks:
         return None
-    scale = min(max(content_width / stack.width(), _MIN_PLOT_SCALE), _MAX_PLOT_SCALE)
-    # Rows scrolled out of view are not drawn on screen; the figure
-    # carries every row, so every row is drawn for it.
+    scale = min(max(content_width / stacks[0].width(), _MIN_PLOT_SCALE), _MAX_PLOT_SCALE)
     drawn = getattr(plot_pane, "every_row_drawn", nullcontext)
     with drawn():
-        image = _render_layers([stack], scale, None)
+        if getattr(plot_pane, "view_mode", "stacked") != "stacked":
+            refresh_mode = getattr(plot_pane, "_refresh_mode_view", None)
+            if callable(refresh_mode):
+                refresh_mode()
+        parts = [_render_layers([stack], scale, None) for stack in stacks]
+    image = _stack_images_vertically(parts)
     if image.width() != content_width and image.width() > 0:
         image = image.scaledToWidth(content_width, Qt.TransformationMode.SmoothTransformation)
     return image

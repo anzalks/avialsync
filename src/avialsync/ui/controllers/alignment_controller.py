@@ -258,10 +258,12 @@ def on_video_mapping_changed(window: MainWindow, path: str, offset: float, drift
     window.video_grid.adjust_mapping(path, effective, drift)
     if path in window._video_source_bounds:
         window._set_video_coverage(path, window._video_source_bounds[path], effective, drift)
+    from avialsync.ui import prop_tracking_channels
     from avialsync.ui.sync_lifecycle import refresh_coverage
 
     refresh_coverage(window, path)
     tracking_timing.calibrate_overlay_timing(window, path)
+    prop_tracking_channels.refresh_derived_for_source(window, path)
     window.player.seek(window.clock.state.t, exact=True)
 
 

@@ -323,12 +323,16 @@ written:
   `scorer`, `likelihood`, smoother columns, and unselected 2D landmarks are preserved verbatim while
   selected `(point, x)` and `(point, y)` cells are replaced with depth-gated camera projections;
   provenance goes into the companion `_avialsync.json`. Use **Pick Markers…** inside the dialog (or
-  **Edit → Pick Reprojection Markers…**) to choose which 3D markers project per camera.
+  **Edit → Pick Reprojection Markers…**) to choose which 3D markers project per camera; your
+  selection is undoable and saved in `.avv` sessions (following relinked cameras when reopened).
 - **Physical-prop tracking (`<Prop>_prop_3d.csv` and `<Camera>_<Prop>_prop_2d.csv`)** — frame-matched
   3D landmark trajectories (with `fnum`, `<feature>_x/_y/_z`, optional derived kinematic channels,
   and master `time_s`) and per-camera 2D DeepLabCut-layout projections for wheels, ladders, treadmill
   belts, and balls. Use **Pick Prop Features…** inside the dialog (or **Edit → Pick Prop Tracking
-  Features…**) to choose landmarks, 3D/2D output targets, and derived channels.
+  Features…**) to choose landmarks, 3D/2D output targets, and derived channels (saved in `.avv`
+  sessions), or click **Plot derived channels** to add live kinematic traces to the plots (hiding a
+  row is undoable with `Ctrl+Z`, and traces recompute automatically if the prop or its sensor/camera
+  alignment changes).
 
 Nothing is written until you choose it, and your original pose files are never modified.
 

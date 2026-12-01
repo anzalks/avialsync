@@ -528,6 +528,17 @@ def on_session_load_error(window: MainWindow, error: str) -> None:
     window.report_failure(FileUnreadableError(error), doing="That session could not be opened")
 
 
+def _restore_tracking_selections(
+    window: MainWindow, state: SessionState, relink_map: dict[str, str]
+) -> None:
+    """Restore per-camera reprojection subsets and prop-tracking feature choices."""
+    normalized_relink = {k: str(Path(v)) for k, v in relink_map.items()}
+    window.reprojection_selection.load(getattr(state, "reprojection_markers", None))
+    window.reprojection_selection.relink(normalized_relink)
+    window.prop_tracking_selection.load(getattr(state, "prop_tracking", None))
+    window.prop_tracking_selection.relink(normalized_relink)
+
+
 def restore_session(window: MainWindow, state: SessionState) -> None:
     """Load all sources from a SessionState object."""
     # Sources arrive asynchronously and are indistinguishable from the user
@@ -558,6 +569,7 @@ def restore_session(window: MainWindow, state: SessionState) -> None:
     if relink_map is None:
         window.session_runtime.restoring = False
         return
+    _restore_tracking_selections(window, state, relink_map)
 
     # Before any source loads: the reference is declared once, and a restored
     # session already declared it. Adopting it here stops the first file to

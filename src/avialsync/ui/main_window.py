@@ -62,6 +62,7 @@ from avialsync.ui import (
     ethogram_bar,
     imaging_integration,
     pose_overlay_extras,
+    prop_tracking_channels,
     recovery_worker,
     roi_linking,
     tracking_timing,
@@ -2016,6 +2017,7 @@ class MainWindow(QMainWindow):
 
         refresh_coverage(self, path)
         tracking_timing.calibrate_overlay_timing(self, path)
+        prop_tracking_channels.refresh_derived_for_source(self, path)
         self.player.seek(self.clock.state.t, exact=True)
 
     # ── Trigger evidence (WP-D) ──────────────────────────────────────
@@ -2170,7 +2172,8 @@ class MainWindow(QMainWindow):
 
     def _on_plot_channel_close_requested(self, source_id: str, channel: str) -> None:
         """Route a plot-row close through the owning source's visibility checkbox."""
-        self.sidebar.set_channel_visible(channel, False, source_id)
+        if not prop_tracking_channels.on_derived_channel_closed(self, source_id, channel):
+            self.sidebar.set_channel_visible(channel, False, source_id)
 
     def _on_video_visibility_changed(self, path: str, is_visible: bool) -> None:
         sources_controller.on_video_visibility_changed(self, path, is_visible)

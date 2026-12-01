@@ -37,9 +37,14 @@ full history is in git. Versions follow the tags in the repository.
   (D-255).
 - Physical-prop tracking exports and derived channels now read unplotted sensor motion channels directly
   from disk caches, store live derived prop arrays inside the managed `sources/` cache with Windows
-  mmap-safe re-plotting, evaluate visual-only prop observations against the calibrated reference camera's
-  exact `TimeMap` coverage bounds, and round-trip blank-`time_s` or non-`mm` `*_prop_3d.csv` files cleanly
-  (D-256).
+  mmap-safe re-plotting, record undoable visibility commands when hiding plotted derived rows, refresh
+  plotted derived traces automatically when a prop or its bound sensor/camera alignment changes,
+  evaluate visual-only prop observations against the calibrated reference camera's exact `TimeMap`
+  coverage bounds, and round-trip blank-`time_s` or non-`mm` `*_prop_3d.csv` files cleanly (D-256).
+- Reopening a saved `.avv` session or recovering unsaved work now restores `reprojection_markers`
+  (remapping relinked camera paths) and `prop_tracking` feature selections instead of resetting them
+  to defaults, and `Export Snapshot` (`Ctrl+E`) now renders sticky pinned plot rows as well as active
+  `Grouped`, `Overlaid`, and `Heatmap` plot modes (D-252, D-255, D-256).
 - `avialsync --version` (`-V`) prints the running package version cleanly on the CLI without starting Qt,
   and frozen PyInstaller bundles now ship the root AGPL-3.0-or-later `LICENSE` file alongside
   `CITATION.cff` (D-076, D-228).

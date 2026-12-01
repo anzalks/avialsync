@@ -98,7 +98,10 @@ from avialsync.ui.prop_support_drawing import (
     rung_positions,
     side_view_pixels,
 )
-from avialsync.ui.prop_tracking_channels import cleanup_derived_prop_channels
+from avialsync.ui.prop_tracking_channels import (
+    cleanup_derived_prop_channels,
+    schedule_derived_prop_refresh,
+)
 from avialsync.ui.props_panel import PropsPanel, PropsTab, irregular_text, support_text
 
 if TYPE_CHECKING:
@@ -1496,6 +1499,11 @@ class PropsApp:
             self._motion_proposals.clear()
             for prop in self.store:
                 self._known_kinds[prop.name] = prop_kind(prop)
+            for tracked_name in list(self._derived_cache_dirs):
+                if self.store.get(tracked_name) is not None:
+                    schedule_derived_prop_refresh(self.window, tracked_name)
+                else:
+                    cleanup_derived_prop_channels(self.window, tracked_name)
         else:
             self._motion_proposals.pop(_name, None)
             if self.panel is not None:
@@ -1503,6 +1511,8 @@ class PropsApp:
             changed_prop = self.store.get(_name)
             if changed_prop is not None:
                 self._known_kinds[_name] = prop_kind(changed_prop)
+                if _name in self._derived_cache_dirs:
+                    schedule_derived_prop_refresh(self.window, _name)
             else:
                 cleanup_derived_prop_channels(self.window, _name)
         if self.panel is not None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import dataclasses
 import math
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import numpy as np
 import pytest
 
 from avialsync.core.belt_rollers import BeltSideView, side_rollers
+from avialsync.core.channel_reader import ChannelKey
 from avialsync.core.commands import SetPropTrackingSelectionCommand
 from avialsync.core.document import Document
 from avialsync.core.physical_props import (
@@ -584,3 +586,45 @@ def test_prop_feature_dialog_inline_export_override_undo_session_and_live_plot(
         lambda: any(ch.reader.channel_id == "livewheel_turn_deg" for ch in win.plot_pane.channels),
         timeout=5000,
     )
+    win.plot_pane.wait_for_pending_rows()
+
+    derived_sid = f"prop_derived:{live_wheel.name}"
+    turn_key = ChannelKey(derived_sid, "livewheel_turn_deg")
+    rim_key = ChannelKey(derived_sid, "livewheel_rim_speed")
+
+    # Closing a plotted derived row records SetChannelVisibleCommand so Undo/Redo works
+    win.plot_pane.set_channel_pinned(rim_key, True)
+    win.plot_pane.hide_channel_row(turn_key)
+    assert win.plot_pane.is_channel_visible(turn_key) is False
+    win._undo_actions.undo_action.trigger()
+    assert win.plot_pane.is_channel_visible(turn_key) is True
+    win._undo_actions.redo_action.trigger()
+    assert win.plot_pane.is_channel_visible(turn_key) is False
+
+    # Flipping wheel encoder sign refreshes plotted derived channels quietly, keeping vis & pins
+    initial_cdir = win.props_app._derived_cache_dirs[live_wheel.name]
+    flipped_wheel = dataclasses.replace(
+        live_wheel,
+        binding=dataclasses.replace(live_wheel.binding, sign=-1.0),  # type: ignore[arg-type]
+    )
+    win.props_app.store.set(flipped_wheel.name, flipped_wheel)
+    qtbot.waitUntil(
+        lambda: win.props_app._derived_cache_dirs.get(live_wheel.name) not in (None, initial_cdir),
+        timeout=5000,
+    )
+    win.plot_pane.wait_for_pending_rows()
+    turn_row = next(ch for ch in win.plot_pane.channels if ch.reader.key == turn_key)
+    rim_row = next(ch for ch in win.plot_pane.channels if ch.reader.key == rim_key)
+    assert turn_row.visible is False
+    assert rim_row.pinned is True
+    sample_end = turn_row.reader.available_sample_at(0.15)
+    assert sample_end is not None and sample_end[1] < 0.0
+
+    # Changing the bound sensor's offset also refreshes plotted derived channels automatically
+    second_cdir = win.props_app._derived_cache_dirs[live_wheel.name]
+    win._on_sensor_mapping_changed(enc_source, 0.05, 0.0)
+    qtbot.waitUntil(
+        lambda: win.props_app._derived_cache_dirs.get(live_wheel.name) not in (None, second_cdir),
+        timeout=5000,
+    )
+    win.plot_pane.wait_for_pending_rows()

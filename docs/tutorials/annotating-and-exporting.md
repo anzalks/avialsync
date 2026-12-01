@@ -103,7 +103,8 @@ training. A missing frame or failed image leaves no incomplete training folder, 
 companion lists exported frames and counts.
 
 **A snapshot is composed, not grabbed.** Every displayed camera goes in at the resolution it decoded
-at, with the 3D pose and the whole channel stack including rows you would have to scroll to reach —
+at, with the 3D pose and the active plot presentation — including sticky pinned top rows and rows
+below the scroll fold in `Stacked` mode, or the active `Grouped`, `Overlaid`, or `Heatmap` canvas —
 so nothing is cut off at a pane edge, and each camera is captioned with its own frame number,
 timecode, and format.
 

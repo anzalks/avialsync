@@ -19,7 +19,7 @@ from avialsync.core.commands import (
     SetSourceVisibleCommand,
     SetTrackingVisibleCommand,
 )
-from avialsync.ui import tracking_timing, video_levels
+from avialsync.ui import prop_tracking_channels, tracking_timing, video_levels
 from avialsync.ui.controllers import wheel_display
 
 if TYPE_CHECKING:
@@ -123,6 +123,7 @@ def on_sensor_mapping_changed(window: MainWindow, path: str, offset: float, drif
         # The wheel turns by this encoder: redraw it, and show the new
         # offset on its Props Wheel page row as well as in Sources.
         wheel_display.refresh(window)
+    prop_tracking_channels.refresh_derived_for_source(window, path)
 
 
 def _follow_tracking_rows(window: MainWindow, path: str) -> bool:

@@ -728,3 +728,38 @@ def test_grid_rows_each_get_a_caption_band(qapp) -> None:
     assert below.cell.top() >= first.cell.bottom() + 40
     assert extra.rect.top() > below.cell.bottom()
     assert layout.height >= extra.rect.bottom()
+
+
+def test_plot_capture_includes_pinned_rows_and_respects_plot_modes(plot_pane, qtbot) -> None:
+    """Snapshots must include sticky pinned rows in Stacked mode and render active mode canvases."""
+    base_aspect = plot_aspect(plot_pane)
+    assert base_aspect is not None
+
+    # Pinning two rows moves them to _pinned_layout without shrinking total exported height/aspect
+    plot_pane.set_channel_pinned("ch0", True)
+    plot_pane.set_channel_pinned("ch1", True)
+    qtbot.wait(30)
+    pinned_aspect = plot_aspect(plot_pane)
+    pinned_img = capture_plot_image(plot_pane, 1200)
+    assert pinned_aspect is not None
+    assert pinned_img is not None and pinned_img.width() == 1200
+    expected_total_h = plot_pane._pinned_layout.height() + plot_pane.graphics_layout.height()
+    assert pinned_aspect == pytest.approx(plot_pane._pinned_layout.width() / expected_total_h)
+
+    # Switching to Heatmap or Overlaid captures _mode_view.graphics_layout rather than stacked rows
+    for mode in ("heatmap", "overlay", "grouped"):
+        plot_pane.set_view_mode(mode)
+        qtbot.wait(30)
+        mode_aspect = plot_aspect(plot_pane)
+        mode_img = capture_plot_image(plot_pane, 1200)
+        assert mode_aspect is not None
+        assert mode_img is not None and mode_img.width() == 1200
+        mode_stack = plot_pane._mode_view.graphics_layout
+        assert mode_aspect == pytest.approx(mode_stack.width() / mode_stack.height())
+
+    # Hiding every channel produces no plot band in the figure
+    plot_pane.set_view_mode("stacked")
+    for ch in plot_pane.channels:
+        plot_pane.set_channel_visible(ch.reader.key, False)
+    assert plot_aspect(plot_pane) is None
+    assert capture_plot_image(plot_pane, 1200) is None

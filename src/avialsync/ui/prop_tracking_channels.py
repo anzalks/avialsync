@@ -8,12 +8,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
-from PySide6.QtCore import QThread
+from PySide6.QtCore import QThread, QTimer
 
 from avialsync.core import cache_store
 from avialsync.core.cache import SOURCES_DIR, cache_root
 from avialsync.core.channel_reader import ChannelKey, MappedChannelReader
 from avialsync.core.channel_store import columns_intact
+from avialsync.core.commands import SetChannelVisibleCommand
 from avialsync.core.inspection import SourceInspection
 from avialsync.core.physical_props import BallProp, BeltProp, PhysicalProp
 from avialsync.core.prop_tracking_selection import (
@@ -36,9 +37,12 @@ __all__ = [
     "DERIVED_SOURCE_PREFIX",
     "cleanup_derived_prop_channels",
     "derived_source_id",
+    "on_derived_channel_closed",
     "plot_derived_prop_channels",
     "pose_3d_clock",
     "reader_ref_for",
+    "refresh_derived_for_source",
+    "schedule_derived_prop_refresh",
     "sensor_bindings",
     "video_timing_snapshot",
 ]
@@ -100,25 +104,63 @@ def cleanup_derived_prop_channels(
             del window._channel_units[key]
 
 
+def _bump_derived_revision(window: MainWindow, prop_name: str) -> int:
+    revs: dict[str, int] = getattr(window.props_app, "_derived_revisions", None)  # type: ignore[assignment]
+    if revs is None:
+        revs = {}
+        window.props_app._derived_revisions = revs  # type: ignore[attr-defined]
+    nxt = revs.get(prop_name, 0) + 1
+    revs[prop_name] = nxt
+    return nxt
+
+
+def _current_derived_revision(window: MainWindow, prop_name: str) -> int:
+    revs: dict[str, int] = getattr(window.props_app, "_derived_revisions", {})
+    return revs.get(prop_name, 0)
+
+
+def on_derived_channel_closed(window: MainWindow, source_id: str, channel: str) -> bool:
+    """Record an undoable visibility command when closing a plotted derived prop row."""
+    if not source_id.startswith(DERIVED_SOURCE_PREFIX):
+        return False
+    window._record(SetChannelVisibleCommand(source_id=source_id, channel=channel, visible=False))
+    return True
+
+
 def _apply_plotted_derived_channels(
     window: MainWindow,
     expected_name: str,
     generation: int,
+    revision: int,
     sid: str,
     cdir: str,
     channels: list[str],
     units: dict[str, str],
+    *,
+    quiet: bool = False,
+    preserved_visibility: dict[str, bool] | None = None,
+    preserved_pins: set[str] | None = None,
 ) -> None:
     cpath = Path(cdir)
     if (
         generation != window.session_runtime.generation
+        or revision != _current_derived_revision(window, expected_name)
         or window.props_app.store.get(expected_name) is None
     ):
         cache_store.remove_entries([cache_store.CacheEntry(cpath, "")])
         return
     cleanup_derived_prop_channels(window, expected_name)
     window.props_app._derived_cache_dirs[expected_name] = cpath
-    window.plot_pane.load_channels(cpath, list(channels), 0.0, 0.0, source_id=sid)
+    window.plot_pane.load_channels(
+        cpath, list(channels), 0.0, 0.0, source_id=sid, visibility=preserved_visibility
+    )
+    if preserved_pins:
+        window.plot_pane.apply_pinned_channels(
+            [{"source_id": sid, "channel": ch} for ch in channels if ch in preserved_pins]
+        )
+        for ch in channels:
+            if ch in preserved_pins:
+                window.plot_pane.set_channel_pinned(ChannelKey(sid, str(ch)), True)
     scoped: dict[ChannelKey | str, str] = {
         ChannelKey(sid, str(ch)): str(u) for ch, u in units.items() if u
     }
@@ -126,30 +168,47 @@ def _apply_plotted_derived_channels(
         window._channel_units.update({k: u for k, u in scoped.items() if isinstance(k, ChannelKey)})
         window.plot_pane.set_channel_units(scoped)
     window._recompute_bounds()
-    window.notifications.show_success(
-        tr("Plotted {n} derived channel(s) for '{name}'.").format(
-            n=len(channels), name=expected_name
+    if not quiet:
+        window.notifications.show_success(
+            tr("Plotted {n} derived channel(s) for '{name}'.").format(
+                n=len(channels), name=expected_name
+            )
         )
-    )
 
 
-def plot_derived_prop_channels(window: MainWindow, prop_name: str) -> bool:
+def plot_derived_prop_channels(window: MainWindow, prop_name: str, *, quiet: bool = False) -> bool:
     """Compute and plot *prop_name*'s derived kinematic channels via a background worker."""
     from avialsync.ui.prop_tracking_export import _default_3d_folder, resolve_3d_prop_job
 
     prop = window.props_app.store.get(prop_name)
     if prop is None or not derived_specs_for_prop(prop):
-        window.notifications.show_warning(tr("This prop has no motion-derived channels to plot."))
+        if not quiet:
+            window.notifications.show_warning(
+                tr("This prop has no motion-derived channels to plot.")
+            )
+        else:
+            cleanup_derived_prop_channels(window, prop_name)
         return False
     job = resolve_3d_prop_job(
         window, prop, target=Path("."), selected_features=(), include_derived=True
     )
     if job is None:
-        window.notifications.show_warning(
-            tr("Load a camera video or 3D tracking source to time derived prop channels.")
-        )
+        if not quiet:
+            window.notifications.show_warning(
+                tr("Load a camera video or 3D tracking source to time derived prop channels.")
+            )
         return False
 
+    sid = derived_source_id(prop.name)
+    preserved_vis: dict[str, bool] | None = None
+    preserved_pins: set[str] | None = None
+    if quiet and hasattr(window, "plot_pane"):
+        existing = [row for row in window.plot_pane.channels if row.reader.source_id == sid]
+        if existing:
+            preserved_vis = {row.name: row.visible for row in existing}
+            preserved_pins = {row.name for row in existing if row.pinned}
+
+    revision = _bump_derived_revision(window, prop.name)
     cleanup_derived_prop_channels(window, prop.name)
     slug = sanitize_feature_token(prop.name, "prop")
     cache_dir = cache_root() / SOURCES_DIR / f"prop-derived-{slug}-{uuid.uuid4().hex[:12]}"
@@ -161,15 +220,25 @@ def plot_derived_prop_channels(window: MainWindow, prop_name: str) -> bool:
     job = dataclasses.replace(job, cache_source=cache_src)
     expected_name = prop.name
     generation = window.session_runtime.generation
-    worker = DerivedPropChannelsWorker(derived_source_id(prop.name), cache_dir, job)
+    worker = DerivedPropChannelsWorker(sid, cache_dir, job)
 
-    def _on_done(sid: str, cdir: str, channels: list, units: dict) -> None:
+    def _on_done(out_sid: str, cdir: str, channels: list, units: dict) -> None:
         _apply_plotted_derived_channels(
-            window, expected_name, generation, sid, cdir, channels, units
+            window,
+            expected_name,
+            generation,
+            revision,
+            out_sid,
+            cdir,
+            channels,
+            units,
+            quiet=quiet,
+            preserved_visibility=preserved_vis,
+            preserved_pins=preserved_pins,
         )
 
     def _on_err(msg: str) -> None:
-        if generation == window.session_runtime.generation:
+        if generation == window.session_runtime.generation and not quiet:
             window.notifications.show_error(
                 tr("Could not compute derived prop channels"), details=msg
             )
@@ -180,6 +249,64 @@ def plot_derived_prop_channels(window: MainWindow, prop_name: str) -> bool:
 
     window._run_job(worker, label=tr("Computing derived prop channels"), configure=_wire)
     return True
+
+
+def _has_plotted_derived(window: MainWindow, prop_name: str) -> bool:
+    tracked: dict[str, Path] = getattr(window.props_app, "_derived_cache_dirs", {})
+    if prop_name in tracked:
+        return True
+    sid = derived_source_id(prop_name)
+    return hasattr(window, "plot_pane") and any(
+        row.reader.source_id == sid for row in window.plot_pane.channels
+    )
+
+
+def schedule_derived_prop_refresh(window: MainWindow, prop_name: str) -> None:
+    """Coalesce a quiet recomputation for *prop_name* when its derived traces are plotted."""
+    if not _has_plotted_derived(window, prop_name):
+        return
+    pending: set[str] | None = getattr(window.props_app, "_pending_derived_refresh", None)
+    if pending is None:
+        pending = set()
+        window.props_app._pending_derived_refresh = pending  # type: ignore[attr-defined]
+    was_empty = not pending
+    pending.add(prop_name)
+    if not was_empty:
+        return
+
+    def _flush() -> None:
+        names = sorted(pending)
+        pending.clear()
+        for name in names:
+            if window.props_app.store.get(name) is not None:
+                plot_derived_prop_channels(window, name, quiet=True)
+            else:
+                cleanup_derived_prop_channels(window, name)
+
+    QTimer.singleShot(0, window, _flush)
+
+
+def refresh_derived_for_source(window: MainWindow, source_id: str) -> None:
+    """Recompute any plotted derived prop channels whose motion or clock depends on *source_id*."""
+    tracked: dict[str, Path] = getattr(window.props_app, "_derived_cache_dirs", {})
+    has_any = bool(tracked) or (
+        hasattr(window, "plot_pane")
+        and any(
+            row.reader.source_id.startswith(DERIVED_SOURCE_PREFIX)
+            for row in window.plot_pane.channels
+        )
+    )
+    if not has_any:
+        return
+    is_camera = source_id in window.video_grid.pane_paths()
+    is_pose_3d = source_id in window._pose_3d_sources
+    for prop in window.props_app.store:
+        if not _has_plotted_derived(window, prop.name):
+            continue
+        binding = getattr(prop, "binding", None)
+        bound_sid = getattr(binding, "source_id", None)
+        if bound_sid == source_id or is_camera or is_pose_3d:
+            schedule_derived_prop_refresh(window, prop.name)
 
 
 def pose_3d_clock(

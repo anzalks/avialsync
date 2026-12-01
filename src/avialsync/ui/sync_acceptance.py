@@ -279,7 +279,10 @@ def install_sync_mapping(
                 window.plot_pane.set_source_mapping(
                     window._sensor_cache_dirs[source_id], offset, drift_ms_per_hour
                 )
+    from avialsync.ui import prop_tracking_channels
+
     window._recorded_mappings[source_id] = (residual, drift_ms_per_hour)
+    prop_tracking_channels.refresh_derived_for_source(window, source_id)
 
 
 def accept_sync_proposal(window: MainWindow, target_path: str, proposal: object) -> None:

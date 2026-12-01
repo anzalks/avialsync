@@ -745,3 +745,61 @@ def test_loose_3d_channels_custom_markers_multi_source_targets_and_quiet_cache(
 
     for r in (*readers_a, *readers_b):
         r.source_reader.close()
+
+
+def test_session_restore_preserves_reprojection_and_prop_tracking_with_relink(
+    window: MainWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from avialsync.core.session import VideoEntry
+    from avialsync.ui.controllers import relink_controller, session_controller
+
+    old_cam = str(tmp_path / "old" / "Front.mp4")
+    new_dir = tmp_path / "moved"
+    new_dir.mkdir()
+    new_cam_path = new_dir / "Front.mp4"
+    new_cam_path.write_bytes(b"")
+
+    window.reprojection_selection.load({old_cam: ["nose", "tail"]})
+    window.prop_tracking_selection.load(
+        {
+            "RunWheel": {
+                "features": ["center", "bar_0_a"],
+                "targets": ["3d", old_cam],
+                "include_derived": False,
+            }
+        }
+    )
+    saved = session_controller.build_session_state(window)
+    saved.videos = [VideoEntry(path=old_cam)]
+
+    # Simulate opening the saved .avv session after a workspace reset and relinking the moved camera
+    window.reset_transient_ui_state()
+    assert window.reprojection_selection.to_dict() == {}
+    assert window.prop_tracking_selection.to_dict() == {}
+
+    monkeypatch.setattr(
+        relink_controller,
+        "relink_missing",
+        lambda _win, _state: {old_cam: str(new_cam_path)},
+    )
+    monkeypatch.setattr(window, "_load_video", lambda *_a, **_kw: None)
+    session_controller.restore_session(window, saved)
+
+    assert window.reprojection_selection.to_dict() == {str(new_cam_path): ["nose", "tail"]}
+    assert window.prop_tracking_selection.to_dict() == {
+        "RunWheel": {
+            "features": ["center", "bar_0_a"],
+            "targets": ["3d", str(new_cam_path)],
+            "include_derived": False,
+        }
+    }
+    # Subsequent autosave / build_session_state must keep both relinked selections intact
+    resaved = session_controller.build_session_state(window)
+    assert resaved.reprojection_markers == {str(new_cam_path): ["nose", "tail"]}
+    assert resaved.prop_tracking == {
+        "RunWheel": {
+            "features": ["center", "bar_0_a"],
+            "targets": ["3d", str(new_cam_path)],
+            "include_derived": False,
+        }
+    }
