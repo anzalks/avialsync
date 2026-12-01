@@ -67,6 +67,6 @@ def report_startup_failure(exc: BaseException, *, show_dialog: bool | None = Non
         box.setText(summary)
         box.setDetailedText(formatted)
         box.exec()
-    except Exception:  # noqa: BLE001 - last-resort crash reporter must never mask original exit
-        pass
+    except Exception as dialog_exc:  # noqa: BLE001 - record dialog failure without masking original exit
+        write_startup_crash_log(dialog_exc, written)
     return written

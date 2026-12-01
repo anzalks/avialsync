@@ -60,6 +60,12 @@ _KNOWN_WRITERS: dict[str, str] = {
     ),
     "ui/recovery.py:write_recovery": "Crash recovery has its own startup lifecycle.",
     "ui/recovery.py:dismiss_recovery": "Crash recovery dismissal marker.",
+    "logging_setup.py:ensure_standard_streams": (
+        "Consoleless fallback log stream under per-user cache/temp, not a user artifact."
+    ),
+    "ui/feedback/startup_error.py:write_startup_crash_log": (
+        "Last-resort startup crash diagnostic log under per-user cache/temp."
+    ),
     "loaders/nwb_storage.py:create_remote_link": "App-data link to a remote NWB source.",
     "demo.py:_generate_video": "Standalone demo data generator, not a user export.",
     "demo.py:_write_sensors": "Standalone demo data generator, not a user export.",
