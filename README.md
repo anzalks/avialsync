@@ -60,13 +60,17 @@ pane draws. Nothing in AvialSync knows this lab's format.*
   a `5×` pixel-grid zoom loupe, calibrated multi-camera epipolar guide curves, and off-thread
   suspect-frame navigation (`Ctrl+[` / `Ctrl+]`) — saved beside the pose file and exportable either as
   corrected data or as a DeepLabCut or single-view Lightning Pose retraining set.
+- Calibrated 3D-to-2D pose reprojection with a live 3D skeleton overlay (solo white or dual-mode
+  dashed sky blue beside the 2D skeleton), per-camera marker subset selection, and drop-in
+  `*_reprojected.csv` export preserving existing headers, `scorer`, and unselected columns.
 - Repair of a tracker that swapped two animals or left/right body parts, by accepting the crossings
   it proposes; the original pose file is never modified.
 - Physical apparatus — wheels, ladders, treadmill belts and balls in one Props inspector. Ladders
   are clicked rung by rung or extrapolated from two rungs, with rails or a centre beam; belts are
   placed from four clicks in calibrated cameras or a single side view and sized by your
   measurements; motion comes from encoder, displacement or orientation channels, or from camera
-  clicks. Clicks stay saved when a dimension is corrected; a mismatch is explained in Props.
+  clicks. Clicks stay saved when a dimension is corrected; accepted props also plot live derived
+  kinematics and export frame-matched 3D (`*_prop_3d.csv`) and 2D (`*_prop_2d.csv`) tracking CSVs.
 - Imported data cached in one per-user folder, never beside your recordings, and cleared from
   **File → Cache**.
 - Undo on every edit you make, a recovery snapshot written on quit, and no modal dialog standing

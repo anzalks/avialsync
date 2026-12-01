@@ -24,8 +24,10 @@ mid-experiment because a source was removed would cost everything since the last
 ### When files have moved
 
 Opening a session whose files are no longer where they were shows the **Missing Files** dialog. Each
-missing entry gets a **Browse…** button to point at its new location; the rest of the session loads
-around it. A session with one moved file is not a broken session, so it does not refuse to open.
+missing entry gets a **Browse…** button to point at its new location — locating one moved file
+automatically resolves any sibling files that moved with the same folder — and the rest of the
+session loads around anything still missing. A session with one moved file is not a broken session,
+so it does not refuse to open.
 
 ## The cache
 
@@ -174,22 +176,22 @@ memory.
 Plots are a fixed oscilloscope-style window, not a scrolling strip. The trace fills left to
 right and restarts at the left edge when the window completes.
 
-- **Time span** sets the span, in `ms`, `s`, `min`, or `h`. Pick the unit first: a smaller unit
-  gives fine control, a larger one gives coarse. Hold `Ctrl` (`Cmd` on macOS) and roll the mouse
+- **Time span** sets the span, in `ms`, `s`, `min`, or `h` (scaling the spinbox step), alongside the
+  logarithmic slider below the plots. Hold `Ctrl` (`Cmd` on macOS) and roll the mouse
   wheel over the plots to zoom the shared time span around the cursor, or drag with the middle mouse
   button (or `Shift`+left-drag) to pan horizontally without moving the playhead.
 - Moving the pointer over a plot draws a synchronized hover hairline across visible rows and shows
   an inline value-and-unit readout on the hovered trace. Placing both **Measure A** and **Measure B**
   from the right-click menu shades the interval and displays `Δt`, frequency (`Hz`), and `Δy`
   directly on the canvas.
-- Right-click any channel and choose **Pin to top** to keep a reference trace (such as a TTL line or
+- Right-click any channel and choose **Pin \<channel\> to top** to keep a reference trace (such as a TTL line or
   wheel speed) fixed above the scroll area while scrolling through dozens of channels.
 - The display-mode selector switches visible channels between **Stacked** rows (the default),
   **Grouped** signal bands (one independent-scale row per signal group, drawing overlaid traces for
   small groups and a 2D Viridis raster for dense ROI or electrode banks), **Overlaid** traces on one
   shared axis, and a 2D Viridis **Heatmap** carpet.
 
-![Plot pane in 2D Viridis Heatmap mode with the header Mode selector](../_static/screenshots/feature_plot_heatmap.png)
+![Plot pane in 2D Viridis Heatmap mode with the Mode selector in the strip below the plots](../_static/screenshots/feature_plot_heatmap.png)
 - The single slider below the plots sets the visible span and controls every row together. Rows do
   not zoom or scroll independently — they share one time axis because comparing them is the point.
 - **Reset Plots** (`Ctrl+0`) returns to the full loaded timeline and refits every visible plot.
@@ -241,9 +243,10 @@ something else.
 collects everything configurable in one dialog, generated from the
 application's own settings list, so each entry carries its explanation and its own **Reset to
 default**. It holds the theme and font size, the interface density and how many Data Streams rows
-each density shows before scrolling, the inspector page shown at launch, the colour-vision-safe
-trace palette, whether the A–B range loops, whether gaps without data are collapsed,
-the video timecode detail, whether body-part names are drawn by default, whether
+each density shows before scrolling, optional text labels beside the video toolbar glyphs, the
+inspector page shown at launch, the colour-vision-safe trace palette, whether the A–B range loops,
+whether gaps without data are collapsed, the video timecode detail, tracking marker radius, pose
+confidence threshold, motion trail length, whether body-part names are drawn by default, whether
 display levels for high-bit-depth video are chosen automatically, the remembered wheel setup (bar
 count, units and radius), the autosave interval, and whether unsaved work from a previous run is
 offered at launch. Installed plugins add their own tabs; see [Plugin settings](../plugins/settings.md).
@@ -272,8 +275,8 @@ the others; **Follow the View menu** puts it back. Overlay choices are remembere
 Three entries are listed so the inventory stays complete, but are locked on and explain why in their
 tooltips: the **“No Footage” placeholder** (hiding it would let an empty pane look like black
 footage), **Fix Tracker handles** (shown only while Fix Tracker is active, so the mode always has
-handles to drag), and **Export frame number** (identifies source frames in stimulus-grid tiles when
-applicable).
+handles to drag), and **Export frame number** (captions each camera's source frame in composed
+figure snapshots).
 
 ## Named layouts
 

@@ -565,9 +565,7 @@ def _generate(out_dir: Path, session: Path) -> None:
         _show_tab(window, app, "Sources")
         _capture_ux_surfaces(window, app, out_dir)
 
-        _capture_menu(window, app, "File", out_dir / "feature_menu_file.png")
         _capture_menu(window, app, "File", out_dir / "feature_menu_file_cache.png", "Cache")
-        _capture_menu(window, app, "View", out_dir / "feature_menu_view.png")
         _capture_menu(window, app, "View", out_dir / "feature_menu_view_overlays.png", "Overlays")
 
         from avialsync.ui.command_palette import CommandPalette

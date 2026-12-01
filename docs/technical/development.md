@@ -119,8 +119,9 @@ body-part names, each camera's zoom and pan, the 3D up axis, azimuth, elevation 
 time (10.296 s), the 0.5x rate, and the wheel's encoder offset (0.121 s), with a check that the wheel
 turns in reverse. Options given on the command line override single values. To change the framing,
 arrange the view in the app, read the corner readouts, and edit `HERO_PRESET` rather than passing
-flags, so the next rebuild keeps it. The wheel's prop file names its encoder by absolute path, so
-open the recording where it was saved. The script reads the recording and writes only its `--out`
+flags, so the next rebuild keeps it. Prop v3 records store camera and encoder paths relative to the
+prop file (`pose-3d/<name>_prop.toml`), so moving the whole recording folder together preserves
+them. The script reads the recording and writes only its `--out`
 file. Do not rebuild that GIF from any other acquisition unless its use for public release is
 approved. With another folder or output the generator applies none of the preset:
 
@@ -181,8 +182,9 @@ menu bar, so Qt draws one inside the window and every capture gains a File/View/
 macOS user never sees.
 
 Capture at 1280x800 and 640x480 as well as a wider size. Playback and status live outside the
-Data Streams header, so the narrower captures check the compact controls and the one-row plot
-strip rather than a header crowded with unrelated buttons.
+Data Streams header, so the narrower captures check the compact controls and the plot control strip
+(which wraps cleanly onto two rows on narrow panes) rather than a header crowded with unrelated
+buttons.
 
 ## Building the documentation
 
@@ -195,27 +197,14 @@ conda run -n avialsync sphinx-build -W --keep-going -b html docs docs/_build/htm
 
 `-W` matches CI, where a Sphinx warning fails the build.
 
-### Connecting the Read the Docs project
+### Read the Docs integration
 
-The repository is already configured — `.readthedocs.yaml` pins Ubuntu 24.04, Python 3.12, and the
-`docs` extra, with `fail_on_warning: true`. What remains is connecting the project once:
-
-1. Sign in at [readthedocs.org](https://readthedocs.org/) with the GitHub account that owns the
-   repository, and grant it access to `anzalks/avialsync`.
-2. **Import a Project → Import Manually** (or pick the repository from the list). Set the name to
-   `avialsync` so the site lands on `https://avialsync.readthedocs.io/`, the address the README
-   badge and links already use. A different name means editing both.
-3. Leave the default branch as `main`. Read the Docs finds `.readthedocs.yaml` itself; do not set a
-   configuration path.
-4. Trigger the first build from **Builds → Build version**. It takes about a minute.
-
-The Read the Docs GitHub App delivers pushes and tags, so `latest` rebuilds on every push to `main`
-and `stable` follows the newest version tag. No credential is stored in this repository. If the
-repository changes owner, the app loses access: the project's **Settings → Integrations** page
-shows the GitHub App as *Disconnected* and nothing builds until the app is given access to the
-repository again (GitHub → Settings → Applications → Read the Docs → Repository access). Until
-step 2 is done the documentation badge stays grey and `https://avialsync.readthedocs.io/` returns
-404.
+`.readthedocs.yaml` pins Ubuntu 24.04, Python 3.12, and the `docs` extra with
+`fail_on_warning: true`, publishing to `https://avialsync.readthedocs.io/`. The Read the Docs
+GitHub App delivers branch pushes and tags automatically (`latest` tracks `main`; `stable` tracks
+the newest version tag) with no credentials stored in this repository. If the repository ever
+changes owner, re-authorize repository access under **GitHub → Settings → Applications → Read the
+Docs** so webhook builds continue.
 
 ## Releases
 
@@ -253,7 +242,8 @@ every other change first.
 
 The distributions carry the package and nothing else. The wheel holds `avialsync/` and a copy of
 `CITATION.cff` under `avialsync/resources/`, which is what **Help → Cite AvialSync** shows in an
-installed copy; the frozen installers bundle the same file. The sdist is the package source,
+installed copy; the frozen installers bundle both `CITATION.cff` and the root `LICENSE` file (plus
+third-party wheel license notices). The sdist is the package source,
 `pyproject.toml`, `README.md`, `LICENSE` and `CITATION.cff` — no tests, CI configuration, agent
 notes, packaging scripts or example data. Clone the repository to run the tests.
 

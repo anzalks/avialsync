@@ -285,8 +285,9 @@ and nothing in them is plotted.
 AvialSync reads the header and offers every column that looks like a trigger line. You then say
 what each one is, because the file cannot: whether a line is a camera's exposure strobe, an
 external frame trigger, a shared sync pulse train, or a handful of landmarks. That declaration
-decides which alignment models are available, so nothing is assumed for you — every column is
-offered as a sync train until you say otherwise. See
+decides which alignment models are available, so nothing is assumed to be an exposure strobe —
+multi-column lines start as a sync train (and a single-column timestamp CSV as sparse landmarks)
+until you say otherwise. See
 [the alignment tutorial](tutorials/synchronization.md) for what each kind licenses.
 
 One file may carry several lines about different cameras. What you declared is saved with the

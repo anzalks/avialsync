@@ -81,15 +81,13 @@ not speed: shared CI hardware is not a valid stand-in for the machines scientist
   with the CI flags** (`pytest --maxfail=1 -q --timeout=60 --timeout-method=thread
   --ignore=tests/benchmarks`) before pushing: without `--timeout`, a test that stalls simply passes
   slowly on a developer machine and fails only on a runner.
-- **The suite writes no real settings or app data.** Thirteen places in `src/` construct
-  `QSettings("AvialSync", "AvialSync")`, so an unsandboxed run edits the developer's own installed
-  application — a run that exercised the appearance menu once left `theme/preference = light`
-  behind and the next genuine launch came up light on a dark desktop (D-106). `conftest.py`
-  redirects all settings storage to a temporary ini for the whole process, in `pytest_configure`
-  rather than a fixture, because collection imports test modules and an import is early enough to
-  construct a `QSettings`. `isolated_recovery_dir` does the same for recovery snapshots. Do not
-  rely on per-module `monkeypatch` of `QSettings`: it only ever covers the module somebody
-  remembered.
+- **The suite writes no real settings, cache, or app data.** Every settings access in `src/` goes
+  through `ui/app_settings.py::app_settings()` (enforced by `tests/test_app_settings.py`; direct
+  `QSettings("AvialSync", "AvialSync")` calls are banned because they bypass `setDefaultFormat`
+  redirection on macOS/Windows). `conftest.py` redirects `QSettings` storage and `AVIALSYNC_CACHE_DIR`
+  to temporary directories for the whole process in `pytest_configure` (before collection imports
+  test modules), and `isolated_recovery_dir` isolates recovery snapshots. Do not rely on per-module
+  `monkeypatch` of `QSettings`: it only ever covers the module somebody remembered.
 - A test that mutates process-global Qt state — the application palette, font, or a module-level
   helper — restores it. What it leaves behind is inherited by every widget built after it, so the
   cost lands on whichever test runs next.
@@ -98,9 +96,10 @@ not speed: shared CI hardware is not a valid stand-in for the machines scientist
   actionable dialog text appears and app stays alive.
 - Headless-core guard test: `import avialsync.core` in a subprocess with PySide6 uninstalled
   (or import-hook blocked) must succeed.
-- Transport layout tests verify the seek-row placement of playhead, A/B, end-time, and labelled Speed
-  controls; Flag/Snapshot/Fullscreen/Reset header actions with explanatory tooltips; non-blocking
-  transient/busy status; and A/B pins after resize.
+- Transport, video-toolbar, and plot-strip layout tests verify the seek-row placement of playhead,
+  A/B, end-time, and labelled Speed controls; Flag/Fix Tracker/3D Marker/Snapshot/Fit/Fullscreen
+  in `ViewToolbar` and Time span/Mode/Fit Y/Density/Reset in `PlotHeader` with explanatory tooltips;
+  non-blocking transient/busy status; and A/B pins after resize.
   Timeline Evidence tests cover source coverage, accepted TTL events, gaps, annotations, and
   click-to-seek; they require named conditional lanes, accessible names, event hover/focus details,
   empty-lane suppression, splitter handles, label-gutter coverage clipping, collapse/restore, and
@@ -289,12 +288,18 @@ nineteen call sites (D-107).
 |---|---|
 | `test_feedback_surface.py::test_no_modal_progress_dialog_remains` | `QProgressDialog` is banned from `src/` (D-091). |
 | `test_feedback_surface.py::test_no_message_box_outside_the_feedback_package` | `QMessageBox` only inside `ui/feedback/` (D-107). |
-| `test_feedback_surface.py::test_every_background_job_is_registered` | No raw `QThread` outside the three named exceptions; use `_run_job` (D-107). |
+| `test_feedback_surface.py::test_every_background_job_is_registered` | No raw `QThread` outside the four named exceptions (`video_pane.py`, `imaging_pane.py`, `demo.py`, `job_manager.py`); use `_run_job` (D-107). |
 | `test_law1_conformance.py` | No modal gate in front of Open, drop, Open Recent, or quit (D-088/D-089). |
 | `test_overlay_registry.py` | The registry matches the drawn inventory (D-090). |
 | `test_headless_core.py` | `core/` imports no PySide6 (rule 2). |
 | `test_accessibility_i18n.py::test_every_extractable_literal_is_translatable` | 100 % of the literals `lupdate` can extract are wrapped (D-107). |
 | `test_accessibility_i18n.py::test_the_shipped_dialogs_name_their_controls` | Every dialog's controls carry accessible names, checked after `show()` (D-107). |
+| `test_app_settings.py` | Every `QSettings` access goes through `ui/app_settings.py::app_settings()` so test/screenshot sandboxes isolate settings. |
+| `test_controller_boundaries.py` | Enforces `main_window.py` line ceiling, 60-line function limit, and private-access baseline (D-148, D-248). |
+| `test_ui_thread_marshalling.py` | Worker completion signals connect to real `QObject` slots or `on_ui_thread(...)`, never bare lambdas/closures (D-051). |
+| `test_pyramid_read_api.py` | Nothing outside `core/pyramid.py` calls private `_load_level()` (D-045). |
+| `test_subprocess_no_window.py` | Subprocess calls carry `no_window_kwargs()` on Windows (V-14). |
+| `test_coverage_gate.py` | Verifies `tools/check_coverage.py` enforces >= 80 % overall and 100 % `core/` line+branch coverage. |
 | `test_ci_platform_config.py::test_no_benchmark_runs_on_ci` | Benchmarks stay in `tests/benchmarks`, which CI ignores. |
 | `test_ci_platform_config.py` (platform rows) | Pinned runner images, no floating labels, no video library installed (D-075/D-086). |
 

@@ -61,7 +61,7 @@ The **Exports** inspector page shows every output as a visible button. The same 
 | **Export Snapshot…** | A composed figure of the current moment | Figures, notes, lab reports |
 | **Export Trimmed Video Clip…** | The marked range, copied out of each loaded camera without overwriting existing files | Sharing a moment without re-encoding it |
 | **Export Stimulus Grid…** | Selected TTL- or session-event windows as a multi-column comparison grid MP4 (cameras, imaging, and overlaid sensor bands) or separate trimmed clips per event | Comparing or extracting repeated stimuli across cameras, imaging and sensors |
-| **Export Data Slice…** | The marked range of the loaded signals | Analysis in another tool |
+| **Export Data Slice…** | The marked range of the loaded signals as CSV or Parquet | Analysis in another tool |
 
 **Export Changes…** is also the **Export…** button in the Changes tab; it is one action, so the two
 cannot offer different things. It lists only the recordings and apparatus that actually have something

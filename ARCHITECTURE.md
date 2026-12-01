@@ -12,7 +12,10 @@ avialsync/                          # repo root = GitHub repo `avialsync`
 ├── CONTRIBUTING.md  CODE_OF_CONDUCT.md  SECURITY.md
 ├── .readthedocs.yaml                 # Ubuntu 24.04 + Python 3.12 Sphinx build (warnings as errors)
 ├── .gitignore                        # incl. tests/fixtures/ (generated), dist/
+├── .githooks/                        # commit-msg / pre-commit hooks (AGENTS.md attribution guard)
 ├── .pre-commit-config.yaml           # ruff check+format, basic hygiene hooks
+├── requirements/                     # pinned CI & release dependency sets (`ci-py3.11.txt`, `ci-py3.12.txt`)
+├── archive/plans/                    # completed and parked executable phase plans (record only)
 │
 │   # ---- agent & planning docs (repo root, read by all models) ----
 ├── AGENTS.md                         # canonical rules; CLAUDE.md / GEMINI.md are pointers to it
@@ -21,25 +24,37 @@ avialsync/                          # repo root = GitHub repo `avialsync`
 ├── BLUEPRINT.md                      # phases & exit criteria
 ├── ARCHITECTURE.md                   # this file
 ├── DECISIONS.md                      # ADR log D-001..
-├── HANDOUT.md                        # model handout: module map, API, traps, run commands, bug log
+├── HANDOUT.md                        # model handout: module map, API, traps, shortcuts
 ├── PROMPTS.md                        # per-task kickoff prompts
 ├── TESTING.md                        # test strategy + edge-case matrix
+├── CHANGELOG.md                      # release history (`Unreleased` + tagged versions)
 │
 ├── src/avialsync/                  # the installable package (src layout — import avialsync)
 │   ├── __init__.py                   # __version__ single source (read by pyproject)
 │   ├── __main__.py                   # CLI: `avialsync [--version]` / `demo` / `open <path>` / `plugin-check`
 │   ├── demo.py                       # in-process PyAV sample-session generator (`avialsync demo`)
+│   ├── logging_setup.py              # deduplicated console logging configuration (`AVIALSYNC_LOG_LEVEL`)
 │   ├── core/                         # HEADLESS — must never import PySide6 (test-enforced)
-│   │   ├── timeline.py               # MasterClock, TimeMap(offset, drift), PlaybackState
-│   │   ├── session.py                # Session model + .avv JSON (versioned schema v15)
-│   │   ├── source.py                 # ABCs + VideoMetadata (plugin contract, §4)
+│   │   ├── timeline.py               # MasterClock, TimeMap(offset, drift, exact), PlaybackState
+│   │   ├── video_timing.py           # single frame-selection authority (`frame_index_at`, last pts <= t; D-075)
+│   │   ├── document.py / commands.py # headless command bus + inverse-operation undo commands (D-087)
+│   │   ├── settings_schema.py        # single settings registry for Preferences & defaults (D-092)
+│   │   ├── session.py / session_io.py # Session model + .avv JSON + `<session>_avv_sync/` sidecars (schema v15)
+│   │   ├── session_time.py / trials.py # declared session zero, multi-part placement, gap/TimeWarp math
+│   │   ├── source.py                 # Plugin API v2 ABCs (`TimeSeriesSource`, `VideoSource`, `ImagingSource`, `SessionSource`)
 │   │   ├── pyramid.py                # NaN/gap-aware min-max pyramid build + query (D-009)
-│   │   ├── cache.py                  # per-user cache entries, content-hash key (D-008), atomic writes (D-160)
-│   │   ├── cache_store.py            # find/remove cache entries; deletes only what carries our record (D-160)
+│   │   ├── channel_store.py / columns.py # percent-encoded channel stems, in-place arrays, RegularTimes (D-216)
+│   │   ├── cache.py / cache_store.py / cache_leases.py / cache_process_lock.py # per-user cache & cross-process leases (D-160, D-230)
+│   │   ├── artifacts.py / artifact_io.py / artifact_provenance.py / annotation_io.py # atomic authored/export publication (D-197)
 │   │   ├── sidecar_names.py          # sidecar naming beside a source: `pose.csv` -> `pose_csv_avialfix.csv`
-│   │   ├── registry.py               # plugin discovery: entry points + `~/.avialsync/plugins/` drop-ins
-│   │   ├── inspection.py             # ImportReport, IntegrityFlags, SourceInspection — headless dataclasses (D-020)
-│   │   ├── sync.py                   # SyncEvent, match evidence, affine fit/provenance dataclasses (D-026)
+│   │   ├── registry.py / plugin_check.py # plugin discovery + `avialsync plugin-check` validation
+│   │   ├── inspection.py / messages.py # ImportReport, IntegrityFlags, SourceInspection, recorded Messages
+│   │   ├── sync.py / alignment.py / triggers.py / landmark_alignment.py # evidence-based TTL/strobe/landmark fitting (D-108, D-201)
+│   │   ├── pose.py / pose_header.py / calibration.py / skeleton.py # 2D/3D pose schema, camera projection, bone inference
+│   │   ├── point_edits.py / identity_*.py / edit_program.py / edit_cache.py # hand edits, identity swaps, derived cache
+│   │   ├── pose_export.py / dlc_export.py / reprojection_selection.py / reprojected_pose_export.py # corrected, retraining & `*_reprojected.csv` exports (D-255)
+│   │   ├── wheel*.py / physical_props.py / belt_rollers.py / prop_file.py / prop_context.py # wheel, ladder, belt & ball models + v3 `_prop.toml` (D-245)
+│   │   ├── prop_tracking_selection.py / prop_tracking_eval.py / prop_tracking_kinematics.py / prop_tracking_export.py # 3D/2D prop CSV & derived kinematics (D-256)
 │   │   ├── channel_reader.py         # MappedChannelReader (master-clock view) + ChannelKey identity (D-045)
 │   │   └── errors.py                 # typed exceptions (NonMonotonicTimeError, ...)
 │   ├── loaders/                      # built-in plugins (use ONLY the public core API)
@@ -60,15 +75,20 @@ avialsync/                          # repo root = GitHub repo `avialsync`
 │   │   ├── display_pipeline.py       # off-thread high-bit-depth LUT windowing before 8-bit conversion (D-093)
 │   │   ├── player.py                 # clock→pane fanout; owns the clock, so no drift correction (D-075)
 │   │   ├── seeker.py                 # parallel exact seeks across panes
-│   │   ├── importer.py               # QThread worker: parse → cache → pyramid; progress + cancel signals
-│   │   ├── export.py                 # snapshot, data slice (CSV/Parquet), video clip trim
+│   │   ├── importer.py / in_place_import.py / import_preview_worker.py # QThread workers: preview, chunked/in-place cache + pyramid
+│   │   ├── plot_page_worker.py       # cancellable bounded pyramid page preparation off the UI thread
+│   │   ├── segmented_media.py        # multi-trial JoinedVideoSource segment reader (`*.segments.json`)
+│   │   ├── snapshot.py               # composed multi-camera + 3D + imaging + full-stack snapshot figure
+│   │   ├── export.py                 # data slice (CSV/Parquet), video clip trim, region stats
 │   │   ├── stimulus_grid_export.py   # event-aligned multi-camera/imaging/sensor MP4 grid encoder
+│   │   ├── changes_export_worker.py / reprojected_pose_job.py / prop_tracking_job.py # Export Changes jobs (annotations, pose, retraining, reprojection, props)
+│   │   ├── prop_file_worker.py / identity_worker.py / artifact_write_worker.py # sidecar & edited-cache background workers
 │   │   ├── proxy.py                  # in-process PyAV short-GOP proxies + prepare() conversion flow (D-075)
 │   │   ├── sync_worker.py            # chunked event extraction and deterministic fitting (D-026)
 │   │   ├── drop_worker.py            # off-thread drop classification; format-neutral, defers folders to SessionSource (D-068)
 │   │   ├── session_worker.py         # off-thread .avv save/load
 │   │   ├── export_worker.py          # off-thread region stats, data slice, clip, snapshot jobs
-│   │   └── video_worker.py           # off-thread video probe before native pane creation
+│   │   └── video_worker.py / imaging_probe.py / trigger_worker.py # off-thread media, imaging & trigger probes
 │   ├── runtime.py                    # bundled/env media-tool discovery; no_window_kwargs (V-14)
 │   ├── ui/                           # PySide6 widgets only; no business logic
 │   │   ├── main_window.py            # composition, real Qt receivers and controller wiring; live actions own command identity
@@ -103,12 +123,18 @@ avialsync/                          # repo root = GitHub repo `avialsync`
 │   │   │   ├── workspace_layout.py           # workspace assembly and proportions (D-232)
 │   │   │   └── *_state.py, rig_paths.py      # typed transient state and narrow contexts (D-148)
 │   │   ├── menus/                    # File/Edit/Align/View/Help builders + the video pane context menu
+│   │   ├── feedback/                 # sole modal/status surface (`error_presenter`, `notifications`, `jobs_panel`, `text_dialog`, `cache_indicator`)
+│   │   ├── job_manager.py / undo_adapter.py / overlay_registry.py / app_settings.py # job owner, QUndoStack bridge, overlay authority, sandboxed QSettings
 │   │   ├── window_wiring.py          # construction-time signal wiring, in its original order
 │   │   ├── video_pane.py             # decode→blit; ONE path on all OSes (D-075 removed the per-OS split)
 │   │   ├── video_timing.py           # timestamp rates, OSD text, frame lookup/step behavior
 │   │   ├── video_overlay.py          # transparent overlay; multi-source 2D pose tracks + legend (D-046)
-│   │   ├── pose_overlay_extras.py    # 2D skeleton, trails, low-confidence rings, 5x loupe & epipolar guides (D-251)
+│   │   ├── pose_overlay_extras.py    # 2D/reprojected skeletons, trails, low-confidence rings, 5x loupe & epipolar guides (D-251, D-255)
 │   │   ├── pose_suspects.py          # off-thread low-confidence / jump-spike suspect frame scanner (D-251)
+│   │   ├── reprojection_markers_dialog.py / reprojected_pose_export.py # per-camera reprojection marker picker & CSV export UI (D-255)
+│   │   ├── props_app.py / props_panel.py / wheel_tab.py # Props inspector (wheel, ladder, belt, ball; D-162–D-166)
+│   │   ├── prop_tracking_dialog.py / prop_tracking_export.py / prop_tracking_channels.py # prop 3D/2D tracking picker, export & derived channels (D-256)
+│   │   ├── identity_panel.py / changes_panel.py / message_panel.py / export_dialog.py # Fix Identities, Changes, Messages, Export Changes UI
 │   │   ├── video_grid.py             # dynamic N columns, labels, no-footage state (D-010), fullscreen, tile reorder
 │   │   ├── panel_detachment.py       # detach 3D, Imaging, cameras & pop-out Inspector pages across displays (D-249)
 │   │   ├── plot_pane.py              # pyramid-fed pyqtgraph rows, playhead, channel tree/groups (§5c); measure markers
@@ -149,6 +175,7 @@ avialsync/                          # repo root = GitHub repo `avialsync`
 ├── tools/
 │   ├── make_fixtures.py              # ground-truth generator: frame-strip videos, 50 kHz signals,
 │   │                                 #   ALL edge-case variants (TESTING §7); deterministic, CI-run (needs ffmpeg)
+│   ├── check_coverage.py             # CI coverage gate (>= 80 % overall, 100 % core/ lines + branches)
 │   ├── certify_engineering.py        # isolated multi-process 1 GB / 3-cam / 128-row local benchmark harness
 │   ├── prepare_release.py            # atomic version bump, build check, annotated tag & push helper
 │   ├── launch_demo.py                # convenience wrapper delegating to `avialsync demo`
@@ -165,17 +192,17 @@ avialsync/                          # repo root = GitHub repo `avialsync`
 │   ├── benchmarks/                   # bench_pyramid / cursor / plot / seek / import (budget gates)
 │   └── fixtures/                     # GENERATED by make_fixtures.py — gitignored, never committed
 │
-├── packaging/                        # everything release.yml/ci.yml call — nothing else lives here
-│   ├── avialsync.spec              # PyInstaller one-DIR spec (all OSes)
-│   ├── fetch_media_libs.py           # REMOVED by D-075 — wheels carry the media runtime
-│   ├── smoke_test.py                 # bounded bundle startup; staged releases load a fresh full demo
-│   ├── probe_dialog_test.py          # REMOVED by D-075 — there is no missing-libmpv case to assert
+├── packaging/                        # everything release.yml calls — PyAV wheels carry FFmpeg (no staged media; D-075)
+│   ├── avialsync.spec                # PyInstaller one-DIR spec (all OSes; macOS also builds `AvialSync.app`)
+│   ├── build_bundle.py               # runs PyInstaller cleanly over `avialsync.spec`
+│   ├── smoke_test.py                 # bounded bundle startup (`--demo`, `--qt-platform xcb`, drop-in plugins)
+│   ├── conda/meta.yaml               # conda-forge `noarch: python` recipe
 │   ├── windows/
-│   │   ├── avialsync.iss           # Inno Setup → AvialSync-Setup.exe
-│   │   └── sign.ps1                  # stubbed signing (D-016)
+│   │   ├── avialsync.iss             # Inno Setup → AvialSync-Setup.exe (per-user `PrivilegesRequired=lowest`)
+│   │   └── sign.ps1                  # conditional Authenticode signing (D-016)
 │   ├── macos/
 │   │   ├── make_dmg.sh               # arm64 AvialSync.dmg
-│   │   └── sign_notarize.sh          # stubbed notarization (D-016)
+│   │   └── sign_notarize.sh          # conditional codesign + notarization + stapling (D-016)
 │   └── linux/
 │       └── make_appimage.sh          # AvialSync.AppImage
 │
@@ -206,7 +233,7 @@ flat at repo root so every model finds them without searching. Dependency direct
 
 ```
             ┌────────────── MasterClock (core) ─────────────┐
-   QTimer→tick (monotonic delta)                            │ subscribe(t)
+   QTimer→tick (perf_counter delta)                         │ subscribe(t)
             │                                               ▼
             ▼                                   ┌─────────────────────┐
   PlaybackEngine (engine/player.py)             │ UI observers        │
@@ -342,14 +369,15 @@ connect their own result signals inside the `configure` callback, which runs **b
 starts; connecting after `_run_job` returns is a race a fast worker wins, and the user is then never
 told the job finished.
 
-Three files construct a `QThread` directly, each for a stated reason, and
-`tests/test_feedback_surface.py` fails on a fourth:
+Four files construct a `QThread` directly, each for a stated reason, and
+`tests/test_feedback_surface.py` (`_UNMANAGED_THREAD_FILES`) fails on any other:
 
 | File | Why it is not a job |
 |---|---|
 | `ui/video_pane.py` | A per-pane decode thread, created with the pane and living as long as it. It has no completion to report; `VideoGrid.shutdown()` stops it, in the order the D-062 notes in that file pin. |
-| `ui/sync_wizard.py` | Owned by a modal the user explicitly opened, which is its own progress and cancel surface — the case AGENTS rule 11 permits. It cannot outlive its dialog. |
-| `demo.py` | The same, for demo generation. |
+| `ui/imaging_pane.py` | The 2P imaging pane's persistent plane-reader thread (`ImagingReadWorker`), living with the pane and stopped in `ImagingPane.shutdown()`. |
+| `demo.py` | Demo synthesis (`DemoLaunch`), owned by its progress dialog with explicit cancel/shutdown/abandon guards. |
+| `ui/job_manager.py` | `JobManager` itself — the single owner that constructs and manages every registered worker `QThread`. |
 
 **One feedback surface.** `ui/feedback/` is the only package allowed to raise something modal, and
 `QMessageBox` is banned from `src/` outside it. What reports what:
@@ -588,10 +616,12 @@ Video acceptance is capability-based rather than suffix-based: files the bundled
 use the standard video path, while undecodable laboratory formats use a plugin's conversion hook.
 Format-specific parsing is deliberately a plugin responsibility.
 
-## 5. Session file (.avv, JSON, `version` field — current schema v14)
+## 5. Session file (.avv, JSON, `version` field — current schema v15)
 
 Stores: source lists (`videos`, `imaging`, `sensors`, `triggers`), per-source mappings (`offset`,
-`drift_ms_per_hour`), `session_start_time`, channel visibility overrides (v14), per-tracker
+`drift_ms_per_hour`), `session_start_time`, `plot_view_mode`, `pinned_channels`, per-camera
+`reprojection_markers`, and `prop_tracking` feature/output selections (v15), channel visibility
+overrides and persisted 2D/3D view transforms (v14–v15), per-tracker
 `Show overlay` / `Show plot` (v11) and `show_original_tracker` (v12), overlay overrides and display
 levels (v7), imaging import/display choices (v13), point-edit and identity-swap verification counts
 (v8, v10), annotations, and—after an alignment is accepted—synchronization provenance (method,

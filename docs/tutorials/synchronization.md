@@ -305,8 +305,8 @@ question the file cannot answer: **which way the wire ran.**
 
 **Nothing is pre-selected as a strobe.** Whether those pulses came from frames that happened is a
 fact about your wiring, and it decides whether an exact per-frame mapping is allowed — so it is the
-one thing AvialSync will not assume on your behalf. Everything is offered as a sync train until you
-say otherwise.
+one thing AvialSync will not assume on your behalf. Multi-column trigger lines start as a sync
+train (and a single-column timestamp list as sparse landmarks) until you say otherwise.
 
 One file can carry several lines, each about a different camera. Name the source each one is
 evidence about, and it will be offered on the right side of the wizard. What you declared is saved

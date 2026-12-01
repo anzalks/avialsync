@@ -40,10 +40,8 @@ _TOOL_TAG = "video-extraction-toolbox"
 
 _BATCH_SIZE = 50_000
 
-#: Characters Windows rejects in a filename. A channel name becomes a cache
-#: filename verbatim (``PyramidBuilder`` writes ``cache_dir / f"{channel_id}_t.npy"``
-#: with no sanitisation), so the schema's suggested ``"{roi}/{column}"`` channel
-#: id would be a path separator on POSIX and fail outright on Windows.
+#: Characters replaced in channel ids so exported column names remain portable
+#: across scripts and OSes (the cache layer also percent-encodes via safe_channel_stem).
 _UNSAFE_IN_FILENAME = '<>:"/\\|?*'
 
 #: `metric_column_source` values meaning the column labels were inferred now

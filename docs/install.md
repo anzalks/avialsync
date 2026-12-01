@@ -183,12 +183,15 @@ The AppImage also needs FUSE 2 to mount itself. Without it, run
 ## Check the installation
 
 ```bash
+avialsync --version
 avialsync demo
 ```
 
-This generates and opens a complete sample session, so you can confirm video, plots, and
-synchronization work before adding your own recordings. **Help → Diagnostics** shows what the
-decoder reported.
+`avialsync --version` (`-V`) prints the installed version, `avialsync demo` generates and opens a
+complete sample session so you can confirm video, plots, and synchronization work before adding
+your own recordings, `avialsync open <path>` opens a `.avv` session or recording folder directly,
+and `avialsync plugin-check` lists active loaders and session scanners. **Help → Diagnostics**
+shows what the decoder reported.
 
 Running from a Git checkout instead? See
 [development setup](technical/development.md).

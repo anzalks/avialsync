@@ -15,12 +15,12 @@ formats, TTL/event semantics, and optional analysis through plugins. Open-source
 `DECISIONS.md` for settled choices. Do not re-litigate settled decisions; propose changes as a
 DECISIONS.md entry in the PR description instead of silently diverging.
 
-**Window composition** (`WINDOW_COMPOSITION_PLAN.md`): Stage A is merged into `main` locally;
-Stage B awaits the user's decision; see BLUEPRINT "Next phase". Translation is parked
-(`archive/plans/TRANSLATIONS_PLAN.md`): keep wrapping new strings per rule 17, but do not start
-its remaining slices. Phase 9 (interface design, branch `feat/interface-design`) is delivered;
-its plan is archived with the others. BLUEPRINT.md lists what is open. Completed plans live in
-`archive/plans/` as record only; do not work from them. Rules 10–17 below came from Phase 7 and are binding everywhere.
+**No phase is currently open.** Window composition Stage A is delivered (`D-248`); Stage B is
+parked (`archive/plans/WINDOW_COMPOSITION_PLAN.md`) awaiting an explicit `D-next-e` decision.
+Translation is parked (`archive/plans/TRANSLATIONS_PLAN.md`): keep wrapping new strings per rule
+17, but do not start its remaining slices. Phase 9 (interface design) and `0.1.14`–`D-256` are
+delivered. `BLUEPRINT.md` lists what is open. Completed/parked plans live in `archive/plans/` as
+record only; do not work from them. Rules 10–17 below came from Phase 7 and are binding everywhere.
 
 ## Naming & casing — BINDING (never invent variants)
 
@@ -149,7 +149,7 @@ Do not invent alternative spellings. A rename is never "improved" by an agent (D
 ## Coding standards
 
 - ruff for lint+format (config in pyproject; run `ruff check --fix . && ruff format .` before finishing).
-- mypy --strict on `core/`; standard on `ui/` and `loaders/`.
+- mypy --strict on `core/`; standard on `ui/`, `engine/`, and `loaders/`.
 - Type hints everywhere; dataclasses/pydantic-free core (plain dataclasses OK).
 - Qt: signals/slots over polling; no `QApplication.processEvents()` hacks; objects have parents or
   documented ownership.
@@ -222,7 +222,7 @@ conda run -n avialsync avialsync open tests/fixtures/sample_session/
 
 # Type checking — run BOTH; strict mode applies only to core/
 conda run -n avialsync mypy --strict src/avialsync/core    # strict (enforced)
-conda run -n avialsync mypy src/avialsync          # standard (ui/engine/loaders; pre-existing errors suppressed per pyproject.toml)
+conda run -n avialsync mypy src/avialsync                  # standard (ui/engine/loaders; untyped 3rd-party stubs ignored in pyproject.toml)
 
 # Lint + format
 conda run -n avialsync ruff check --fix . && conda run -n avialsync ruff format .
@@ -350,9 +350,9 @@ conda run -n avialsync python tools/generate_session_screenshot.py <recording fo
   bundle also has its separate, explicit xcb native-display smoke gate.
 
 - pyqtgraph `setDownsampling` is not enough at 180 M points — always go through our pyramid.
-- QTimer drift: drive MasterClock from `time.monotonic()` deltas, never by accumulating timer intervals.
+- QTimer drift: drive MasterClock from `time.perf_counter()` deltas, never by accumulating timer intervals (`time.monotonic()` is 15.625 ms coarse on Windows).
 - polars `read_csv` infers types per-chunk; always pass explicit schema for the timestamp column.
-- ffprobe start times lie for some machine-vision containers; treat metadata start time as a default,
+- Container metadata start times lie for some machine-vision containers; treat metadata start time as a default,
   never as truth — the user offset always wins.
 - 12-bit video: never assume hw decode; probe once at startup (`ui/diagnostics.py`) and surface it.
 - PyInstaller evaluates `SPECPATH` as the spec directory, not the project root.
@@ -369,8 +369,6 @@ conda run -n avialsync python tools/generate_session_screenshot.py <recording fo
   font weight. Colours are defined in `ui/theme.py` and applied through `ui/plot_theme.py`;
   emphasis goes through `theme.set_bold()`, never `setStyleSheet("font-weight: bold;")`. See
   HANDOUT.md "Ways a theme change silently fails to arrive" before adding a drawn surface.
-- Playback drift correction needs hysteresis: re-seek only after N consecutive off-target ticks,
-  or late Qt timers cause re-seek/stutter cascades under UI load.
 - Frame stepping: always the decoded presentation timestamps; never `t += 1/fps` (breaks on VFR and
   dropped-frame footage).
 - Video shutdown ownership is explicit: `MainWindow.closeEvent()` → `VideoGrid.shutdown()` →
@@ -395,4 +393,4 @@ conda run -n avialsync python tools/generate_session_screenshot.py <recording fo
 - Cache key includes a content-hash tail (ARCHITECTURE §5b); (path,size,mtime) alone is a lie.
 - Timezone-naive timestamps: force an explicit user choice in the wizard; silent-UTC caused real
   1–2 h "corruption" reports in comparable tools.
-- ffmpeg/QProcess: argument lists only, never shell strings (unicode/space paths on Windows).
+- Subprocesses (build-time fixture/packaging scripts): argument lists only, never shell strings (unicode/space paths on Windows).

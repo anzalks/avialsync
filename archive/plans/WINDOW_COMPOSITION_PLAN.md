@@ -3,7 +3,7 @@
 Written on `feat/window-composition` (based on `fix/prop-persistence` at `c144a78`); Stage A was
 fast-forwarded into local `main` on 2026-10-19 and both branches were deleted locally.
 
-Status: Stage A started 2026-10-19. Stage B depends on a decision that only the user can approve.
+Status: Stage A completed 2026-10-19 (`3,440 → 2,302` lines, `A1`–`A10` merged). Stage B is parked awaiting an explicit `D-next-e` decision.
 
 ## Goal
 

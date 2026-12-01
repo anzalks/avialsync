@@ -2,7 +2,7 @@
 
 > Name: **AvialSync** (final). Casing rules are binding — see AGENTS.md §Naming.
 > Open-source, GUI-first tool to scrub time-synced multi-camera video + dense time series.
-> License: AGPL-3.0-or-later (D-069). Stack: Python 3.11–3.12, PySide6, PyAV, pyqtgraph, numpy, polars.
+> License: AGPL-3.0-or-later (D-069, D-076). Stack: Python 3.11–3.12, PySide6, PyAV, pyqtgraph, numpy, polars.
 
 ---
 
@@ -112,6 +112,7 @@ behaviour, traps), git history, and `archive/plans/` (the executable plans, kept
 | Prop persistence | Prop TOML owns its projection and recording references, so saved geometry reloads on its own | D-245 |
 | Window composition, Stage A | `ui/main_window.py` 3,440 → 2,302 lines across eight new modules, no function over 60 lines, construction verified identical by inventory; Stage B awaits a decision | D-248 |
 | Multi-view inspection, grouping & scale | Multi-monitor detachment (3D, Imaging, individual cameras, inspector pages), `J`/`K`/`L` shuttle, draggable markers & `1`–`9` ethogram hotkeys, 2D skeleton/trails/5× loupe/epipolar guides/suspect jumps, plot cursor zoom/pan/crosshair/`Stacked`·`Grouped`·`Overlaid`·`Heatmap` modes & grouped visible-only `Values`, perceptual imaging colormaps & 2P ROI linking, co-exposed multi-camera stepping, active-low/session-event TTL grid & clip exports, and full-scale NWB/session hardening | D-249 – D-254 |
+| Reprojected pose & prop tracking exports | Registered `3D reprojection skeleton` overlay (solo-white / dual-pastel comparison), per-camera `Pick Reprojection Markers…` & drop-in `*_reprojected.csv` export; frame-matched `*_prop_3d.csv` / `*_prop_2d.csv` exports, `Pick Prop Tracking Features…`, live derived kinematic plotting, and 1-to-1 CSV re-import | D-255, D-256 |
 
 ### Standing requirements carried forward from delivered phases
 
@@ -136,9 +137,9 @@ capability you do not have.
 
 | Item | State |
 |---|---|
-| Populated-workload certification (P3.5) | 4/32/128-channel latency, peak RSS, 1 GB / 180 M-sample import, second-open latency, decoder-settle-plus-rendered-frame numbers not yet recorded on a mid-spec machine. Record p50/p95/p99 and max UI heartbeat delay. |
+| Populated-workload certification (P3.5) | Recorded 2026-10-14 on a 32 GB macOS host (`docs/technical/engineering-certification.md`: 1 GB import RSS, warm 3-cam/4-ch reopen, 4/32/128-row p50/p95/p99 + heartbeat); native 16 GB mid-spec and Windows/Linux runs remain open. |
 | P4.6 slice 9 certification | The `TESTING.md` manual field-data checklist on all three platforms and the populated plot benchmarks (`archive/plans/PLOT_UX_PLAN.md` §14–§15). |
-| `ui/main_window.py` size (D-148) | ~2 280 lines (2 302 ceiling after Stage A of `WINDOW_COMPOSITION_PLAN.md`, down from 3 440), no function over 60 lines. Under 1 000 needs Stage B (D-next-e) plus typed state objects; awaiting the user's decision. |
+| `ui/main_window.py` size (D-148) | ~2 291 lines (2 302 ceiling after Stage A of `archive/plans/WINDOW_COMPOSITION_PLAN.md`, down from 3 440), no function over 60 lines. Under 1 000 needs Stage B (parked D-next-e) plus typed state objects; awaiting the user's decision. |
 | Physical props release gate | Merged into `main` (`607c8af`); the plan's release gate (archived plan §4 slice 6: docs, full gates, benchmarks, overlay and accessibility checks) was run on `main` on 2026-11-10 at `a331078`: full suite on Python 3.12, Ruff, both mypy commands, warnings-as-errors docs, all benchmarks including the prop ones, and the golden sync, translation, accessibility and overlay conformance tests passed. The plan's in-app acceptance examples still need the field-data smoke check below. |
 | Shipped translations | Parked, not scheduled. Strings are wrapped and a catalogue built with `lupdate` applies (D-247); no catalogue ships and nothing extra is needed to run the app. Findings for any future pickup: `archive/plans/TRANSLATIONS_PLAN.md`. |
 | Native synchronization plugin API (D-026) | Native plugin event providers remain unfrozen. |
@@ -149,12 +150,10 @@ capability you do not have.
 
 ## Next phase
 
-**Window composition (started 2026-10-19)**, Stage A merged into local `main` on 2026-10-19, plan
-`WINDOW_COMPOSITION_PLAN.md`. **Stage A is done** (3,440 → 2,302 lines, A1–A10 committed). Stage B
-(proposed D-next-e, window-owned coordinator objects) needs the user's agreement first; the
-plan's Stage A outcome records what it would and would not reach.
+**No phase is currently open.**
 
-Translation is **parked**, not scheduled: `archive/plans/TRANSLATIONS_PLAN.md`.
+- **Window composition** (`archive/plans/WINDOW_COMPOSITION_PLAN.md`, D-248): Stage A (`A1`–`A10`, `3,440 → 2,302` lines) is delivered in `main`; Stage B (proposed `D-next-e`, window-owned coordinator objects) is **parked** awaiting an explicit decision.
+- **Translation** (`archive/plans/TRANSLATIONS_PLAN.md`, D-247): **parked**, not scheduled.
 
 ---
 

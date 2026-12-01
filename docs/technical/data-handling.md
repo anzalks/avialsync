@@ -117,28 +117,19 @@ from the exact cached source representation. Every source needs its own `TimeMap
 receive master time and convert to source time through that mapping. Frame stepping uses actual video
 presentation timestamps when they are available, rather than assuming a fixed frame rate.
 
-The P0 accuracy audit closed on 2026-07-30. Plot rows render pyramid minima and maxima, gap evidence
-is propagated into coarser buckets, CSV timestamps use an explicit schema with chronology checks
-across chunks and the selected timezone, and time-series sources map through their own `TimeMap`.
-These are implemented behaviors; the representative workloads that certify their scale remain open
-in [Performance verification](performance.md).
+Four timing and pyramid guarantees hold across every loader and consumer:
 
-The numbered audit details below preserve the 2026-07-29 diagnosis; all four implementation issues
-were resolved by 2026-07-30 and are not current blockers.
-
-1. Plot rows render both extrema of each pyramid bucket. Spike fixtures verify the envelope across
-   the tested display scales.
-2. Coarse-level gap masks are recalculated from coarse timestamps. A real gap only slightly above the
-   raw threshold can disappear after decimation. Raw gap evidence must be OR-reduced into its parent
-   buckets, never inferred again at a different sampling interval.
-3. CSV monotonicity and duplicate checks reset at each parser batch; the timestamp dtype is inferred
-   per batch; and the import wizard's timezone selection is not applied by the loader. The loader
-   must carry the previous accepted timestamp across chunks, use an explicit timestamp schema, and
-   apply an explicit user-selected timezone with DST/pathology fixtures.
-4. Time-series plots/readouts currently use cached timestamps directly and do not expose the
-   per-source offset/drift mapping already used for video. Multiple sensor clocks therefore cannot
-   all be treated as master time. Raw timestamps stay unchanged; accepted mappings belong beside the
-   source and must be applied consistently by plots, readouts, overlays, exports, and sessions.
+1. Plot rows render both extrema (`vmin` and `vmax`) of each pyramid bucket; spike fixtures verify
+   the envelope across all display scales.
+2. Coarse-level gap masks OR-reduce raw gap evidence into parent buckets (`_aggregate_gap_mask`)
+   rather than re-inferring gaps from decimated timestamps, so short raw gaps never disappear under
+   decimation.
+3. `CSVLoader` carries the previous accepted timestamp across parser batches, enforces an explicit
+   timestamp schema, and applies the user-selected timezone across DST and pathology cases.
+4. Every time-series consumer (plots, readouts, overlays, exports, and sessions) maps source
+   timestamps through that source's accepted `TimeMap` while leaving raw source files untouched;
+   accepted mappings are stored in the `.avv` session (and `<session>_avv_sync/` for large exact
+   arrays).
 
 Sampling uses one shared rule: `available_sample_at` returns the last sample at or before the
 requested source time only when that time is within coverage and the sample is not in a measured
@@ -204,17 +195,5 @@ path must differ from the recording path.
 View → Show Original Tracking switches the readers back to the imported arrays without altering the
 edit program or the corrected export, and the choice is persisted in the session.
 
-## Required ground-truth workloads
-
-Accurate streaming is not certified until all of these pass:
-
-- duplicate and backward timestamps exactly across a 50,000-row parser boundary;
-- an explicit-schema file whose later batch would otherwise infer a different timestamp type;
-- naive timestamps across a DST transition for every supported timezone choice;
-- two sources with the same channel names and different offsets, rates, gaps, and timestamp axes;
-- impulses and gaps positioned at every pyramid bucket boundary and inside every bucket level;
-- 1 GB/4-channel import with cancellation, bounded peak RSS, valid-cache reopen, and injected
-  write/rename failure;
-- exact export/statistics comparisons against raw NumPy results for irregular and NaN-bearing data;
-- decoded presentation-frame timestamps versus cached video timing for CFR, VFR, B-frame,
-  dropped-frame, missing-PTS, and long-GOP fixtures.
+See [Performance verification](performance.md) and `TESTING.md` §7 for the ground-truth edge-case
+fixtures and scale workloads covering these guarantees.

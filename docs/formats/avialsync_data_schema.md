@@ -1,10 +1,12 @@
-# Data Output Schema — for AvialSync integration
+# Data Output Schema — Upstream Optical-Flow / Motion-Index Store
 
-Describes what this toolbox writes to disk, so an [AvialSync](https://avialsync.readthedocs.io/en/stable/index.html)
-`SessionSource`/`TimeSeriesSource` plugin (see the
-[plugin guide](https://avialsync.readthedocs.io/en/stable/plugin-guide.html)) can load it. AvialSync
-defines no fixed manifest format — plugins parse whatever a lab's data looks like — so this
-document is that contract for this toolbox's output.
+Describes the upstream per-`(ROI, metric)` `-v6` MAT store written by the external MATLAB
+optical-flow and motion-index toolbox, and how AvialSync's built-in `AOLMetricLoader` and
+`AOLSessionSource` read it (see [Formats](../formats.md) and the
+[plugin guide](../plugin-guide.md); when a per-camera
+[video-extraction HDF5 export](video_extraction_output_schema.md) is also present for a camera, that
+export supersedes this upstream store). AvialSync defines no fixed manifest format — loaders parse
+whatever a lab's data looks like — so this page records the contract of that toolbox's output.
 
 ## 1. Two layers, only one is machine-readable
 
@@ -104,33 +106,32 @@ or the `times.txt` file over depending on it.
   (sanitization can collide, and `expdate`/pattern-matched nesting can add extra folder levels the
   primary `.mat` alone records precisely via `Video.path`).
 
-## 6. Suggested AvialSync `SessionSource` mapping
+## 6. Built-in AvialSync `AOLSessionSource` / `AOLMetricLoader` mapping
 
-Given AvialSync's plugin model (`SessionSource.scan(path, registry)` → `SessionLayout` +
-`SessionItem`s; a `TimeSeriesSource` declaring `channels()` and yielding
-`(timestamp_array, value_array)` chunks, with timestamps required to be monotonically increasing):
+AvialSync implements this contract directly in `loaders/aol_session_loader.py` and
+`loaders/aol_metric_loader.py` (D-080, D-081):
 
-- **Session root** → `data_root/<experiment_folder>/<recording_folder>/`.
-- **`SessionItem`** → one per `<video_type>` subfolder (one camera/channel stream).
-- **`channels()`** → one channel per `<roi_id>__<metric>.mat` found in that folder
-  (`thumbnail.mat` is a static reference image, not a time-series channel).
-- **`read_chunks()`** → `value_array = scipy.io.loadmat(path)['roi_metric_data']` (columns per
-  §3's table); `timestamp_array` synthesized per §4 — it is not in the file, so this step needs a
-  decision (import `times.txt` if present, else probe the source video's frame rate).
-- **ROI label metadata** (optional, for nicer channel names) → requires resolving `roi_id` against
-  the primary `.mat`'s `ROI` objects (MATLAB, or a bespoke MCOS parser); not resolvable from
-  `data_root` alone today.
+- **Discovery** → `AOLSessionSource` scans the session folder recursively for `<roi_id>__<metric>.mat`
+  (unless superseded for that camera by `video-extraction/<variant>/<Camera>.mat`).
+- **`SessionItem`** → one per `<roi_id>__<metric>.mat` (`thumbnail.mat` carries no `<roi_id>__` prefix
+  and is ignored automatically), aligned to the sibling camera's start epoch when matched.
+- **`channels()`** → mapped from `roi_metric_columns` when present, else §3's built-in column table,
+  with a generic numbered fallback on custom metrics or column-count mismatches.
+- **`read_chunks()`** → `value_array = scipy.io.loadmat(path)['roi_metric_data']`, frame-indexed at
+  the matched camera's measured frame rate (or provisional 30 fps until its video loads).
+- **ROI label metadata** → available only in the newer [video-extraction export](video_extraction_output_schema.md),
+  not in this upstream `data_root` store.
 
 ## 7. Stability / cleanup notes
 
 - The folder layout is fully deterministic from `(data_root, Experiment.path, Recording.path,
-  Video.video_types)` — a plugin can walk it without ever opening the primary `.mat`.
+  Video.video_types)` — `AOLSessionSource` walks it without opening the primary `.mat`.
 - `Analysis_Set.cleanup_extracted_data()` prunes `data_root` entries (folders/files) that no
   longer match the live `Analysis_Set` tree or whose `roi_id` no longer exists on that video —
   i.e. `data_root` is not append-only; files can disappear across re-saves. `thumbnail.mat` is
   never pruned as a "stray" file.
 
-## Reference source (this repo)
+## Upstream MATLAB toolbox reference files
 
 `Analysis_Set.m` (`save`, `set_default_data_root`, `cleanup_extracted_data`) ·
 `Extracted_Data.m` (`saveobj`/`loadobj`, `bind_lazy_metric`) ·

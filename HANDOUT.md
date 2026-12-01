@@ -3,11 +3,9 @@
 Desktop tool for scrubbing time-synchronized multi-camera video with dense time-series data on a single master timeline.  
 **Stack:** Python 3.11–3.12, PySide6, PyAV (`av`), pyqtgraph, polars, numpy
 **License:** AGPL-3.0-or-later, single licence — no dual licence, no CLA (D-076).  
-**Env:** `conda run -n avialsync <cmd>` — every command without exception
+**Env:** `conda run -n <env> <cmd>` — every command without exception (`avialview` on this checkout; verify per `AGENTS.md`)
 
-> **No phase is open; Phase 9 interface design is delivered (D-167 – D-182).** Completed plans (including the
-> finished libmpv → PyAV migration, `archive/plans/MIGRATION_PYAV.md`) are kept in `archive/plans/`
-> as record only.
+> **No phase is open.** Phases 0–9, Window Composition Stage A (`D-248`), and `0.1.14`–`D-256` are delivered. Completed and parked plans (`WINDOW_COMPOSITION_PLAN.md`, `TRANSLATIONS_PLAN.md`, `MIGRATION_PYAV.md`, etc.) live in `archive/plans/` as record only; do not work from them.
 
 ---
 
@@ -40,693 +38,33 @@ Use `AvialSync` for displayed text and `avialsync` for technical identifiers. Do
 
 ---
 
-## Phase Status
+## Current Status & Architectural Invariants
 
-Phases 0–4 complete; P3.5 hardening implemented (measurements pending — see Pending).
-Phase 5.1 has frozen the Plugin API v1: time-series plugins
-provide chunked ingest only; video sources open asynchronously through the registry,
-retain D-006 conversion hooks, and may be discovered through entry points or drop-ins.
-P5.4 has an initial implementation: cached TTL-channel extraction and video frame-event alignment
-with explicit user acceptance and session provenance. Plugin API 2 (D-220) supersedes v1: plugin
-settings, partner pairing (`pairing_controller.py`, AOL via `loaders/aol_pairing.py`), trigger
-lines on `ChannelInfo`, tie review, File → Plugins, package drop-ins, `avialsync plugin-check`
-(`core/plugin_check.py`). The `avialsync.triggers` group and `aol_microscope_controller.py` /
-`engine/aol_trial_search.py` are gone.
+Full phase history and open items live in `BLUEPRINT.md`, release notes in `CHANGELOG.md`, and rationale in `DECISIONS.md`. Key active contracts across the codebase:
 
-**Phase 7 (UX foundations) has landed** on branch `ux_foundations` — WP-0 … WP-12, all thirteen
-packages. It added seven pieces of shared infrastructure — command bus, settings registry, the
-action/shortcut layer (identity derived from the live `QAction`s rather than a second table, D-092,
-so there is no `ui/action_registry.py`), overlay registry, feedback surface, string/a11y layer,
-display pipeline — and wired the missing interaction behaviour onto them. **The executable plan was
-`archive/plans/UX_FOUNDATIONS_PLAN.md`**, whose header records the two deliberate scope boundaries: WP-11 left the
-four nested splitters as splitters rather than `QDockWidget`s, and WP-12 wrapped 106 of 166
-user-facing literals, the remainder being f-strings `lupdate` cannot extract (`translatable_ratio`
-measures it). Kickoff prompts are in PROMPTS.md §Phase 7; the binding rules are AGENTS.md
-architecture rules 10–17 and DECISIONS D-087 … D-097.
-
-**Phase 7's surfaces are now actually used everywhere (D-107).** The phase built five feedback
-surfaces and wired the *new* subsystems onto them; the pre-Phase-7 ones kept their own machinery,
-so the application shipped two of almost everything. That is closed: every background job goes
-through `MainWindow._run_job`, `QMessageBox` is banned outside `ui/feedback/`, the notification
-strip queues instead of overwriting, commands grey out with a reason instead of refusing a click,
-and the accessibility sweep runs whenever widgets appear rather than once against an empty window.
-Two numbers moved with it — translatable literals 67.6 % → 100 % of what `lupdate` can extract, and
-the WP-12 figure quoted above (106 of 166) is superseded. Four new source-scanning tests make each
-of those a gate rather than a convention; the second half of the phase's own exit criterion ("no
-`QMessageBox` outside the presenter") had never been enforced and had drifted to nineteen call
-sites while the suite stayed green.
-
-**Alignment was rebuilt on branch `feat/ttl-alignment` (D-108).** The short version: residuals are
-conditional on the pairing, so they cannot show a *wrong* pairing — a degenerate match reports a
-smaller residual than a correct one. Acceptance now tests the match rate, an ambiguity margin
-scored against the tolerance rather than against zero, and a plausible rate applied as a search
-constraint. The model comes from the evidence and the span (`core/alignment.py`) and from which way
-the wire ran (`core/triggers.py`), not from a dropdown. A mapping records how it was made
-(`AlignmentMethod`, session schema v9), so a hand-typed offset can no longer be persisted as a
-three-event fit. The session has one declared zero after NWB (`core/session_time.py`). The evidence
-dialog gained a correspondence panel, coverage lanes, per-axis navigation, and stopped blocking the
-window it asks the user to judge.
-
-**Identity repair is implemented on `feat/identity-swaps` (D-141–D-145).** Accepted flips exchange declared lanes from a sample onward; the same edit program rebuilds affected cached channels and drives a single corrected pose CSV. Fix Identities shows one group and part at a time, with evidence-based candidate nodes and drag-to-accept. Accepted events appear in Data Streams and Changes, and beside their source; Changes can remove one undoably. View → Play original switches readers to the imported prediction for comparison and persists per session. The raw CSV and imported cache remain untouched. A swap-only source offers the edited pose copy without a retraining set.
-
-**Tracker presentation is per source (D-147).** Routed 2D and 3D pose sources start with visual
-overlays on and **Show plot** off. Their sidebar cards expose independent controls; the choices
-are undoable and session-persisted. A 2D overlay remains camera-specific, while a 3D overlay
-means the 3D view. Plotting a routed tracker never sends it through the loose-reader video overlay
-path. Checked coordinates select complete landmarks in the visual view and become plot rows only
-once **Show plot** is enabled.
-
-**Vicon Nexus sessions load without CSV exports.** The Vicon C3D loader reads 3D marker frames,
-uses the paired XCP video-camera calibration to project them into the associated AVI, and samples
-the result on that video's frame grid. The session scanner pairs by camera device ID and reports
-trials whose calibration or video match is missing or ambiguous. Projected points use the existing
-camera-specific tracking overlay and its visibility controls.
-
-**Physical props are merged into `main`** (`607c8af`; the plan's automated release gate passed on 2026-11-10, see Open items). Read
-D-149, D-154–D-157 and D-162–D-166 before changing a prop; the plan is archived at
-`archive/plans/PHYSICAL_PROPS_PLAN.md`. One Props inspector contains wheel placement/review,
-clicked horizontal ladders, and editable geometry and motion binding for belts and balls. Wheel
-placement starts from the selected kind's Add control. All four kinds use versioned `_prop.toml`
-sidecars; old `.wheel.toml` files are ignored and untouched. Belt marks can follow an explicit
-travel direction and bound displacement channel, or visual-only stereo clicks of the same mark
-on each observed frame. Ball marks can follow four synchronized quaternion channels or three
-named stereo surface landmarks at a reference and later frame. Channel motion resamples displayed
-and reference presentation times through the current TimeMap and supports later-frame click checks.
-Three or more saved channel checks that span motion can produce a non-mutating, residual-bearing
-video proposal: a belt's reference distance and physical distance-per-reading, or a ball's fixed
-sensor-axis correction. The user explicitly applies it as one undoable prop command; raw checks
-remain saved and neither proposal changes geometry or source timing (D-227).
-Visual motion uses the reference camera's displayed frame index, recomputes fits from raw clicks
-under the current calibration, and never fills unobserved frames. Editing belt or ball geometry
-retains those clicks and reports when the new path or sphere disagrees with them (D-162). A closed visual belt needs
-explicit lap counts to claim signed travel. Channel check readings, clicks, and residuals are
-saved; visual clicks are saved and their fit residuals are recomputed from current calibration.
-Missing, gapped, or out-of-coverage readings leave channel motion unknown.
-New treadmill belts use measured equal-radius roller centres, width and top direction; the top
-and return runs are flat and the wrap arcs and material loop length are analytic (D-163).
-Older point-path belts remain readable and editable. Camera and 3D overlays draw the measured
-belt surface and ball wire mesh; short labels distinguish clicks from moving marks. A props-only
-scene enables Fit View and its 3D status without needing XYZ tracking channels.
-Ladders may declare side-rail or centre-beam support and tag irregular steps; **Save and click
-next step** keeps clicking rung after rung (D-164). A regular run is extrapolated from the first
-two clicked rungs and a rung count, with perspective from one view; clicked rungs replace the
-dashed estimates. A belt is placed from four clicks — top corners in two calibrated cameras for
-3D, or both hubs and the top above each in one camera — sized by the typed centre distance and
-radius. A one-camera belt lives in that view's side plane only (D-165).
-The inspector derives displayed 3D points from the prop’s saved effective camera projection and
-the original clicks. Newly accepted calibrated props carry that projection in their own TOML,
-including affine/TPS image corrections; reopening does not need the external calibration file
-or two open cameras. A record made without calibrated cameras keeps its 2D clicks and declared
-geometry; no camera projection is invented. A read failure offers Retry without
-discarding the recording. A new ladder cannot replace an unread sidecar of the same name while
-discovery is pending. Saved fit coordinates remain in the sidecar as inspectable history.
-
-Every prop editor now exposes the same **Save** and **Remove** actions
-(D-238), including explicit re-save controls for accepted ladders and wheels. Save can retry
-a failed sidecar write without recording an empty undo command. Belt/ball geometry acceptance
-shares one changed-record handler; unchanged geometry retries saving. Whole-prop removal
-routes through `PropsApp.remove_prop`, cancels that prop's active click/check workflow, and
-keeps undo and tombstone persistence. Wheel-specific verification/rotation cleanup remains in
-the wheel controller. `MutationTarget.set_wheel` and `set_ladder` delegate to the generalized
-`set_physical_prop` store/persistence path; step-level commands still retain only their inverse.
-Unfinished clicks still need Save step / Done Labelling, or the explicitly named
-Save step and fill between action. Sidecars remain separate from `.avv`.
-
-Ladder spacing now has two current modes (D-239): first/last endpoint filling, including
-one-point footholds, and extension from two neighbouring full rungs. The total includes both
-anchors. `LadderPatternControls` shares seed selection/readiness with the controller, preserves
-an unapplied count while clicks are collected, and names pending-step acceptance explicitly.
-Changing a total preserves the accepted anchor ids after intermediate steps are added.
-Generated guides stay outside the observed step list. With 3D anchors, camera guides project
-evenly spaced 3D positions; image-only footholds remain evenly spaced 2D estimates. Prop record
-version 3 stores the mode and self-contained projection context (D-245); only the current record format is supported, with no legacy reader
-or migration. Save/Remove now appear once in a shared header and Wheel details follow the same
-Saved selector. Removed kind-specific button aliases are not a supported UI API.
-
-**Prop persistence and reload (D-245):** `PROP_VERSION` in `core/prop_file.py` is the only
-current-format version authority. Versions 1/2, earlier extensions and future formats are
-unsupported, reported per file and never migrated or rewritten. `core/prop_context.py` freezes
-camera intrinsics, extrinsics, distortion, image corrections, source identities and the reference
-camera’s raw placement time. SciPy 1.17 rejects a read-only rotvec buffer, so
-`CameraModel.rotation_matrix()` copies only its three rotation coefficients before the SciPy
-conversion; do not thaw the shared camera snapshot arrays. Camera and encoder paths use explicit TOML-relative references;
-logical source ids stay logical. Moving the whole recording preserves those references. Dense
-sensor samples and videos remain external recordings, not embedded in a prop TOML.
-
-`ui/prop_context.py` captures accepted context before constructing an undo command and resolves
-saved cameras independently of pane order. Geometry edits retain it; a first calibrated ladder
-step can capture missing context in the same inverse command, without copying neighbouring steps.
-A saved wheel needs its named reference camera open to name motion evidence; another camera’s
-frame number is not substituted. With missing encoder data only the known placement frame is
-drawn; the Wheel page explains its camera/channel dependencies. Overlay visibility remains an
-explicit View → Overlays choice. Refitting/checking accepted geometry uses its saved cameras.
-
-`PropsApp` pins each prop’s owner folder when accepted/adopted. A nested camera can find an
-ancestor recording’s sidecar only when the saved source identity proves ownership. Discovery can
-be retried after per-file errors and ignores obsolete source-set/session completions. A registered
-`PropFileWriteWorker` drains `PropWriteQueue` itself, coalescing pending revisions and preserving
-ownership without UI callbacks; closing cannot strand an ordinary pending edit behind a completed
-write. Discovery waits for that folder’s pending writes on its worker. Shutdown retains the jobs
-manager’s bounded wait for stalled filesystems. Only completed latest revisions report success;
-old-session completions stay silent. Never advance this queue from a GUI callback again.
-
-**Prop labels across cameras:** a camera canvas receives its own presented frame's
-master timestamp, which may precede the reference camera's current frame. Wheel
-placement, saved wheel reference/rotation evidence, and belt/ball visual observations
-select their shared reference frame at `window.clock.state.t`; wheel and channel-bound
-belt/ball motion sampling and click-frame checks retain each camera's own presentation
-time. Never
-resolve the reference frame from another camera's exposure: it hides labels in later
-panes and can show them one frame late. Prop-only canvases also request a repaint on
-presented-frame changes, even when no tracking or wheel overlay is loaded. `PropsApp.refresh`
-installs their source only while non-wheel props or a placement draft exist, so empty
-sessions keep the no-overlay repaint fast path (D-240).
-
-Two product laws govern that phase and outrank convention:
-
-- **Law 1 — never block, always inform.** Opening a file is never refused or gated. The user is
-  told when the *document* is dirty (unsaved changes) and when the *data* is dirty (gaps, NaN runs,
-  missing metadata, unverified alignment). No modal "save your changes?" before Open, drop, Open
-  Recent, or quit — quitting writes a recovery snapshot unconditionally (D-088, D-089).
-- **Law 2 — nothing is drawn over video that the user cannot turn off.** Every overlay is a
-  registered layer with a checkbox in View → Overlays, plugin overlays included (D-090).
-
-### Done (Phase 4)
-- Session save/load `.avv` (current schema v15, adding `plot_view_mode`, `pinned_channels`, `reprojection_markers`, and `prop_tracking`; I/O and dict-parsing helpers in `core/session_io.py`; large exact mappings in `<session>_avv_sync/`), autosave 2 min, recent files, relink dialog
-- File → Reset Session (also Sources → Open Files) cancels pending loads and clears the current workspace without
-  modifying recordings, their cache, or a saved `.avv` file.
-- File → Cache: Delete Cache for This Trial / Delete All Cache / Trim Cache / Show Cache Folder
-  (`ui/controllers/cache_controller.py`, D-160, D-199). Deletion closes and restores a loaded
-  trial, still dirty if it was. Trimming protects the loaded trial and leaves it open.
-- Transport: unified `QLineEdit` 110px minimum, `HH:MM:SS.fff`, `_time_editing` guard
-- Theme: System/Dark/Light radio group in View menu; Ctrl+T cycles; System retains the platform
-  style, palette, accent, and font, and follows Qt-reported palette changes while open. Explicit
-  Dark/Light use the same platform accent with readable application surfaces. Themes are
-  palette/font-only: they must not alter seek-bar geometry or semantics, plot range/follow state,
-  splitter/scrollbar behavior, playback, shortcuts, or layout state.
-- Font size: View → Font Size offers System, Small, Medium, Large, and Extra large; each non-System choice is a
-  persisted scale relative to the platform application font and applies to already-open controls.
-  Fixed-width readouts retain their monospaced family while inheriting that scale.
-- Video/channel visibility checkboxes (hide without unloading)
-- A/B loop + region stats in ReadoutPanel
-- Annotations (point + range markers, M key, CSV export)
-- Per-camera 3D-to-2D reprojected pose skeleton overlay (`tracking.reprojection_skeleton`, synced with
-  `Tracking3DPane`'s active edges; solo-white skeleton when one family is shown, white vs dashed pastel
-  sky-blue skeletons when raw 2D and 3D reprojection are shown together while markers keep
-  `ui/tracking_colors.py`), undoable per-view marker subset picker (`Edit → Pick Reprojection Markers…`,
-  `core/reprojection_selection.py`, `ui/reprojection_markers_dialog.py`), and drop-in `*_reprojected.csv`
-  export via `File → Export Changes…` / `Exports` (`core/reprojected_pose_export.py`,
-  `engine/reprojected_pose_job.py`, `ui/reprojected_pose_export.py`, D-255)
-- Frame-matched 3D (`*_prop_3d.csv`) and per-camera 2D (`*_prop_2d.csv`) physical-prop trajectory CSV
-  exports (`Wheel`, `Ladder`, `BeltProp`, `BallProp`), undoable landmark/target/derived-channel picker
-  (`Edit → Pick Prop Tracking Features…`, `core/prop_tracking_selection.py`, `ui/prop_tracking_dialog.py`),
-  live derived kinematic channel plotting (`DerivedPropChannelsWorker`), and direct 1-to-1 frame-matched
-  re-import via `AOLEksLoader` and `TrackingLoader` (`core/prop_tracking_eval.py`,
-  `core/prop_tracking_export.py`, `engine/prop_tracking_job.py`, `ui/prop_tracking_export.py`, D-256)
-- Keyboard shortcuts dialog (`?` key)
-- Snapshot / data slice / video clip export
-- Stimulus-grid MP4 export: select a sensor rising threshold and event window, review events on a
-  decimated timeline, then compare camera rows across up to twelve event columns above one shared,
-  event-aligned signal trace and relative-time ruler. One-pixel seams join the video tiles; camera
-  names and event labels stay outside the tiles, with no per-frame badge. The trace uses
-  bounded pyramid queries of the selected channel on the export worker, preserving its accepted
-  TimeMap and gaps. Export snapshots accepted camera mappings and display levels, and runs as a
-  registered background job. Base output cadence and playback speed are separate: the dialog
-  offers the player's rate presets plus a precise custom rate and previews output duration.
-  Export merges mapped camera-change candidates with cursor ticks into one rate-capped, variable-
-  timestamp MP4. The dialog defaults to 10 composite frames per second; transitions between
-  output timestamps are sampled rather than all encoded. Slow motion retains transitions when
-  they fit the selected output rate. The encoder writes explicit packet durations so the last frame
-  ends at the selected window. Static labels and TTL envelopes are rendered once per export; the
-  moving cursor and camera tiles change per output frame. Frame-number badges are omitted. The grid
-  uses an ultrafast H.264 encoder preset to favor export speed. The composite is still resized,
-  lossy H.264.
-  The worker atomically replaces an existing MP4 after encoding; its finished signal identifies
-  replacements so the UI tells users to reopen a player that may still hold the previous file.
-  Cancelled or failed publishes leave the previous file intact. The app-driven demo checks the
-  success notification, so an existing output can no longer mask a failed export.
-  The reproducible screenshots and default two-second MP4 come from the app's
-  File export action, driven by `tools/generate_stimulus_grid_demo.py`:
-  three synthetic camera angles on a muted gray scene with movement and a transient off-white point
-  only near each TTL trigger.
-- `TimeMap.copy()` preserves affine drift anchors and accepted exact timestamp mappings in worker
-  snapshots.
-- Import wizard (CSV format/TZ/sentinel/euro-decimal) + proxy worker
-- `plot_pane.reset_zoom()` method exists
-- Plots share one master-time page and continuous **Time span** control (`ms` / `s` / `min` / `h`),
-  with lossless unit conversion, logarithmic slider mapping, coalesced drag updates, and normal
-  Tab/Enter focus. Paused and approximate scrubs use complete-page **Review**; live playback uses
-  clear/restart **Scope** (the sole live presentation shown in the UI since D-057; unit-tested
-  retained-page **Sweep** internals remain in `plot_sweep.py`). The pyramid is
-  queried only at page changes, coalesced span changes, or quantized-density resize changes; hidden
-  rows are not queried. One bottom master-time axis, per-channel fixed name/unit/range gutters,
-  bounded min/max envelope, close-to-sidebar visibility path, stable Fit/Auto/Manual Y modes,
-  native vertical scrolling, and retained current+previous sweep pages preserve dense-data clarity.
-
-### Done (Phase 4 UX / loader fixes)
-- **Live scrubbing coalescing**: During slider drag `Player.seek(exact=False)` coalesces in-flight keyframe seeks — if a seek is already dispatched, the newest target is held in `_pending_scrub_t` and flushed in `_on_tick` as soon as `SeekGroup.is_settled()`. Plot cursor and readout panel update every drag event. Exact seek fires on release as before.
-- **No decoder-global freeze**: `MasterClock` advances on every active playback tick even if one
-  pane is still decoding. That pane shows an older frame for a tick and rejoins independently; it
-  cannot stop plots, transport, readout, 3D, or healthy videos. Frame requests and OSD updates
-  retain only the newest pending value instead of building an unbounded queue.
-- **Persistent visibility**: unchecked videos and plot rows stay hidden through resize,
-  grid/fullscreen relayout, and sweep refresh. Hidden videos stay loaded but are paused and excluded
-  from seek/drift work; hidden plot rows are excluded from pyramid and overlay refreshes.
-- **Frame-trigger exact interaction**: after exact-index alignment, release-of-scrub, pause, and
-  frame-step snap to the first active accepted trigger clock. Every pane maps that master trigger
-  through its own `TimeMap`; playback applies the local piecewise slope and frame-aware drift
-  tolerance. Frame stepping uses the cached presentation index immediately—no fixed-delay timer.
-- **Fast timestamp index + truthful OSD**: `VideoStandardLoader` probes presentation timestamps
-  off-thread once and stores them in the content-hash-validated video sidecar. Reopens mmap the
-  index. Timestamp intervals—not a container CFR declaration—decide CFR/VFR. The video pane shows
-  nominal CFR, measured/VFR range and current rate, codec, and file size below its time readout.
-- **Exact seek dispatch (D-075)**: `SeekGroup` hands each pane a source time; the pane's decode
-  thread resolves it to a frame index and decodes. Every seek is exact — there is no keyframe mode
-  to trade accuracy for speed, because the frame containing `t` costs a few milliseconds when it is
-  near where the decoder already is. Golden tests decode the frame-index strip out of the pixels the
-  pane actually painted, which is the only definitive frame-accuracy evidence; there is no retry
-  loop, because the buffer is replaced in the same slot that clears `is_seeking`. Every seek carries
-  a request id that `frame_ready` echoes, and only the newest id clears `is_seeking` (D-084) — a
-  pane issues a seek of its own on open, so without the id that first frame answered for whatever
-  seek arrived next. Fixture seeks use
-  a timestamp *inside* the known decoded-frame interval — a quarter-frame past its start — never a
-  boundary, where an off-by-one reader would look correct.
-- **One rendering path everywhere**: headless or not, Windows, macOS, and Linux all decode to a
-  `QImage` and blit it. `tests/test_ci_platform_config.py` parses `video_pane.py` and fails if a
-  `sys.platform` read, an `mpv` import, or a `QOpenGLWidget` import reappears.
-- **In-process media runtime and demo launch (D-075)**: Decoding (`engine/pyav_reader.py`),
-  metadata and timestamp probing (`core/video_probe.py`), proxy generation (`engine/proxy.py`),
-  clip trimming (`engine/export.py`), stimulus-grid encoding (`engine/stimulus_grid.py`), and
-  `avialsync demo` video synthesis (`demo.py`) all run in-process against the FFmpeg bundled inside
-  PyAV's wheels. No external `ffmpeg`, `ffprobe`, or `libmpv` binary is staged in installers or
-  required after `pip install avialsync` (only the build-time test fixture generator
-  `tools/make_fixtures.py` invokes `ffmpeg`). `tools/launch_demo.py` delegates to `avialsync demo`
-  so the two paths cannot drift. `avialsync demo` generates the full three-CFR plus one-VFR camera
-  demo under the platform application-data folder and serially imports its sensor, dense ephys/TTL,
-  and tracking tables through the normal asynchronous source paths. Generation runs in
-  `DemoGenerationWorker`, with a non-modal progress/log window, cancellation, and explicit reuse of
-  already-created files; the update endpoint is an explicit Qt `@Slot(int, str)` and final loading
-  is queued on the UI event loop. The prohibition on an in-app binary downloader still stands
-  (D-014): wheels and installers carry their runtime directly.
-- **Video pane shutdown**: `MainWindow.closeEvent()` calls `Player.stop()` and then
-  `VideoGrid.shutdown()` before Qt destroys child widgets. This removes the precise 60 Hz timer and
-  closes every `VideoPane`, which stops its decode thread and closes its reader on the thread that
-  opened it. Never rely on QWidget destruction or Python garbage collection to stop a decode thread.
-- **Frame-indexed sources (D-019, D-137)**: `TimeSeriesSource.is_frame_indexed()` added (default False). `TrackingLoader` overrides to True. Frame rate is never asked for — `import_controller.frame_rate_for_tracking` derives it from the declared overlay camera, else the single/agreeing loaded cameras; anything else imports provisionally at 30 fps with the "Frame rate assumed" badge and rebinds per-source when its camera loads — or, if its first import has not landed yet, when it does (D-214; rebinding earlier imported it twice). `_video_fps` holds the *measured* rate, not the container's claim.
-- **NeoLoader.can_open tightening**: `SUPPORTED_EXTENSIONS` whitelist added; `can_open` returns 0.0 immediately for any file not in the whitelist. Never claims `.csv` or acts as a fallback for unknown files.
-
-### Done — Inspection Layer (A–K, D-020)
-- **Source Properties** (A/B): VideoPropertiesPanel (container, codec, profile/pix_fmt,
-  resolution, nominal fps, measured fps, frame count, duration, GOP, decode mode, file size);
-  SensorPropertiesPanel (channels + units, declared/measured rate, sample count, duration,
-  dtype, file size, cache status, gap/NaN/sentinel counts, timestamp format/tz).
-  Collapsible section inside existing VideoInfoWidget / SensorInfoWidget — extend, not parallel.
-- **Load Provenance** (B): loader_id + import_config stored in SourceInspection; persisted to
-  session schema v2; shown in properties panel.
-- **Sync Provenance** (C): metadata start_time and clock drift surfaced in VideoPropertiesPanel
-  (set_drift() API); offsets_panel.py left as stub — offset editing stays in
-  VideoInfoWidget.offset_spin (one place only); no duplicate offset UI.
-- **Precision Readouts** (D): ReadoutPanel shows per-channel value + unit + sample index;
-  per-camera frame number and media timestamp below video rows.
-- **Delta Measurement** (E): PlotPane measure markers (right-click Set Measure A/Set Measure B);
-  measure_changed(t_a, t_b) signal; ReadoutPanel shows Δ section with Δt, Δvalue per channel,
-  frames-between per camera. A/B loop in Transport remains loop-only.
-- **Time Display Modes** (F): TimeDisplayMode enum (RELATIVE/UTC/LOCAL_TOD);
-  format_time() in ui/time_format.py; toggle in View menu; persisted in QSettings; all
-  time-displaying widgets subscribe to MainWindow.time_mode_changed(mode).
-- **Import Report** (G): ImportWorker emits SourceInspection with ImportReport (rows_parsed,
-  rows_dropped, gap_count, nan_count, sentinel_count); session schema v2; Report… button →
-  ImportReportDialog.
-- **Integrity Surfacing** (H): IntegrityFlags (vfr, fps_mismatch, has_gaps, drift_nonzero,
-  fps_provisional); WarningBadge on VideoInfoWidget/SensorInfoWidget headers; gap markers
-  (InfiniteLine objects) on existing per-channel coverage_region in PlotPane.
-- **Units Everywhere** (I): SensorInfoWidget channel list shows `name (unit)`; ReadoutPanel
-  _ChannelReadout.set_value(v, unit) appends unit string; VideoInfoWidget shows "fps" / "s" / "MB".
-- **Copy as Text** (J): as_plain_text() + "Copy as text" QPushButton on VideoPropertiesPanel,
-  SensorPropertiesPanel, ImportReportDialog.
-- **Demo Data** (K): extended generate_demo_data.py produces camera_vfr.mp4 (dropped frames),
-  sensors_gaps.csv (gaps/NaN/sentinel), pose.csv (DLC), camera_2.mp4 with +1.234 s offset,
-  non-zero drift on camera_3; launch_demo.py loads them in D-019 rebind-triggering order.
-
-### Implemented — TTL/event synchronization baseline (D-026)
-
-**Alignment workflow and small-screen review (D-241, 2026-10-16).** The non-modal
-`SyncWizard` delegates field construction to `ui/sync_fields.py`, contextual scrollable
-layout to `ui/sync_form.py`, observation capture to `ui/sync_landmarks.py`, and verification,
-live-context validation and report export to `ui/sync_review.py`. Settings scroll; status and
-accept/cancel remain outside the scroll area. Evidence views are tabs with numerical X-domain
-sharing (never pyqtgraph's screen-coordinate X link across hidden tabs). Source status text is
-derived by `ui/sync_status.py`, including imaging cards.
-
-`core/landmark_alignment.py::fit_landmarks` fits explicit correspondences: one pair is a shift,
-two a rate without validation, additional pairs provide residuals. Only these explicitly paired
-observations can relate independent video axes; ordinary PTS still cannot be reference evidence.
-`SyncProposal.applicable` permits explicitly unvalidated sparse observations without making
-them `acceptable` on fitted evidence. `SyncWorker` honors sampled/event input in forced exact
-mode and records source settings and timestamp resolution; immutable specs and explicit-pair
-preparation live in `engine/sync_evidence.py` (re-exported by `sync_worker` for compatibility).
-Sampled 100 Hz TTL cannot claim 1 ms
-precision. Native trigger CSV also carries resolution/incomplete-pulse facts through
-`TriggerTrainResult`; optional reader methods preserve other providers' compatibility.
-
-Manual correction uses `TimeMap.adjust_mapping`; setters and `set_mapping` retain their explicit
-replacement behavior. Two scalar corrections compose before immutable exact-array lookup, so
-nudging never copies a million frame pairs per undo step. Copy/export/session restore preserve
-the original offset/rate anchors. `ui/sync_lifecycle.py` owns live mapping lookup, restoration,
-coverage and recursive dependency invalidation. Undo carries only changed evidence annotations,
-sharing their arrays. Clock lookup also recognizes live plot readers before their source cards
-register. Accepted replacements invalidate dependents too. Source-card offset is
-positive for earlier placement; menu nudge directions agree, and measured local frame intervals
-take precedence over average fps.
-
-`engine/sync_report.py` exports proposals or accepted records on registered jobs through atomic
-artifact publication. It distinguishes complete proposal evidence from the bounded match sample
-saved in a session, includes evaluated mappings, and never certifies unmeasured hardware latency.
-Tests: `test_sync_popup_workflow`, `test_alignment_adjustment`, `test_sync_lifecycle`,
-`test_landmark_alignment`, `test_sync_workflow_integration`; benchmarks in `test_bench_sync`.
-
-**Simplified alignment setup (D-242, 2026-10-16).** Recording choices precede the input method.
-`ui/sync_choices.py` owns display labels, duplicate-filename context, method suggestions and
-setup guidance; identities and evidence semantics are unchanged. `ui/sync_layout.py` reparents
-the same setup/result pages into full-height Settings/Results tabs on narrow displays or a
-horizontal splitter on wide displays. Font changes reconsider the layout without rebuilding
-plots. Preview and Apply share the fixed footer; only one is primary/visible. Result text names
-the recording and movement, detailed diagnostics have their own expansion, verification is a
-Check alignment menu and report export is in the result overflow.
-
-Manual setup begins with offset; a collapsed drift control retains its value and displays a
-summary. `ui/sync_preferences.py` uses hidden schema entries for window size and expansions;
-`SessionRuntimeState.alignment_selection` holds generation-scoped source/method choices only.
-Neither store holds a proposal, event pairs, thresholds or strobe declarations. A session
-generation change rejects the old dialog too, even when the same paths return. Return on the
-dialog cannot accept an arriving result; Preview/Apply require focused activation or a click.
-Trap: Preview is added to the button box with `AcceptRole` so it occupies Apply's slot on every
-platform layout, so Apply's own `clicked` (not `QDialogButtonBox.accepted`) calls `accept()`.
-Reconnecting `accepted` would make Preview apply. Threshold rows hide their container when no row
-applies, and the drift control is a flat chevron disclosure, not a second primary-looking button.
-`tests/test_sync_simplification.py` covers these behaviors. The earlier scroll regression now
-asserts reachability rather than requiring overflow when full-height settings already fit.
-
-- Scope: visual alignment of independently-clocked cameras, sensors, electrodes, and tracking
-  data. Acquisition and built-in scientific analysis are out of scope; lab-specific semantics are
-  plugin-owned.
-- Core preserves raw timestamps and models raw events, matched pairs, affine offset/drift,
-  residuals, and accepted session provenance. It remains headless.
-- `SyncWizard` lets the user choose reference evidence (a TTL channel or a declared trigger train)
-  and a target (a video, a sensor, or a trigger file), preview the mapping, then explicitly accept
-  it. Never silently alter a `TimeMap`.
-- `SyncWorker` extracts chunks off the UI thread; matching is deterministic. Unit/Qt coverage includes
-  chunk boundaries, drift, missing/spurious/ambiguous pulses, session round-trip, and acceptance.
-  `test_bench_sync.py` gates a 10,000-event preview at ≤250 ms locally; GitHub Actions checks the
-  representative workload for correctness only and uses no timing multiplier.
-- Follow-up: native plugin event providers remain separate API work; manual offset/drift fallback is
-  available in the Sync Wizard.
-
-**Sync evidence hardening (D-201).** Video PTS are local time axes, never a frame strobe, and
-Without explicit visual pairs, `SyncWorker` refuses a video as the *reference*: two equal-rate cameras have
-identical timestamps whatever their true starts. Exact mapping needs a recorded exposure strobe
-declared for that camera, with complete pulses, no index offset, equal counts and agreeing
-intervals (a drop hidden by an extra pulse fails the intervals); `auto` tries it first, because
-a regular frame train is exactly what makes the affine search ambiguous. Each reference carries
-its clock's accepted `TimeMap`, so the fit runs in master time; matches keep `raw_reference_time`
-and the proposal its `reference_clock_id`. `extract_pulses` treats gaps, non-finite values and the
-recording's start as unknown: a pulse with an edge there is excluded and counted
-(`excluded_incomplete_count`), and any exclusion refuses exact indices. Trigger-file strobes pass
-their unfinished final pulse through `EventEvidenceSpec.incomplete_indices`. The search tolerance
-finds pairs; `core/sync.with_precision` then judges the worst residual, the largest unsupported
-interval and the target-side extrapolation (over a sensor's whole recording, not just its
-pulses) against `precision_requirement`, at `MAX_PLAUSIBLE_DRIFT_MS_PER_HOUR` of wander per
-unsupported second. Piecewise fits are judged by leave-one-out knot error. Unverified fits stay
-applicable; `precision_requirement == 0` means "not assessed" (pre-D-201 records). Videos,
-sensors and trigger files are placed by `ui/sync_acceptance.install_sync_mapping`, for accept,
-undo and redo alike; a reopened sensor gets its piecewise arrays back (`take_pending_exact_mapping`).
-Plot pages come from `engine/plot_page_worker.py` on the rows' own readers (`PyramidReader` is
-thread-safe for that), coalesce, install whole, and hold stale rows at their true times
-(`ChannelPlot.page_t0`); page jobs are registered with `announce_after_s=0.5`. A span change is
-one paint (`_configure_shared_x_range` runs `scene.prepareForPaint()`), rows draw two grid levels,
-hidden top/right axes have no auto SI prefix, and rows more than half a viewport off screen hide
-their ViewBox child group (`plot_row.cull_offscreen_rows`); `PlotPane.every_row_drawn()` lifts
-that for a snapshot. Cursor ticks defer culled graphics; the culler accepts an
-optional `phase` and restores it from the same SweepWindowControl before a
-scroll or snapshot reveals rows (D-235), including collapsed-gap time.
-A sensor target is thresholded at its own midpoint unless the wizard's
-target threshold is typed. Any evidence change discards a preview, and `SyncWizard.target_id`
-comes from the proposal; the menu and the wizard share `sync_acceptance.has_alignment_evidence`. The evidence view
-draws `prepare_display_summary` (worst residual per run, equal-rank rejects, full span).
-`PreparedExactMapping` validates and freezes exact arrays on the worker; `adopt` installs those
-exact buffers by identity everywhere after, including a session reopened from its sidecar.
-Video clip export trims each camera at its own clock's A/B times, which it never did before.
-Fixture: `tools/make_fixtures.generate_sync_ground_truth`.
-
-### Open items
-- **Delivered: Phase 9 interface design** — `archive/plans/INTERFACE_DESIGN_PLAN.md`; the TESTING.md
-  §6 manual check on field data is open (BLUEPRINT.md).
-  DS-0 isolated screenshots and fixed theme status/gutter defects; DS-1 made repeated buttons
-  action-backed and widened the translation gate (D-167). DS-2 adds shared control roles,
-  font-scaled spacing, and original palette-aware SVG glyphs (D-168, D-169). DS-3 joins the plot
-  controls and time span, moves loop and rate controls beside Play, puts application status in the
-  status bar, and paints cached evidence under the scrub handle (D-170). DS-4 gives Data Streams
-  font-scaled lanes with an adjustable visible-row cap, vertical scrolling, and elided labels
-  with full-text hover (D-171). DS-6 replaces the inspector tabs with a vertically scrolling icon
-  and label rail and moves Tasks to a status-bar popover (D-172). DS-10 shows every number with
-  a full stop and no digit grouping, whatever the operating system's locale (D-173). DS-5 gives
-  each camera a one-line header with an eliding name, a `chrome_rects()` contract for overlay
-  labels, glyph Snapshot/Fit/Fullscreen buttons on their actions, and picture-shaped panes for
-  one or two cameras (D-174). DS-7 compacts the source cards: offset and drift behind a Timing
-  disclosure, one overflow per card, a split Open button, and Reset Session apart (D-175). DS-8
-  puts wheel, ladder/belt/ball, identity review and alignment on one `StepPanel`, labels the props
-  header, and gives every inspector page an `EmptyNote` (D-176). DS-9 reveals row tools on
-  hover or focus, adds Hide to the row menu, lightens rules and grid, defaults rows to Compact,
-  and records the gutter as each trace's non-colour identifier (D-177). DS-11 decides against a
-  main toolbar and puts Align → Synchronize as a glyph beside Open (D-178). DS-12 makes the
-  plots, lanes, video panes and 3D view describe themselves to assistive technology on query
-  (D-179). DS-13 adds Help → First Session Tutorial and Learn more links from step panels, all
-  built on `[project.urls]` through `about.docs_url`. DS-14 makes the inspector a dock with
-  saved state and a one-time migration; the workspace column keeps its splitters (D-180). Follow-up
-  (D-181): every open command is a visible full-width button again, plot gutters show name and unit
-  only, glyph buttons are flat push buttons throughout (`ui/menu_button.MenuGlyphButton` opens a
-  menu without the platform's arrow), and the Props editor sizes to the page on show. D-182: the
-  workspace column scrolls when the window is shorter than it, so 640x480 holds at any font.
-  D-183: the overlay names resolution and bit depth and wraps instead of clipping; the properties
-  dialog leads with the source's properties and always opens. D-184: clock drift is
-  `drift_ms_per_hour` everywhere -- core, sessions (schema 12), fits, fields and text -- with
-  `core/drift.py` the one place that reads an older file's per-million rate. D-185: rates read at
-  one decimal (two where tenths hide 29.97), master times at ms. D-186: each loader's declared
-  channel units ride `SourceInspection.channel_units` to the plot gutter and Values panel;
-  `inspection.units()` merges import-wizard units over them, and an older cache is back-filled once.
-  D-187: `core.source.display_unit` gives every source one spelling (uV → µV, dimensionless →
-  none); neo's unit is never guessed; the plot pane keeps units for rows built after they arrive.
-- **P4.6 plot review/sweep UX refinement — core implementation complete; certification remains
-  (D-044):** `archive/plans/PLOT_UX_PLAN.md` remains the canonical contract. Review/Sweep/Scope, the shared
-  continuous time-span control, master navigator viewport drag, one bottom axis and channel gutters,
-  fit/auto/manual Y control, compact inspector tabs, native focus, and compatibility action proxies
-  are implemented and covered by focused offscreen tests. The remaining release certification is the
-  full representative 4/32/128-channel performance and three-platform manual field-data checklist;
-  do not claim the latency budgets without those measurements.
-- **P3.5 measurements still open.** The populated 4/32/128-channel performance
-  certification, peak-RSS and second-open-latency numbers for a 1 GB / 180 M-sample import, and
-  decoder-settle-plus-rendered-frame latency are not yet recorded. Existing microbenchmarks are
-  baselines, not freeze-free certification. Do not claim the BLUEPRINT latency budgets without
-  those runs on a real mid-spec machine.
-- **D-200 cache and UI handoff.** Import previews read at most 64 KiB in a registered job;
-  stimulus-grid overviews, pose export frame mapping, retraining labels, and launch recovery reads
-  run on workers. Legacy warm imports check every pyramid header and sampled content before reuse;
-  new manifests record exact derived-file size and mtime for the bounded fast path. The warm-cache
-  benchmark passes the manifest's `array_mtimes` alongside sizes and fingerprints and asserts
-  validation succeeds; keep it aligned with `ImportWorker._arrays_intact` when that signature
-  changes. A running reader pin blocks replacement or cache removal, which reports "in use" for
-  retry. Separately streamed, identical long timestamp
-  grids share a cache file so the 3D pane recognizes them without comparing arrays on the UI thread.
-  Exact `TimeMap.copy()` snapshots share immutable evidence arrays rather than copying large mappings.
-  The 3D pose setup job opens XYZ arrays, samples trajectories, and infers skeletons for every
-  vertical-axis choice off the UI thread; only the newest selection is installed.
-- **P2 maintainability — composition still in progress.** `ui/main_window.py` is ~2 280
-  lines (2 302 ceiling after WINDOW_COMPOSITION_PLAN Stage A: 3 893 → 3 440 in the engineering hardening,
-  3 440 → 2 302 in Stage A, with no function over 60 lines; see the plan's Stage A outcome). Keyboard actions/focus
-  policy, feedback presentation, and workspace geometry have bounded components with explicit
-  widget/state/callback inputs (D-232). File, Edit, Align, View, and Help menus live
-  in `ui/menus/`, with labels still owned by their live actions. Wheel, video-load, import, and
-  session runtime fields have typed state objects; rig path helpers take a narrow context.
-  `tests/test_controller_boundaries.py` freezes private window accesses and oversized modules at
-  their current ceilings, checks new functions, and rejects controller import cycles. The target
-  is under 1 000 lines for `main_window.py` (D-148); remaining window coupling is tracked as debt.
-- **Still open — the scripted heartbeat test.** No test drives the full
-  open → play → scrub → resize → theme-switch sequence with real paint events. Judged not worth
-  it: `ui/ui_heartbeat.py` already monitors every real session on real hardware, which a fixture
-  run cannot match, and the distribution assertions now cover the tail it would have caught. A
-  scripted-interaction test here would be the flakiest thing in the suite. Revisit only if a
-  stall is reported that the runtime heartbeat did not catch.
-- **Still open — absolute UI budgets are unverified.** The tail assertions bound p95 and the
-  worst callback *relative to the median*, deliberately, so they survive a loaded CI runner. They
-  do not prove AGENTS' ≤8 ms target. Measured on a settled 32-channel window (macOS, offscreen):
-  ticks 0.01/0.02/2.6 ms p50/p95/max, visibility 9.2/20.1/21.5, scrub 29.2/32.8/49.0, resize
-  48.0/86.8/90.1. Scrub and resize exceed the 30 ms ceiling under an adversarial loop that
-  defeats `_PANE_RESIZE_COALESCE_MS`; whether that reflects real interaction is unmeasured and
-  needs the field checklist to settle.
-- Physical props: merged into `main` (`607c8af`); its release gate
-  (`archive/plans/PHYSICAL_PROPS_PLAN.md` §4 slice 6) passed its automated part on 2026-11-10
-  at `a331078`: full suite, Ruff, both mypy commands, docs, benchmarks, and the golden sync and
-  conformance tests. Its in-app acceptance examples wait on the field-data smoke check.
-- Shipped translations: the machinery and 100 % wrapping of direct literals exist, and since D-247
-  a catalogue built with `lupdate` actually applies. No `.qm` catalogue ships yet; the remaining
-  gaps (indirect keys, plurals, language-independent shortcut ids, packaging) are
-  `archive/plans/TRANSLATIONS_PLAN.md` (parked, not scheduled). Trap: `tr()` must look up the context `lupdate` writes for a bare
-  `tr("...")` -- the empty one -- or every catalogue silently matches nothing.
-- Native synchronization plugin API (D-026).
-
-### Done (P3.5 performance/accurate-streaming hardening — audit 2026-07-29, closed 2026-07-30)
-- **P0 accuracy — done.** Plot envelopes render pyramid min/max; raw gap evidence is OR-reduced
-  into every coarser level; CSV enforces an explicit timestamp schema with cross-chunk
-  chronology/duplicate validation and the wizard timezone. Every time-series source now has a
-  `TimeMap` (D-045): `MappedChannelReader` presents cached channels on the master clock, session
-  schema v6 persists sensor `offset` and drift (`drift_ms_per_hour` since schema 12, D-184), and the sidebar offers the same offset/drift
-  controls video already had. Re-aligning a source is a redraw, never a re-import.
-- **P0 streaming — done.** `ChannelStage` stages parser chunks to disk and materialises once, so
-  peak import memory is one chunk per channel instead of the whole recording. `NeoLoader` reads
-  blocks lazily and slices per batch. Gap *locations* are capped at 10 000 as display evidence
-  while `gap_count` stays exact.
-- **P0 UI freeze — done.** Region statistics, CSV/Parquet export, PNG encoding, ffmpeg clipping,
-  and now session save/load/autosave and annotation export all run on workers (D-046). A Qt
-  heartbeat test fails if the event loop stalls during a one-million-pair session write. The
-  close-time autosave is deliberately synchronous — the window is being destroyed.
-- **P1 identity — done.** `ChannelKey(source_id, channel_id)` keys plots, readouts, units,
-  visibility, region statistics, and export (D-045). CSV export labels each block with its source;
-  Parquet is long-form and never assumes a shared time axis.
-- **P1 hot path — done.** Authoritative time stays at 60 Hz; readout/pose presentation is
-  rate-limited to 20 Hz and skipped when hidden; timeline evidence lanes are indexed by time so
-  paint and hover scale with pixels, not event count (D-047).
-- **P1 loading — done.** Video metadata probes run bounded-parallel (3 at a time) while native
-  pane construction stays serialized and in request order, preserving D-040 (D-048).
-- **P1 cache durability — done.** Cache commits retain the previous valid sidecar until the
-  replacement is installed and recover an interrupted backup on the next validity check.
-- Closed 2026-08-03: plugin load errors are collected and shown in Diagnostics; the
-  `benchmark.stats` guard, the `.gitignore` entry, and the `ui/theme.py` subprocess note all
-  landed; `tests/test_workload_responsiveness.py` gained per-callback distribution assertions.
-- Superseded, not skipped: the plan's `PyramidBuilder.append`/`finalize` never landed because the
-  bounded-memory problem was solved at the importer layer instead (disk staging plus
-  `materialize()`, pinned by `tests/test_import_streaming.py`). Do not re-open it.
-
-### Done (Phase 5 packaging, docs, and plugin surfaces)
-- P5.2 release packaging: CI already builds a media-free one-directory artifact on every OS; the
-  tag-only release workflow runs its cross-platform quality matrix, then smoke-tests the built
-  wheel in a clean environment before building release-media installers. OIDC PyPI publishing
-  starts only after every installer passes, and the GitHub Release is created last. The AppImage
-  tool URL and checksum are pinned in the reviewed workflow, not set as repository variables.
-  The PR and tag quality matrices share the same 3-OS × 2-Python headless test command, fixture
-  determinism check, an explicit ffmpeg dependency for fixture encoding, and a 60-second per-test
-  watchdog. No video library is installed on any platform any more; only the
-  platform-native package-manager commands remain intentionally different. A tag workflow first
-  proves its commit is reachable from `main`; side-branch or detached tags cannot build or publish.
-  The Ubuntu 24.04 AppImage build installs `libfuse2t64` because the pinned AppImageTool requires
-  the `libfuse.so.2` ABI; never substitute the obsolete `fuse` package. The AppDir stages the
-  reviewed `avialsync.png` icon named by its desktop entry; AppImageTool rejects an undeclared or
-  missing desktop icon. `assets/avial_sync.png` is the canonical source; the generator transparently
-  center-pads non-square artwork rather than stretching or cropping it. Regenerate
-  Linux PNG, Windows ICO, macOS ICNS, and runtime PNG assets with `tools/generate_icons.py`.
-  The AppDir also includes its required `.DirIcon` symlink and runs `desktop-file-validate` before
-  AppImageTool, so malformed desktop metadata fails before artifact construction.
-- P5.3 Read the Docs deployment: CI and Read the Docs both build the pinned Ubuntu 24.04 / Python
-  3.12 documentation environment with warnings as errors. Read the Docs builds through its GitHub
-  App: `latest` on every push to `main`, `stable` on each version tag. The release workflow does not
-  call Read the Docs and needs no documentation credential. The 2026-08-27 owner move disconnected
-  the app and no build ran until 2026-10-07, when it was given access to the repository again.
-- Session/folder plugin API — **done 2026-08-03 (D-068)**. `SessionSource` in `core/source.py`,
-  published under the `avialsync.sessions` entry-point group and also discovered from drop-in plugin
-  directories. `engine/drop_worker.py` holds no format knowledge; AOL moved wholesale into
-  `loaders/aol_session_loader.AOLSessionSource` as its first implementation. Formats also name
-  themselves for the import dialog (`display_name`/`display_aliases`), so the UI has no format
-  table. Do not reintroduce a format name into `engine/` or `ui/`.
-- **Windows: intermittent native fault around libmpv client lifetime — CLOSED by removal (D-075).**
-  Two faults were chased for weeks on `windows-2022`: an access violation inside python-mpv's
-  `_enqueue_exceptions`, and a hang in `MPV.__init__` at `_event_thread.start()`. Neither was ever
-  attributed — the best lead was that python-mpv routes *every* public attribute assignment into
-  libmpv, so `client.pause = True` is a cross-thread call into the core, and libmpv's event thread
-  sat in `_event_generator` while another thread was inside `_set_property`.
-  There is no libmpv, no ctypes binding, and no foreign event thread any more. A pane owns an
-  ordinary `QThread` that it starts and stops itself. The class of fault is gone rather than fixed,
-  which is worth stating plainly: nobody found the bug.
-  What survives from the investigation, because it is good practice independent of the cause:
-  `VideoGrid.pane_detached` still writes the session before a pane is torn down, `closeEvent` still
-  writes the autosave and geometry before `video_grid.shutdown`, and `tests/conftest.py` still
-  neutralises the startup diagnostics probe so background work cannot land on an unrelated test.
-  A manual `windows-diagnostic.yml` workflow existed and was deleted; do not restore it.
-
-### Cross-platform pressure audit (D-040)
-- Rendering is no longer platform-specific at all (D-075): every OS decodes to a `QImage` and
-  blits it, headless or not, so CI exercises the same path a desktop does. Timeline, seek, decoder,
-  shutdown, and packaging contracts are exercised by the 3-OS × 2-Python workflow. Release
-  installers still require their native smoke tests, because packaging and window creation remain
-  platform work even though rendering does not.
-- Burst video opens are serialized through pane readiness, not merely through probe completion.
-  A seek arriving before the decoder has opened its file is retained and replayed once it has
-  (`VideoPane._pending_seek`), and the next pane is not constructed before the current one is ready
-  — now to keep panes in the order the user picked them rather than because a decoder demands it. The native Windows demo probe verifies four ready videos, 12 data channels,
-  empty queues, and a responsive event loop.
-- Every CI PyInstaller bundle must pass bounded headless startup before upload. Each staged-media
-  release bundle additionally generates the demo in a fresh isolated directory and must load four
-  ready video panes plus all 12 data channels before the smoke process exits successfully.
-- Pyramid sidecar writes use a bounded three-worker pool. The unchanged 180 M-sample engineering
-  benchmark dropped from 3.25 s to 2.07 s on the audited Windows machine; write failures propagate
-  instead of reporting a successful import, and all-NaN blocks no longer emit misleading warnings.
-- Hardware-decode probe errors are retained in diagnostics — the probe now only reports what
-  FFmpeg was built against and constructs nothing — and disk probes use unique temporary files so
-  concurrent app instances cannot collide.
-- Production-code guards reject `QApplication.processEvents()`, `shell=True`, and
-  `except Exception: pass`. Expected transient media failures are logged rather than silently
-  becoming a blank pane.
-
-### Fixed (this PR — Phase 4 stabilization)
-- Left-pane vertical QSplitter: `_left_splitter` in `main_window.py`; state persisted in QSettings `splitter/left`
-- Video/3D horizontal QSplitter: `_media_splitter` gives the video grid and `Tracking3DPane` a
-  draggable vertical handle; state is persisted in QSettings `splitter/media`. Complete cached
-  `name_x` / `name_y` / `name_z` triplets render as the current pose with orbit, wheel zoom, and
-  Fit View controls (D-041). Bones come from the session when it declares them and are
-  otherwise the AOL rig's `DEFAULT_SKELETON_CHAIN` (toe-to-toe through `head_bar`, skipping parts
-  the export lacks), and failing that are detected from pairwise rigidity by `core/skeleton.py`,
-  drawn dashed and rooted on the vertical axis; **Display → Skeleton** pins
-  Auto / Detected / Off (D-082). **Thickness** draws only session-declared bones as shaded
-  cylinders, with an absolute diameter in the calibration's coordinate units (normally mm); detected
-  bones remain dashed. All 3D tools sit below the scene in the video tools' glyph style;
-  **Display → 3D body-part names** toggles names independently of videos, undoably and
-  per session (D-237). Names never imply topology.
-- Reset Plots: `PlotPane.reset_action`, shown in View (Ctrl+0) and as the plots' own button (D-167), and shortcuts dialog; the Data Streams twin was removed (D-126)
-- Transport UX: the full-width **Data Streams** section is distinct from both plots and the
-  seek/transport section with the same splitter handles used for video/plot resizing (drawn end to end, D-106). Its header owns Hide, and its font-scaled lanes show up to ten rows in Compact density before scrolling. Preferences sets the density and visible-row caps (D-171). Status is in the status bar; loop and speed sit beside playback (D-170); video tools are under the videos (`ui/view_toolbar.py`).
-  Playhead controls precede master time and the seek bar; end time follows it.
-  Evidence renders source coverage, annotations, data
-  gaps, accepted TTL matches, and playhead; the native handle resizes it against the video/plot workspace,
-  never the seek/controls area. A fixed source-label
-  gutter prevents coverage from painting beneath labels. It uses the
-  system accent for video/TTL evidence. A session may name a shared lane for items
-  that cover one span — AOL puts pose and ROI-metric exports in one `Video tracking`
-  lane rather than one per file, keeping the cameras' own lanes (D-083).
-- VFR: integrity is derived from presentation timestamps; its on-video OSD reports the current
-  timestamp-derived rate, range, and nominal declaration, never a misleading single average rate.
-- Bug: `video_grid._panes` → `video_grid.panes` (AttributeError on annotate)
-- Bug: compact video summaries now receive the codec already probed by the video loader (no false `UNKNOWN`)
-- Video availability: panes outside their mapped source bounds pause and show `No Footage`, matching Data Streams coverage
-- Bug: negative relative master time is displayed as signed elapsed time (for example `-00:00:01.234`), never a wrapped clock value
-- Bug: `Any` not imported from `typing` in `main_window.py`
-- Bug: `_start_csv_import` → `_start_data_import` (AttributeError on session restore with sensors)
-- Bug: `_update_window_title()` called but never defined — removed phantom call in `_on_channel_remove_requested`
-- Bug: source-property copy text preserves the serialized path spelling instead of normalizing a
-  foreign-platform path with the runner's `pathlib` implementation.
-- Drag/drop routes files and directories through `LoaderRegistry` capability negotiation. Video
-  workers are retained until their QThread finishes, so dropped videos now open reliably; Neo,
-  tracking, sensor, and third-party source types route to their matching import pipeline.
+- **Two product laws (Phase 7, D-088 – D-090):**
+  1. **Law 1 — never block, always inform:** opening a file is never refused or gated; no modal `"save your changes?"` before Open, drop, Open Recent, or quit (quitting writes an unconditional recovery snapshot). Document dirtiness (`[*]` title + undoable command bus in `core/document.py`) and data dirtiness (per-source quality badges) are distinct.
+  2. **Law 2 — nothing is drawn over video that cannot be accounted for:** every overlay is registered in `ui/overlay_registry.py` with a checkbox in `View → Overlays` (and per-camera override in the pane context menu). Locked layers (`camera.no_footage`, `tracking.edit_handles`, `export.frame_number`) remain visible and greyed with an explanatory tooltip.
+- **Feedback, jobs, and action identity (D-091, D-092, D-107):** all background work starts via `MainWindow._run_job` (`JobManager`); `QProgressDialog` is banned and `QMessageBox` is permitted only inside `ui/feedback/`. Every command's label, shortcut, and precondition (`MainWindow._require`) derive from its live `QAction`. Settings live in `core/settings_schema.py` and read through `ui/app_settings.py::app_settings()`.
+- **Media, playback, and cache (D-075, D-160, D-216, D-230):** all video decoding, probing, proxy generation, clip trimming, stimulus-grid encoding, and `avialsync demo` synthesis run in-process via PyAV's bundled FFmpeg (`QImage` blit on every OS). Frame selection is `core/video_timing.py::frame_index_at` (last `pts <= t`). Derived pyramids/frame tables live only in the per-user cache (`core/cache.cache_root()`, coordinated across processes via `ProcessLease` and `GenerationPin`), never beside recordings; user-authored edits (`_avialfix.csv`, `_avialswap.csv`, `*_custom_markers.csv`, `pose-3d/<name>_prop.toml`) live beside data via `core/artifact_io.py`.
+- **Plugin API v2 (D-220):** `TimeSeriesSource`, `VideoSource`, `ImagingSource`, and `SessionSource` (`avialsync.loaders` & `avialsync.sessions`, plus `~/.avialsync/plugins/` file/package drop-ins), with plugin settings, `scan_together()`, `find_partner()`, `ChannelInfo(trigger=...)`, `File → Plugins`, and `avialsync plugin-check`.
+- **Evidence-based synchronization (D-108, D-201, D-241, D-242):** non-modal `SyncWizard` fits exact/piecewise/affine/shift/landmark mappings in master time from declared trigger kinds (`core/triggers.py`, `core/alignment.py`), checking match rate, ambiguity margin, and `with_precision` bounds before acceptance (`ui/sync_acceptance.py`). Session zero follows `core/session_time.py`; large exact arrays live in content-addressed `<session>_avv_sync/exact-sync-*.npz` sidecars (session schema **v15**).
+- **Pose overlays, identity repair, and reprojection (D-141 – D-147, D-251, D-255):** routed 2D/3D pose sources carry independent `Show overlay` / `Show plot` toggles; `Fix Tracker` point edits and `Fix Identities` lane swaps compose through `core/edit_program.py` into fingerprinted `edited/` cache generations while leaving raw CSVs untouched. Calibrated 3D-to-2D reprojection supports independent `tracking.reprojection` (`+` crosses) and `tracking.reprojection_skeleton` (solo white or dual-mode dashed sky blue beside white 2D skeletons), undoable per-camera marker subsets (`core/reprojection_selection.py`, `Edit → Pick Reprojection Markers…`), and drop-in `*_reprojected.csv` export (`core/reprojected_pose_export.py`).
+- **Physical props & prop tracking exports (D-162 – D-166, D-227, D-238 – D-240, D-245, D-256):** wheels, horizontal ladders, two-roller/side-view belts, and quaternion/visual balls share `PropsApp` and self-contained v3 `_prop.toml` sidecars (`PROP_VERSION = 3` in `core/prop_file.py`, TOML-relative source paths, `PropFileWriteWorker` queue). Shared reference frames resolve at `window.clock.state.t`, whereas channel-bound motion samples at each camera's own presented frame timestamp. Accepted props also evaluate frame-matched 3D (`*_prop_3d.csv`) and per-camera 2D (`*_prop_2d.csv`) trajectories and live derived kinematic channels (`core/prop_tracking_*.py`, `Edit → Pick Prop Tracking Features…`), re-importable 1-to-1 via `AOLEksLoader` and `TrackingLoader`.
+- **Window composition (D-148, D-248):** `ui/main_window.py` (~2,291 lines, ceiling 2,302, zero functions > 60 lines) delegates behaviour to `ui/controllers/` and `ui/menus/`, enforced by `tests/test_controller_boundaries.py`.
 
 ### mypy is clean — keep it that way (V-07)
-Both `mypy src/avialsync/core` (strict) and `mypy src/avialsync` report **0 errors**, with no
+Both `mypy --strict src/avialsync/core` and `mypy src/avialsync` report **0 errors**, with no
 `ignore_errors` override anywhere. The only suppression in `pyproject.toml` is
-`ignore_missing_imports` for third-party packages that ship no stubs (av, pyqtgraph, neo,
-quantities, pyarrow) — that silences the *absence of stubs*, not errors in our own code.
+`ignore_missing_imports` for third-party packages that ship no stubs (`av`, `pyqtgraph`, `neo`,
+`c3d`, `quantities`, `pyarrow`, `polars`, `xxhash`, `scipy`, `h5py`) — that silences the *absence of stubs*, not errors in our own code.
 
 Do not add an `ignore_errors` block to make a change land. Removing the previous 11 uncovered two
 real crashes: `_CameraRow.update()` shadowed `QWidget.update()` (so the widget could not be
 repainted) and `SidebarPane` assigned a `QScrollArea` over `QWidget.scroll`. The handful of
 `# type: ignore` comments in the tree each name a specific stub or typing limitation and say why —
 `engine/snapshot.py`'s documents a PySide6 stub that contradicts the runtime. A bare `# type:
-ignore`, or one added to land a change, is a rejected PR (AGENTS.md, coding standards).
+ignore`, or one added to land a change, is a rejected PR (`AGENTS.md`, coding standards).
 
 ---
 
@@ -744,8 +82,7 @@ ignore`, or one added to land a change, is a rejected PR (AGENTS.md, coding stan
 | `core/artifacts.py` | Registry of authored file and export kinds (D-197); cache excluded | `SESSION_SCHEMA_VERSION`, `KINDS`, `ArtifactKind`, `get_kind()` |
 | `core/artifact_io.py` | Validate, stage, sync and atomically publish files or directories; waits out a momentary Windows refusal (scanner, or a reader racing a replace). Read authored sidecars through `read_text()`, never `Path.read_text`, or a racing read drops the user's work on adopt | `publish()`, `publish_dir()`, `read_text()` |
 | `core/artifact_provenance.py` | Versioned provenance and JSON companions for strict external layouts | `record()`, `write_companion()` |
-| `core/annotation_io.py` | Headless CSV writer for timeline point and range markers | `write_marker_rows()` |
-| `core/source.py` | Plugin ABCs — time-series/video APIs plus `ImagingSource` for random-access 2D frames; `VideoSource.prepare_is_atomic()` marks an uncancellable conversion; `TriggerSource` returns evidence instants | `TimeSeriesSource`, `VideoSource`, `ImagingSource`, `ImagingMetadata`, `TriggerSource` |
+| `core/annotation_io.py` | Headless CSV writer for timeline point and range markers | `write_marker_rows()`, `MARKER_COLUMNS` |
 | `ui/coverage_lanes.py` | Where each source has data, where its alignment is **measured** rather than extended past the last sync point, and where it stops and resumes. Always the whole session — never auto-ranged to the overlap | `CoverageLanes`, `SourceCoverage`, `SourceCoverage.extrapolated()` |
 | `ui/sync_acceptance.py` | Gathers what the wizard may offer -- references on their own clocks with their accepted mappings, targets acceptance can place -- and places a video, sensor, or trigger file by one path for accept, undo, and redo (D-201) | `collect_sync_evidence()`, `install_sync_mapping()`, `accept_sync_proposal()` |
 | `ui/trigger_dialog.py` | Where the user says what each trigger column **is**. Leads with the kind, because the difference between a strobe and a trigger is the difference between an exact mapping and a fitted one | `TriggerEvidenceDialog`, `TrainChoice` |
@@ -777,8 +114,6 @@ ignore`, or one added to land a change, is a rejected PR (AGENTS.md, coding stan
 | `loaders/aol_trial_stimulus.py` | The stimulus TTL a trial commanded, rebuilt from the controller object's saved settings (`#refs#` group with Delay/PulseWidth/N_Stims/Period/EnableInFuncProtocol); exact edges, 1 kHz between, flat when off. `AOLTrialEncoderSource` serves it as `stimulus_ttl` beside `encoder_velocity` (D-211) | `read_stimulus()`, `StimulusSchedule`, `ttl_trace()` |
 | `loaders/aol_trial_matching.py` | Camera recordings paired with microscope trials by clock: zone from trial folder names, camera-PC skew by consensus, one-to-one in time order, then a lone leftover by order; off-trigger recordings keep their clock offset (D-208). Also the single-camera trial search (D-202) | `match_cameras()`, `CameraRecording`, `CameraPairing`, `first_frame_stamp()`, `match_trial()` |
 | `loaders/aol_microscope_session.py` | One-trial or experiment-folder microscope session scan; drops derived outputs outside `roi_activity` | `AOLMicroscopeTrialSource`, `is_microscope_trial()` |
-| `loaders/aol_camera_recordings.py` | Camera recordings dropped without trials: finds their microscope experiment (sibling `<date>/<experiment>` or the saved-data setting), or joins each camera's recordings on the camera clock (D-208, D-217) | `trials_for()`, `by_clock()`, `is_plain()` |
-| `loaders/aol_trial_matching.py` | Trial day selection, shared-zone inference, and unique containment/nearest-start matching | `derive_utc_offset()`, `match_trial()` |
 | `ui/imaging_frame_view.py` | The imaging picture with its own zoom and pan, or a message in its place; replaces the QLabel that could not shrink below its last pixmap | `ImagingFrameView` |
 | `ui/zoom_controls.py` | Zoom in / zoom out / reset glyph strip shared by the video, imaging and 3D panes; each owner keeps its own zoom | `ZoomControls`, `ZOOM_STEP` |
 | `ui/imaging_integration.py` | Import, choice prompts, mapping, coverage, undo and session placement for imaging sources | `load_imaging()`, `restore_entries()`, `record_view()` |
@@ -797,30 +132,29 @@ ignore`, or one added to land a change, is a rejected PR (AGENTS.md, coding stan
 | `core/wheel.py`, `core/rotary_motion.py`, `core/rotary_calibration.py` | A running wheel as a model: what was declared (`WheelSpec`: bar count, units, radius), clicked (`EndClick`), fitted (`WheelGeometry`, `WheelFit`), and what turns it (`EncoderBinding`, `WheelCheck`). `PeriodicRotaryMotion` corrects an unwrapped degree encoder reading with positive gain and repeatable periodic harmonics; `EncoderBinding` applies its independently video-verified direction to the whole transfer. `fit_periodic_rotary()` turns generic cyclic observations into an explicitly unaccepted `RotaryCalibrationProposal`, with residuals; it knows no rig, camera or file schema. `bar_ends(turn)` generates every bar; `project_bars()` into a camera; `Wheel.bar_diameter` is the display-only value set by eye, in the measured radius's units, converted to calibration units by `Wheel.world_per_unit` (fitted ÷ measured radius), drawn as cylinders in the 3D view only (D-128, D-129, D-130, D-221, D-222). `fit_issue()` is the one quality rule; it words a "Poor fit" warning and never hides a wheel (D-121, D-123). HEADLESS (D-113) | `Wheel`, `EncoderBinding.turn()`, `PeriodicRotaryMotion`, `RotaryHarmonic`, `RotaryObservation`, `RotaryCalibrationProposal`, `fit_periodic_rotary()`, `WheelGeometry.bar_ends()`, `project_bars()`, `fit_issue()`, `facing()`, `camera_centre()` |
 | `core/belt_rollers.py`, `core/physical_props.py`, `core/ladder_support.py`, `core/plane_view.py`, `core/visual_prop_tracking.py`, `core/prop_motion_calibration.py` | Headless prop foundation (D-149, D-154, D-157, D-162–D-165, D-227): ladder clicks resolve independently; a ladder declares side-rail or centre-beam support (`support_bars()`) and an optional `RungPattern` extrapolated per view (`lay_out_rungs()`, homography in `PlaneView`); a step may carry an irregularity tag; a belt is placed from four clicked top corners (`rollers_from_corners()`) or one camera's `BeltSideView`, sized by measurements; measured two-roller belts have analytic loop motion and tessellated surfaces, while legacy point paths remain; ball quaternion channels and visual frames retain evidence. Saved channel checks fit non-mutating belt phase/physical-scale and ball sensor-axis proposals with pixel residuals. `belt_visual_problem()` and `ball_visual_problem()` distinguish geometry mismatch and ambiguous evidence. Fixed support never follows material motion. `PropStore` holds all four kinds; `WheelView` filters it. Observers never write files | `BeltRollers`, `BeltSideView`, `rollers_from_corners()`, `side_rollers()`, `PlaneView`, `BeltProp`, `support_bars()`, `lay_out_rungs()`, `RungPattern`, `LadderLayout`, `StepIrregularity`, `BallProp`, `BeltMotionCalibrationProposal`, `BallMotionCalibrationProposal`, `fit_belt_motion()`, `fit_ball_motion()`, `BeltVisualFrame`, `BallVisualFrame`, `belt_visual_state()`, `belt_visual_problem()`, `belt_visual_travel()`, `ball_visual_state()`, `ball_visual_problem()`, `PropStore`, `WheelView` |
 | `core/prop_context.py`, `core/prop_write_queue.py`, `ui/prop_context.py` | Immutable portable projection snapshots and explicit source references; one worker-drained latest-revision queue; saved reference-camera and projection resolution without calibration-file IO (D-245) | `PropCamera`, `PropContext`, `PROP_VERSION`, `PropWriteQueue`, `capture()`, `models()`, `frame_and_time()`, `frame_master_time()` |
-| `core/prop_file.py`, `core/wheel_file.py` | Canonical versioned `pose-3d/<name>_prop.toml` records for all four kinds, preserving wheel fit/click/binding evidence, optional versioned periodic encoder transfer, and kind-specific geometry. No legacy wheel-sidecar reader; damaged/future records report per-file issues without hiding good props | `write_prop()`, `write_ladder()`, `write_belt()`, `write_ball()`, `write_wheel()`, `read_props()`, `read_wheels()`, `prop_path()`, `PropFileIssue` |
-| `ui/props_app.py`, `ui/props_panel.py`, `ui/prop_motion.py`, `ui/wheel_tab.py`, `engine/prop_motion_calibration_worker.py` | One Props inspector switches among ladder clicks, wheel placement/review, and belt/ball geometry, channel binding, visual tracking, checks, and explicit video-fit review/apply. Belt/ball geometry edits retain visual clicks and immediately report whether the declaration matches them (D-162). The registered camera/3D overlay draws fixed support and observed moving marks separately; `prop_motion` reads gap-aware mapped channels at presentation time or solves exact visual frames. The calibration worker produces a proposal off the UI thread; applying it is one document command. Sidecar IO uses registered jobs | `PropsApp`, `PropsPanel`, `PropsTab`, `WheelTab`, `PropMotionCalibrationWorker`, `frame_time()`, `material_point()`, `visual_state()`, `check_click()`, `fit_motion()`, `apply_motion()` |
+| `core/prop_file.py`, `core/wheel_file.py` | Canonical versioned `pose-3d/<name>_prop.toml` records (`PROP_VERSION = 3`) for all four kinds, preserving wheel fit/click/binding evidence (`write_removed()` keeps `removed = true` tombstones), optional versioned periodic encoder transfer, and kind-specific geometry. No legacy wheel-sidecar reader; damaged/future records report per-file issues without hiding good props | `write_prop()`, `write_ladder()`, `write_belt()`, `write_ball()`, `write_wheel()`, `write_removed()`, `read_props()`, `read_wheels()`, `prop_path()`, `PropFileIssue` |
+| `core/prop_tracking_selection.py`, `core/prop_tracking_eval.py`, `core/prop_tracking_kinematics.py`, `core/prop_tracking_export.py` | Headless physical-prop trajectory evaluation, landmark/target/derived-channel selection (`PropTrackingSelectionStore`), wheel bar facing/turn, belt travel, ball quaternion SLERP/hemisphere continuity, and `<Prop>_prop_3d.csv` / `<Camera>_<Prop>_prop_2d.csv` export writers (D-256) | `PropTrackingSelectionStore`, `prop_features_for()`, `derived_specs_for_prop()`, `evaluate_prop_3d()`, `project_prop_to_camera()`, `write_prop_3d_csv()`, `write_prop_2d_csv()` |
+| `engine/prop_tracking_job.py`, `ui/prop_tracking_dialog.py`, `ui/prop_tracking_export.py`, `ui/prop_tracking_channels.py` | Off-thread prop CSV export job (`PropTrackingJob`), `Edit → Pick Prop Tracking Features…` dialog, `Export Changes` offer/validation glue, and `DerivedPropChannelsWorker` live kinematic plotting inside `sources/` cache (D-256) | `PropTrackingJob`, `PropTrackingDialog`, `available_prop_tracking_exports()`, `DerivedPropChannelsWorker` |
+| `ui/props_app.py`, `ui/props_panel.py`, `ui/prop_motion.py`, `ui/wheel_tab.py`, `engine/prop_motion_calibration_worker.py` | One Props inspector switches among ladder clicks, wheel placement/review (`WheelTab` binds `ActionCheckBox`es to `View → Overlays`), and belt/ball geometry, channel binding, visual tracking, checks, and explicit video-fit review/apply. Belt/ball geometry edits retain visual clicks and immediately report whether the declaration matches them (D-162). The registered camera/3D overlay draws fixed support and observed moving marks separately; `prop_motion` reads gap-aware mapped channels at presentation time or solves exact visual frames. The calibration worker produces a proposal off the UI thread; applying it is one document command. Sidecar IO uses registered jobs | `PropsApp`, `PropsPanel`, `PropsTab`, `WheelTab`, `PropMotionCalibrationWorker`, `frame_time()`, `material_point()`, `visual_state()`, `check_click()`, `fit_motion()`, `apply_motion()` |
 | `ui/prop_support_drawing.py`, `ui/belt_placement.py`, `ui/belt_placement_controls.py` | Dashed extrapolated rungs and support bars per camera and in 3D; belt placement clicks (solid where clicked, dashed where projected); turning four placement clicks plus typed measurements into belt fields (D-164, D-165) | `rung_pixels()`, `rung_positions()`, `placement_pixels()`, `side_view_pixels()`, `place()`, `kept()`, `BeltPlacementControls` |
 | `ui/label_layout.py` | Places every overlay label after the geometry: pill backing, inside the picture, clear of labels, marks and pane chrome, fewest crossed lines, leader line when pushed out (D-166) | `LabelLayout` |
-| `ui/prop_overlay.py`, `engine/prop_file_worker.py` | Registered physical-prop drawing distinguishes observed squares from dashed projections and leaves unknown points unjoined. Workers keep sidecar IO off the UI thread | `draw_props()`, `PropFileReadWorker`, `PropFileWriteWorker` |
+| `ui/prop_overlay.py`, `engine/prop_file_worker.py` | Registered physical-prop drawing distinguishes observed squares from dashed projections and leaves unknown points unjoined. `PropFileReadWorker` and `PropFileWriteWorker` keep all four prop kinds' sidecar IO off the UI thread (D-132, D-155) | `draw_props()`, `PropFileReadWorker`, `PropFileWriteWorker` |
 | `ui/prop_record_controls.py` | Shared live Save / Remove actions, button presentation, accessibility, and availability explanations for all four prop kinds; whole-record saving/removal routes through `PropsApp.save_prop()` / `remove_prop()` | `PropRecordActions` |
 | `ui/ladder_pattern_controls.py` | Current first/last and neighbouring-rung modes, shared anchor selection/readiness, preserved pending count, and explicitly named pending-step acceptance | `LadderPatternControls`, `seed_steps()`, `seed_positions()` |
 | `core/wheel_fit.py` | Fits a wheel to both ends of 2–3 clicked neighbouring bars. **The bar count is an input**, and **the clicked bars are neighbours in click order**: slots are never re-derived from angles, so a wrong radius cannot scatter them (D-123). Two bars fit two mirrored wheels; a mirror starting 50× worse is refined only for Flip. `fit_labelled()` tries all bars with the typed radius, bars 1–2, then the clicks' own radius; a typed radius more than 2× off the clicks gives way even if reprojection looks plausible (D-161). Otherwise it keeps the first plausible fit, or the first that exists | `fit_wheel()`, `fit_labelled()`, `LabelledFit` |
 | `core/wheel_check.py` | Tests the encoder against the video: a click on any bar end fixes the turn modulo one bar gap; two informative checks settle the direction. The same durable checks become generic cyclic observations for rotary fitting (D-113, D-222) | `observed_turn()`, `motion_observations()`, `check()`, `settle_sign()`, `CheckResult` |
-| `core/wheel_file.py` | Wheel-specific tables inside the canonical `_prop.toml` record: clicks (the authority) + fit + binding + checks; a removed wheel keeps its prop record marked `removed = true` (D-155) | `write_wheel()`, `write_removed()`, `read_wheels()` |
 | `core/toml_format.py` | The TOML writer shared by `calibration.toml`, wheel, and prop files, laid out as anipose writes; quoted strings also escape pasted control characters so a prop label can reopen | `toml_value()`, `write_atomic()` |
 | `ui/controllers/rig_paths.py` | Where a recording's pieces are, for the marker, calibration and wheel controllers alike: camera names, open videos, the shared recording's `pose-3d` folder (also for generic cameras in subfolders), each camera's 2D pose file, and **the one frame-on-screen authority** (D-114, D-132). Helpers take `RigPathsContext`, not a window (D-148) | `RigPathsContext`, `camera_name()`, `open_videos()`, `pose3d_dir()`, `pose_2d_file()`, `frame_at()` |
 | `ui/controllers/calibration_controller.py` | The rig's calibration: resolve, import, fit (background job), and reprojection. The Import/Compute question is asked **only** for a gesture that asked for it; an overlay switch or Show All posts a notification with "Choose Calibration…" instead (rule 11). `CalibrationError` goes through `report_failure` (rule 12) (D-114). `calibration_quietly` is retried as each camera pane is added and extends a calibration taken with fewer cameras open, so wheels and markers read back from disk draw on every camera of a reopened session (D-125) | `CalibrationState`, `acquire_calibration()`, `resolve_calibration()`, `calibration_quietly()`, `reprojected()`, `reprojection_toggled()`, `REPROJECTION_OVERLAY` |
 | `ui/marker_overlay.py` | What a camera's overlay draws besides the tracking: hand-placed markers (rings, grabbable in Fix Tracker), reprojection (crosses), the wheel (lines). `ResolvedPoint` lives here (D-114) | `MarkerOverlayMixin`, `ResolvedPoint` |
 | `ui/video_grid_overlays.py` | Routes tracking, corrections, markers, reprojection and the wheel to panes, holding each for a pane built later (D-114) | `GridOverlayMixin` |
 | `ui/controllers/wheel_controller.py`, `ui/controllers/wheel_rotation.py`, `engine/rotary_calibration_worker.py` | Wheel placement starts from Props: select any point 1A–3B or Next Point. Each click re-projects at once and **generates the wheel as a registered background job** (`WheelFitWorker`, one at a time, a click during it fitted when it returns); the Wheel page says "Generating wheel…" and Done Labelling waits for the latest clicks' fit (rule 3, D-123). Done Labelling is live from the moment both ends of bars 1 and 2 have two real camera clicks each and stays live through bar 3 (D-122). **The wheel is always drawn, however poor**; a poor fit is a warning with Re-place, never hidden (D-123). `wheel_rotation` collects later-frame clicks, fits a generic periodic proposal in `RotaryCalibrationWorker`, and explicitly applies it as one undoable binding command (D-222). A plugin-supplied generic model follows the same review path. The notification strip says when it is first generated. Done Labelling is one `SetWheelCommand`. Action availability refreshes when a queued video pane is created | `toggled()`, `on_clicked()`, `select_end()`, `next_end()`, `accept()`, `start_checking()`, `start_motion_calibration()`, `wheel_rotation.start()`, `wheel_rotation.fit()`, `wheel_rotation.apply()`, `stop_checking()`, `replace()`, `reset()` |
-| `engine/prop_file_worker.py` | The one registered background reader and writer for all four prop kinds, including video-only wheel reopen (D-132, D-155) | `PropFileReadWorker`, `PropFileWriteWorker` |
 | `ui/controllers/wheel_display.py` | What a wheel draws per frame: bars cached by frame index, encoder at the frame's presentation time, read through the plot row's own `MappedChannelReader.available_sample_at` -- the value the Values tab shows -- never a second reader (D-131, D-199); no file IO and no projection on the paint path (D-113, D-116). A projected mark's click target is eight *displayed* pixels at the pane's zoom (D-120) | `pane_drawing()`, `scene()`, `refresh()`, `sample()`, `encoder_binding()`, `frame_and_time()`, `projected_hit_radius()` |
 | `ui/controllers/wheel_placement.py` | The wheel being labelled, read without a window: its real clicks, the missing-view projections two clicks give (display only, never fit or file evidence, D-116), when Done Labelling is live (bars 1 and 2, not while a fit is running, D-122, D-123), and the Wheel page's review text, including what `fit_labelled` had to give way (a third bar, or a typed radius — with a units hint when it is ~10×/100×/1000× off) | `WheelPlacement`, `estimate_missing()`, `placement_view()`, `describe_adjustment()`, `end_label()` |
 | `ui/controllers/wheel_generation.py` | Generating the wheel being labelled as a registered background job, one at a time, re-running for clicks made meanwhile; announces the first generated wheel and a poor fit once each (D-123) | `refit()` |
 | `ui/controllers/wheel_edits.py` | Changing a placed wheel from the Wheel page in Props: bar count, units, radius (re-fit from its own clicks in the background; the latest edit wins), encoder direction and ratio, bar diameter (`preview_bar_diameter` draws a drag without recording; `edit_bar_diameter` commits, and `SetWheelCommand.merge_with` joins a run of diameter-only steps), removal. Each is one `SetWheelCommand` (D-113, D-128) | `edit_spec()`, `edit_bar_diameter()`, `preview_bar_diameter()`, `edit_binding()`, `remove()`, `spec_from()` |
 | `ui/wheel_overlay.py` | Painting a wheel over video: thin neutral lines, dashed until accepted, bar 0 ticked; clicked ends are labelled rings and missing-view estimates labelled dashed diamonds. Placement cues elide to the pane width (D-113, D-116, D-120) | `WheelBar`, `WheelDrawing`, `draw_wheel()`, `draw_wheel_clicks()` |
 | `ui/wheel_panel.py` | The Wheel page's editor and non-modal review: selected point 1A–3B, click count, Next Point, estimate explanation, fit and Done Labelling. A poor fit leads with "Poor fit" and what to check, then the full report, including the radius the clicks imply (D-123). A placed row can Adjust Rotation (slide the drawn bars onto the video, Save Frame), Fit Rotation, inspect its RMS, and explicitly Apply Proposed Fit (D-222, D-223). Each row also has **Encoder offset**: the encoder source's own offset from its Sources row, applied through `wheel_edits.edit_encoder_offset` (D-124), and **Bar diameter** (`ui/bar_diameter_field.py`: drag previews, release or typing commits, D-128) | `WheelPanel`, `PlacementView`, `describe_fit()` |
-| `ui/wheel_tab.py` | Embedded Wheel page within Props. Its **Wheel model** and **Wheel bars out of sight** check boxes are `ActionCheckBox`es on View → Overlays' own actions (rules 13, 15, D-124) | `WheelTab`, `install_overlay_actions()` |
 | `ui/bar_diameter_field.py` | Slider + number for one wheel's bar diameter, 0 to the gap between bar centres. `previewed` while dragged, `committed` on release or a typed value; never resets a held slider (D-128) | `BarDiameterField`, `show_value()` |
 | `ui/cylinder_paint.py` | The 3D view's bars as solid cylinders once a diameter is set: an orthographic band one diameter wide, shaded round, closed by foreshortened end faces, painted back to front (D-129) | `draw_cylinders()` |
 | `ui/view_toolbar.py` | The row under the video panes, beside (not under) the 3D view: Flag Frame, Fix Tracker, Add 3D Marker, then Snapshot, Fit All Videos and Fullscreen as glyph `ActionButton`s on their menu actions (D-126, D-174) | `ViewToolbar`, `install_fix_tracker_action()`, `install_add_marker_action()`, `install_fit_videos_action()`, `install_snapshot_action()`, `install_fullscreen_action()` |
@@ -832,11 +166,12 @@ ignore`, or one added to land a change, is a rejected PR (AGENTS.md, coding stan
 | `core/pose.py` | What a tracked point is, stated once: loaders declare a `PoseSchema`, consumers read it, nobody splits `_x` off a channel name (D-140) | `PosePoint`, `PoseSchema`, `canonical_name()`, `split_channel()` |
 | `core/pose_header.py` | The DLC/LightningPose CSV header detail: 3 rows, or 4 when multi-animal; builds the schema via `PoseHeader.pose_schema()` (D-136, D-140) | `read_pose_header()`, `parse_pose_header()`, `PoseHeader` |
 | `core/pose_export.py` | One streamed edited pose copy: raw-column corrections before identity routing, all per-point fields moved, scorer renamed, corrected likelihood forced to 1.0 (D-100, D-145) | `write_corrected_copy()`, `corrected_copy_path()`, `SCORER_SUFFIX` |
+| `core/reprojection_selection.py`, `core/reprojected_pose_export.py` | Headless per-camera reprojection marker subset authority (`ReprojectionSelectionStore`) and calibrated 3D-to-2D `*_reprojected.csv` writer preserving DLC/Lightning Pose headers, `scorer`, `likelihood`, and unselected columns (D-255) | `ReprojectionSelectionStore`, `match_3d_to_2d_names()`, `project_frames_to_camera()`, `write_reprojected_copy()`, `write_reprojected_csv()` |
+| `engine/reprojected_pose_job.py`, `ui/reprojected_pose_export.py`, `ui/reprojection_markers_dialog.py` | Off-thread `ReprojectedPoseJob`, `Export Changes` eligibility/row wiring, and `Edit → Pick Reprojection Markers…` dialog shared across live camera overlays and exports (D-255) | `ReprojectedPoseJob`, `ReprojectionMarkersDialog`, `available_reprojection_exports()` |
 | `core/identity_swaps.py`, `core/identity_groups.py`, `core/identity_sidecar.py` | Accepted lane/part flips, group declarations, and the sidecar beside a pose recording (D-141) | `SwapStore`, `SwapEvent`, `SwapGroup`, `groups_for_schema()` |
 | `core/edit_program.py`, `core/edit_cache.py` | One composition of corrections and routes, materialised for affected channels in a fingerprinted edited cache generation (D-142, D-143) | `EditProgram`, `materialise()`, `EditedCache` |
-| `core/identity_detect.py`, `ui/identity_panel.py` | Evidence-based candidate detection and the one-group/one-part braid with drag-to-swap (D-144) | `detect()`, `IdentityPanel` |
+| `core/identity_detect.py`, `ui/identity_panel.py` | Evidence-based candidate detection and the one-group/one-part braid with drag-to-swap, crossing review, and **Swap at playhead** (`Ctrl+Shift+S`); clicking either plot seeks the main timeline (D-144) | `detect()`, `IdentityPanel`, `event_at()`, `index_at()`, `swap_here_requested` |
 | `ui/controllers/identity_controller.py`, `engine/identity_worker.py` | Sidecar adoption, registered edited-cache rebuild, and source-reader repointing; Show original switches readers back without changing edits (D-141, D-142, D-145) | `program_for()`, `refresh()`, `apply_reader_view()`, `MaterialiseWorker` |
-| `ui/identity_panel.py` (gestures) | Three ways to name a frame, one meaning: drag a lane, review a crossing, or press **Swap at playhead** (Ctrl+Shift+S) while watching. Clicking either plot seeks the main timeline | `event_at()`, `index_at()`, `swap_here_requested` |
 | `ui/controllers/identity_view.py`, `ui/identity_braid.py` | One selected group and part's evidence, routing, and command-bus gesture (D-144) | `model_for()`, `detect()`, `swap()`, `BraidModel` |
 | `core/dlc_export.py` | Corrected frames as DLC or single-view Lightning Pose labeled data; root-relative images, multi-animal DLC headers, whole pose per frame, blank never `0,0` (D-100, D-198) | `write_labeled_data()`, `LabeledFrame`, `collected_data_path()`, `training_csv_path()` |
 | `ui/changes_panel.py` | One time-ordered list of flags, ranges, corrected points, and accepted flips; selecting seeks and Delete reverses a change through the command bus (D-100, D-145) | `ChangesPanel`, `ChangeRow` |
@@ -847,17 +182,15 @@ ignore`, or one added to land a change, is a rejected PR (AGENTS.md, coding stan
 | `engine/artifact_write_worker.py`, `ui/controllers/artifact_write_controller.py` | Registered background writer and latest-revision-per-path queue for authored sidecars (D-197) | `ArtifactWriteWorker`, `ArtifactWriteQueue` |
 | `ui/export_panel.py`, `ui/export_destinations.py` | Exports inspector buttons follow live File actions; one remembered folder per export kind (D-197) | `ExportPanel`, `choose_file()`, `remember()` |
 | `ui/export_sources.py` | Captures all loaded source paths for export guards without growing `MainWindow` or letting controllers inspect its private maps | `loaded_source_paths()` |
-| `engine/export_worker.py` | `ReaderReference.source_id` travels into worker-local readers so export provenance names the actual source and publication cannot replace it | `ReaderReference`, `DataExportWorker` |
 | `engine/pyav_reader.py` | Headless exact-frame reader: pts table, seek, index-keyed LRU (D-075). No Qt — safe on a worker thread | `PyAVReader.frame_at_time()`, `.frame_at_index()`, `.index_at_time()`, `.time_at_index()`, `.frame_times`, `to_rgb_array()` |
-| `engine/player.py` | precise 60 Hz tick; MasterClock ↔ panes ↔ UI. Owns the clock, so no drift correction (D-075) | `Player.seek()`, `.set_playing()`, `.step_frame()`, `.stop()` |
+| `engine/player.py` | Precise 60 Hz tick (`time.perf_counter` delta); MasterClock ↔ panes ↔ UI. Owns the clock, so no drift correction (D-075). **`stop()` is teardown and halts the tick; anything meaning "stop but stay usable" calls `reset()`** (D-104) | `Player.seek()`, `.set_playing()`, `.step_frame()`, `.start()`, `.stop()`, `.reset()` |
 | `engine/seeker.py` | Parallel seek across all video panes | `SeekGroup` |
-| `engine/drop_worker.py` | Off-thread drop classification; AOL session fan-out, pose `role` tagging (D-046) | `DropScanWorker` — signals: `finished(candidates, is_aol)`, `session_found`, `error` |
+| `engine/drop_worker.py` | Off-thread format-neutral drop classification; delegates folder scanning to `SessionSource` plugins, tags pose `role` (D-046, D-068) | `DropScanWorker` — signals: `finished(candidates, session_layout)`, `error` |
 | `engine/partner_search.py` | Registered worker running a session plugin's `find_partner` | `PartnerSearchWorker` |
 | `ui/controllers/pairing_controller.py` | Align → Find Matching Recording: search, evidence review, grouped undoable placement of the partner | `find_partner()`, `accept_pair()` |
 | `ui/controllers/plugin_controller.py` | File → Plugins (folder, reload, switches) and handing plugins their settings | `fill_plugin_menu()`, `publish_plugin_settings()` |
 | `loaders/aol_pairing.py` | AOL settings and camera-to-trial search through the plugin hooks | `AOL_SETTINGS`, `find_aol_partner()` |
 | `core/plugin_check.py` | Headless plugin check behind `avialsync plugin-check` | `check_path()`, `list_plugins()` |
-| `engine/session_worker.py` | Off-thread `.avv` save/load | `SessionSaveWorker`, `SessionLoadWorker` |
 | `engine/cache_worker.py` | Off-thread cache removal for File → Cache (D-160) | `CacheRemovalWorker` |
 | `core/trials.py` | A recording's parts (trials, recordings) placed on one timeline: at their recorded start by default, back to back only when a plugin declares it; overlaps and clockless parts left out and named; the shared gap rule (`GAP_FACTOR`, `FrameGaps`); a stream's holes and spans, the gaps no stream has data in, and the view-only `TimeWarp` that collapses them (D-217, D-218) | `place()`, `Part`, `PartPlan`, `Placement`, `into_slot()`, `FrameGaps`, `holes_between()`, `stream_spans()`, `common_gaps()`, `TimeWarp` |
 | `ui/controllers/gap_view.py` | Each source's holes between the session's parts (from its own frames/samples), published to Data Streams; the Collapse Gaps Without Data preference and View action (D-218) | `install()`, `refresh_holes()`, `has_data_between()`, `set_collapse()` |
@@ -870,7 +203,7 @@ ignore`, or one added to land a change, is a rejected PR (AGENTS.md, coding stan
 | `loaders/nwb_in_place.py` | Contiguous, uncompressed, local NWB series offered in place (D-216) | `in_place_series()` |
 | `engine/cache_size_worker.py` | Off-thread measurement of the cache folder for the status-bar readout (D-215) | `CacheSizeWorker` |
 | `ui/feedback/cache_indicator.py` | Status-bar `Cache: 1.2 GB` beside a `⋯` holding the File → Cache actions (no one-click delete, D-244); re-measured when every other job has finished, never polled (D-215) | `CacheIndicator`, `format_size()`, `is_measuring()` |
-| `engine/export_worker.py` | Off-thread region stats / data slice / clip / snapshot | `RegionStatsWorker`, `DataExportWorker`, `SnapshotWorker` (takes a `SnapshotFigure`), `ReaderReference` |
+| `engine/export_worker.py` | Off-thread region stats / data slice / clip / snapshot; `ReaderReference.source_id` travels into worker-local readers so export provenance names the actual source and publication cannot replace it | `RegionStatsWorker`, `DataExportWorker`, `SnapshotWorker` (takes a `SnapshotFigure`), `ReaderReference` |
 | `engine/video_worker.py` | Off-thread video probe before native pane creation | `VideoOpenWorker` |
 | `loaders/aol_session_loader.py` | AOL MP4/AVI folder detection + manifest (pose, encoder, per-frame times). Uses exact stems and shared median camera start; cross-checks the timing report without blocking partial loads (D-202) | `is_aol_session()`, `build_manifest()`, `AOLManifest`, `AOL2DTrack` |
 | `loaders/aol_eks_loader.py` | AOL 3D EKS CSV; frame-indexed x/y/z triplets | `AOLEksLoader` (`read_all_chunks` is the bulk API) |
@@ -887,10 +220,10 @@ ignore`, or one added to land a change, is a rejected PR (AGENTS.md, coding stan
 | `ui/main_window.py`, `ui/menus/` | Widget construction, Qt slot wiring, live action identity, and menu builders; `_inspections` dict. Behaviour lives in `ui/controllers/` (D-066, D-148) | `MainWindow`, `build_menus()` |
 | `ui/controllers/{window_shortcuts,window_feedback,workspace_layout}.py` | Keyboard action/focus policy, feedback presentation, and workspace geometry via narrow inputs. No application-window import or private facade; real Qt receivers and live instance hooks stay on MainWindow (D-232) | `KeyboardContext`, `KeyboardActions`, `WindowFeedback`, `WorkspaceParts`, `WorkspaceLayout` |
 | `ui/controllers/{wheel_state,video_load_state,import_state,session_state}.py` | Typed transient state for wheel gestures, bounded video probes, serial imports, and session metadata. JobManager owns worker lifetimes; these objects hold only queue/capacity state (D-148) | `WheelState`, `VideoLoadState`, `ImportState`, `SessionRuntimeState` |
-| `ui/video_pane.py` | Decodes and blits one video; ONE path on every OS (D-075). Seeks are id-tagged so `is_seeking` answers only the newest one (D-084): `DecodeWorker.request(request_id, source_time)`, `frame_ready(request_id, index, pts, rgb)`. `video_size` is a property over `VideoSurface`, not a second copy (D-101). **`chrome_rects()` is the contract overlay labels avoid** — never look chrome up by widget name; the OSD is one compact line unless `overlays/osd_detail` is full (D-174) | `VideoPane`, `chrome_rects()`, `set_osd_detail()`, `set_sync_correction()`, `video_size`, `shows_footage`, `VideoSurface.video_size` |
+| `ui/video_pane.py` | Decodes and blits one video; ONE path on every OS (D-075). Seeks are id-tagged so `is_seeking` answers only the newest one (D-084): `DecodeWorker.request(request_id, source_time)`, `frame_ready(request_id, index, pts, rgb)`. `video_size` is a property over `VideoSurface`, not a second copy (D-101). **`chrome_rects()` is the contract overlay labels avoid** — never look chrome up by widget name; the OSD is one compact line unless `overlays/osd_detail` is full (D-174) | `VideoPane`, `chrome_rects()`, `set_osd_detail()`, `video_size`, `shows_footage`, `VideoSurface.video_size` |
 | `core/video_timing.py` | **The** frame-selection authority — last frame with `pts <= t`. Headless so `engine/` can share it (D-075) | `frame_index_at()`, `adjacent_frame_time()`, `PTS_EPSILON_S` |
 | `ui/video_timing.py` | Timestamp rate/readout helpers and pane timing mixin; re-exports the two `core/video_timing.py` selectors `bit_depth_of()` and `format_picture()` give resolution and depth; compact OSD is two lines, time · frame then picture (D-183). | `VideoTimingMixin`, `format_video_osd()`, `frame_interval_at_master()` (replaced `sync_tolerance_at_master()`) |
-| `ui/video_overlay.py` | Transparent current-frame tracking paint layer; also the "Fix Tracker" drag surface (D-099). Draws the wheel under the tracking through `ui/wheel_overlay.py`, on its own layers so hiding points does not hide the wheel (D-113) | `PaintCanvas`, `OverlayTrack`, `ResolvedPoint`, `set_wheel_source()`, `set_wheel_visible()` |
+| `ui/video_overlay.py` | Transparent current-frame tracking paint layer; resolves each point once for both painting and "Fix Tracker" hit-testing (D-099). Draws the wheel under the tracking through `ui/wheel_overlay.py`, on its own layers so hiding points does not hide the wheel (D-113) | `PaintCanvas`, `OverlayTrack`, `ResolvedPoint`, `set_wheel_source()`, `set_wheel_visible()` |
 | `ui/video_grid.py` | N VideoPanes; persistent visibility; single `QGridLayout`; `_relayout()`; one or two strip panes are sized to their pictures through the layout's margins and column stretches (D-174). `reset_all_views()` is View → Fit All Videos (Ctrl+Shift+0), also a video tools button: every pane to 1.00×, no pan. Fix Tracker and marker/wheel placement are the grid's modes, so a pane built later joins them (D-099, D-112, D-113) | `add_pane()`, `remove_pane()`, `set_pane_visible()`, `visible_panes()`, `set_grid_mode()`, `set_point_edit_mode()`, `set_point_edits()`, `set_marker_place_mode()`, `set_custom_markers()`, `set_reprojection_source()`, `set_wheel_source()`, `custom_marker_at()`; signals `marker_clicked`, `custom_point_moved` |
 | `ui/plot_pane.py` | Coordinator for linked pyramid plot rows, presentation, shared X/Y state, and navigator signal. The row stack lives in a `QScrollArea` (`_plot_scroll`); the one control strip below it holds the existing time-span editor and scrolls at compact widths (D-170). Never queries a pyramid: `update_plots()` requests a page from the worker and `_on_page_ready` installs the newest whole (D-201); `shutdown()` stops requests before the window's jobs stop | `load_channels()`, `set_window_duration()`, `set_cursor()`, `set_channel_y_mode()`, `update_plots()`, `shutdown()`, `every_row_drawn()`, `page_ready` |
 | `ui/plot_header.py` | One compact plot and time-span control row (D-170) | `PlotHeader.insert_span_control()`, `PlotControlStrip` |
@@ -920,23 +253,16 @@ ignore`, or one added to land a change, is a rejected PR (AGENTS.md, coding stan
 | `ui/drift_spin.py` | `DriftSpinBox`: the drift field in ms/h, with frames or samples per hour in its tooltip (D-184) | `set_sample_rate()`, `set_base_tooltip()` |
 | `ui/source_card.py` | Card pieces: `TimingDisclosure` over the card's own spin boxes, `overflow_button`, `open_split_button`, `kind_glyph`, `short_path` (D-175) | `TimingDisclosure`, `short_path()` |
 | `ui/source_properties.py` | Collapsible detail for video + sensor sources; copy-as-text (D-020) Video rows include Bit depth, from the decoded frame once one exists (D-183). | `VideoPropertiesPanel`, `SensorPropertiesPanel` |
-| `ui/annotations.py` | Markers, and **the** definition of their CSV layout — three copies existed (D-100) | `AnnotationStore`, `Marker`, `marker_rows()`, `write_marker_rows()`, `MARKER_COLUMNS` |
-| `ui/import_report.py` | ImportReportDialog — scrollable import stats + "Copy as text" (D-020) Takes `properties=` text and a title, so one dialog shows a source's properties then its import report, with or without an inspection (D-183). | `ImportReportDialog` |
+| `ui/annotations.py` | Timeline point and range markers (`AnnotationStore`, `Marker`, `VideoFrame`, `marker_rows()`), re-exporting `core.annotation_io.write_marker_rows()` and `MARKER_COLUMNS`; UI list lives in `ui/changes_panel.py` (D-100) | `AnnotationStore`, `Marker`, `VideoFrame`, `marker_rows()`, `write_marker_rows()`, `MARKER_COLUMNS` |
+| `ui/import_report.py` | ImportReportDialog — scrollable import stats + "Copy as text" (D-020). Takes `properties=` text and a title, so one dialog shows a source's properties then its import report, with or without an inspection (D-183) | `ImportReportDialog` |
 | `ui/time_format.py` | TimeDisplayMode enum + format_time() — single formatting authority (D-020); the number policy: full stop, no grouping, made Qt's default locale at startup (D-173) | `TimeDisplayMode`, `format_time()`, `apply_number_locale()`, `format_number()` |
-| `engine/drop_worker.py` | Off-thread drop scanning and AOL session candidate collection | `DropScanWorker` |
 | `engine/import_preview_worker.py` | Bounded source prefix for the text import wizard; registered job (D-200) | `ImportPreviewWorker` |
 | `ui/import_preview.py` | UI handoff from the bounded preview job to the import wizard | `start_preview()` |
 | `ui/recovery_worker.py` | Registered launch-time recovery read, non-modal offer, and periodic untitled-session recovery writes | `start_recovery_check()`, `start_recovery_write()`, `RecoveryReadWorker`, `RecoveryWriteWorker` |
 | `ui/tracking_3d_worker.py` | Registered 3D pose preparation and stale-result rejection (D-200) | `start_pose_preparation()`, `Tracking3DPrepareWorker` |
-| `loaders/aol_session_loader.py` | AOL session manifest: raw videos, fused per-camera EKS, encoder | `build_manifest()`, `is_aol_session()` |
-| `loaders/aol_eks_loader.py` | AOL 2D/3D pose CSV ingest | `AOLEksLoader` |
-| `loaders/aol_encoder_loader.py` | AOL encoder log ingest | `AOLEncoderLoader` |
-| `loaders/aol_metric_loader.py` | Extracted optical-flow/MI per-ROI MAT ingest | `AOLMetricLoader` |
-| `loaders/aol_video_extraction_loader.py` | Video-extraction-toolbox per-camera ROI metric ingest | `AOLVideoExtractionLoader` |
-| `ui/video_overlay.py` | Live pose overlay with named markers; resolves each point once for both painting and hit-testing (D-099) | `PaintCanvas`, `OverlayTrack`, `ResolvedPoint` |
 | `ui/point_edit_tool.py` | The "Fix Tracker" drag: hit test, grab, clamp, handles. `set_edit_mode()` makes markers draggable and emits `point_moved(PointMove)` — **it never writes the store itself** (D-099). `set_place_mode()` turns a left click into `marker_clicked(x, y)` for marker and wheel placement (D-112, D-113) | `PointEditMixin`, `point_at()`, `set_edit_mode()`, `set_place_mode()` |
-| `ui/job_manager.py` | One owner for every background job: labels, watchdog, cancel, abandon-at-shutdown. `announce_after_s` keeps a job that usually ends within frames (a plot page) out of the status bar and Tasks panel unless it outlasts that; it is registered either way (D-201). **Every job now actually goes through it** — the four export registries, the import, the proxy and the video probes were migrated in D-107, and a raw `QThread` in `src/` fails `tests/test_feedback_surface.py` | `JobManager`, `Job`, `JobState`; reached through `MainWindow._run_job` |
-| `ui/feedback/notifications.py` | One message shown, the rest queued behind it (D-107). A sticky message is never displaced; a transient success never holds up a failure, and never queues behind another success — only the newest one is kept, so a three-file import is one line rather than eighteen seconds of them (D-134). The waiting count is shown, so a queue is never silent. An optional `on_dismiss` callback is distinct from the named action (D-118) | `NotificationStrip.show_success/show_warning/show_error()`, `clear()`, `clear_all()`, `pending_count` |
+| `ui/job_manager.py` | One owner for every background job: labels, watchdog, cancel, abandon-at-shutdown. `announce_after_s` keeps a job that usually ends within frames (a plot page) out of the status bar and Tasks panel unless it outlasts that; it is registered either way (D-201). **Every job goes through it** — a raw `QThread` in `src/` fails `tests/test_feedback_surface.py` (D-107) | `JobManager`, `Job`, `JobState`; reached through `MainWindow._run_job` |
+| `ui/feedback/notifications.py` | One message shown, the rest queued behind it (D-107). A sticky message is never displaced; a transient success never holds up a failure, and never queues behind another success — only the newest one is kept (D-134). Waiting count shown; optional `on_dismiss` callback distinct from named action (D-118) | `NotificationStrip.show_success/show_warning/show_error()`, `clear()`, `clear_all()`, `pending_count` |
 | `ui/app_settings.py` | The one place the `QSettings` store is opened, in `QSettings.defaultFormat()` so the test and screenshot sandboxes reach it (Phase 9 F-36) | `app_settings()` |
 | `ui/design_tokens.py` | Phase 9 spacing, type, density, and button roles; uses Qt font and icon APIs, no stylesheet (D-168) | `SPACE`, `spacing()`, `TypeRole`, `ControlRole`, `apply_type_role()`, `apply_role()` |
 | `ui/icon_glyphs.py` / `ui/icons.py` | Original AGPL interface glyphs and palette-aware SVG re-inking (D-169) | `GLYPHS`, `set_svg_icon()` |
@@ -944,14 +270,12 @@ ignore`, or one added to land a change, is a rejected PR (AGENTS.md, coding stan
 | `ui/feedback/text_dialog.py` | The one modal for text the user asked to see — scrolling, selectable, copyable. Replaced five ad-hoc `QMessageBox`es that disagreed about both (D-107) | `TextDialog`, `show_text()` |
 | `ui/feedback/error_presenter.py` | Typed exception → title + cause + named recoveries. `ExportError` is the newest entry; the enumeration test fails if a `core/errors.py` type has no presenter | `present()`, `presentation_for()`, `PresentedError`, `Recovery` |
 | `ui/ui_heartbeat.py` | Measures UI-thread stalls and reports them | `UiHeartbeat` |
-| `engine/player.py` | Playback loop, seek coalescing, A/B. **`stop()` is teardown and halts the only tick that advances the clock; anything meaning "stop but stay usable" calls `reset()`** (D-104) | `set_playing()`, `seek()`, `start()`, `stop()`, `reset()` |
 | `engine/display_pipeline.py` | Windows the declared bit depth on the decode thread (WP-9, D-093). **`to_display_array` guarantees a C-contiguous array** — PyAV returns a strided view into a padded plane, which `QImage` cannot borrow (D-102) | `to_display_array()`, `probe_format()`, `build_lut()`, `DisplayLevels`, `SourceFormat` |
 | `logging_setup.py` | The one console-logging configuration: level + logger prefix, and each distinct message once (D-103). `AVIALSYNC_LOG_LEVEL`, `AVIALSYNC_LOG_ALL` | `configure_logging()`, `DedupeFilter` |
 | `ui/pane_proportions.py` | Holds each splitter pane's share of the window across a resize; first-run defaults are ratios, not pixels. `MainWindow._apply_empty_layout` pins the plots and Data Streams to their minimum while nothing is loaded and restores the held ratios with the first recording; `save_geometry` never saves that empty layout (D-127) | `PaneProportions`, `fractions()`, `distribute()` |
 | `ui/recent_files.py` | Recent-session list in QSettings — kept out of `core/` (rule 2) | `add_recent()`, `get_recent()`, `clear_recent()` |
 | `ui/offsets_panel.py` | Stub — offset editing stays in `VideoInfoWidget.offset_spin`; not filled by D-020 | — |
 | `ui/readout_panel.py`, `ui/readout_widgets.py`, `ui/channel_tree.py` | Unified signal grouping across `Sources` (`active/total` badges + dense/hidden auto-collapse), `Plots`, and `Values`: `ReadoutPanel` displays only visible channels grouped into collapsible sections (`> 6`-channel banks summarize `μ [min…max]` by default without raw `[sample_idx]` sidebar noise), plus camera frame/time, Δ measurement, and copyable `Text view…` summary (D-254) | `channel_tree_paths()`, `compact_channel_label()`, `update_sources()`, `set_cursor()`, `set_camera_frame_records()`, `textual_summary()`, `display_region_stats()`, `show_delta()` |
-| `ui/annotations.py` | Annotation store + list panel — the *user's* editable, exported markers | `AnnotationStore`, `AnnotationPanel` |
 | `ui/message_panel.py` | Read-only messages the rig recorded, mapped to master time (D-078). Never merge with `annotations.py`. Filtering hides rows; rebuilding them cost 51-87 ms per keystroke at `MAX_MESSAGES`. `_display_names` extends a source label with parent directories only when two sources share a file name, as two record nodes of one session do (D-085) | `MessageStore`, `MessagePanel`, `MappedMessage` |
 | `ui/theme.py` | QPalette + system/dark/light appearance, and the **only** home for a colour literal (D-079, D-106). Imports no pyqtgraph | `apply_theme()`, `load_saved_theme()`, `current_preference()`, `THEME_SYSTEM/DARK/LIGHT`, `system_is_dark()`, `system_accent()`, `on_surface()`, `neutral_on_canvas()`, `evidence_color()`, `status_color()`, `marker_color()`, `loop_pin_color()`, `plot_colors()`, `playhead_color()`, `trace_color()`, `coverage_color()`, `follow_palette()`, `set_bold()`, `set_font_family()` |
 | `ui/plot_theme.py` | Applies the live palette to pyqtgraph objects, which do not participate in Qt's palette system (D-106) | `apply_canvas_palette()`, `apply_plot_item_palette()`, `gap_marker_pen()`, `measure_pen()` |
@@ -961,14 +285,14 @@ ignore`, or one added to land a change, is a rejected PR (AGENTS.md, coding stan
 | `ui/controllers/drop_controller.py` | Drag/drop intake, drop scan, candidate routing (D-066) | `drop_event()`, `start_drop_scan()`, `route_import_candidate()` |
 | `core/source.py` | Plugin API v2 ABCs (`PLUGIN_API_VERSION = 2`, D-220): `TimeSeriesSource`, `VideoSource`, `ImagingSource` (D-190), and `SessionSource` for folder layouts (D-068) with optional `scan_together` (D-208) and `find_partner()`; all four name and configure themselves via `_Nameable` (`settings()`/`configure()`). `ChannelInfo.trigger` / `trigger_for` declares trigger wiring; `SessionLayout.warnings` carries what a scan could not lay out (D-085); `TimeSeriesSource.pose_roles()` offers direct-import 2D/3D uses (D-132) | `PLUGIN_API_VERSION`, `ImagingSource`, `SessionSource`, `SessionLayout`, `SessionItem`, `ChannelInfo`, `VideoSource.exact_time_mapping()` |
 | `ui/controllers/cache_controller.py` | File → Cache: delete this trial's cache, all cache, or trim unused entries to 10 GB / 30 days; deletion closes and restores a loaded trial, while trim protects it without reimporting (D-160, D-199) | `delete_trial_cache()`, `delete_all_cache()`, `trim_cache()`, `show_cache_folder()` |
-| `ui/controllers/timebase.py` | Master zero's placements and the time display mode: `SessionTimebase` (base offsets, declared source epochs, trial spans, mode) held as `window.timebase`, plus the adopt/declare/publish/trial/time-mode functions behind MainWindow's delegators. Reads no private window field (WINDOW_COMPOSITION_PLAN A1) | `SessionTimebase`, `declare_base_offset()`, `publish_session_epoch()`, `set_time_mode()` |
-| `ui/controllers/appearance.py` | Window title with Qt's modified marker, saved-state marking, and the theme/font-size menu handlers; the menu groups are passed in, so it reads no private window field (WINDOW_COMPOSITION_PLAN A2) | `update_window_title()`, `mark_session_saved()`, `cycle_theme()` |
-| `ui/controllers/proxy_controller.py` | Proxy generation for the selected camera as a registered job; JobManager alone holds the worker. Moved verbatim from MainWindow with its private accesses in the baseline (D-248, WINDOW_COMPOSITION_PLAN A3) | `generate_proxy()`, `on_proxy_finished()`, `on_proxy_error()` |
-| `ui/controllers/point_edit_controller.py` | Fix Tracker mode, finished drags as undoable commands, locating/revisiting/restoring a correction from the Changes panel. Persistence stays in `corrections_controller` (WINDOW_COMPOSITION_PLAN A6, D-248) | `toggle_point_edit_mode()`, `locate_correction()`, `revisit_change()` |
-| `ui/controllers/identity_review.py` | The Fix Identities dock: building and wiring it, applying/removing a swap at the playhead, new groups, debounced braid jobs, and the identity lane. What it shows is `identity_view`; persistence is `identity_controller` (WINDOW_COMPOSITION_PLAN A7, D-248) | `open_identity_panel()`, `refresh_identity_panel()`, `refresh_identity_lane()` |
-| `ui/controllers/alignment_controller.py` | Alignment by hand and by evidence: one-frame nudges, alignment badges, trigger evidence files and their read jobs, camera re-mapping with drift, trigger restore on session load, and opening the wizard (WINDOW_COMPOSITION_PLAN A8, D-248) | `nudge_alignment()`, `open_trigger_evidence()`, `open_sync_wizard()` |
-| `ui/controllers/sources_controller.py` | Loaded sources after import: removing a video or sensor, re-mapping a sensor, channel/group/tracking/video visibility as undoable commands, and which camera an untargeted action means (`focused_video_path`) (WINDOW_COMPOSITION_PLAN A9, D-248) | `on_video_remove_requested()`, `on_sensor_mapping_changed()`, `focused_video_path()` |
-| `ui/window_wiring.py` | Construction-time signal wiring moved verbatim from `MainWindow.__init__`: annotations, the Sources sidebar, transport/toolbar/pane gestures. Order is load-bearing where two slots share a signal (WINDOW_COMPOSITION_PLAN A10) | `connect_annotations()`, `connect_sources()`, `connect_transport_and_panes()` |
+| `ui/controllers/timebase.py` | Master zero's placements and the time display mode: `SessionTimebase` (base offsets, declared source epochs, trial spans, mode) held as `window.timebase`, plus the adopt/declare/publish/trial/time-mode functions behind MainWindow's delegators. Reads no private window field (D-248) | `SessionTimebase`, `declare_base_offset()`, `publish_session_epoch()`, `set_time_mode()` |
+| `ui/controllers/appearance.py` | Window title with Qt's modified marker, saved-state marking, and the theme/font-size menu handlers; the menu groups are passed in, so it reads no private window field (D-248) | `update_window_title()`, `mark_session_saved()`, `cycle_theme()` |
+| `ui/controllers/proxy_controller.py` | Proxy generation for the selected camera as a registered job; JobManager alone holds the worker (D-248) | `generate_proxy()`, `on_proxy_finished()`, `on_proxy_error()` |
+| `ui/controllers/point_edit_controller.py` | Fix Tracker mode, finished drags as undoable commands, locating/revisiting/restoring a correction from the Changes panel. Persistence stays in `corrections_controller` (D-248) | `toggle_point_edit_mode()`, `locate_correction()`, `revisit_change()` |
+| `ui/controllers/identity_review.py` | The Fix Identities dock: building and wiring it, applying/removing a swap at the playhead, new groups, debounced braid jobs, and the identity lane. What it shows is `identity_view`; persistence is `identity_controller` (D-248) | `open_identity_panel()`, `refresh_identity_panel()`, `refresh_identity_lane()` |
+| `ui/controllers/alignment_controller.py` | Alignment by hand and by evidence: one-frame nudges, alignment badges, trigger evidence files and their read jobs, camera re-mapping with drift, trigger restore on session load, and opening the wizard (D-248) | `nudge_alignment()`, `open_trigger_evidence()`, `open_sync_wizard()` |
+| `ui/controllers/sources_controller.py` | Loaded sources after import: removing a video or sensor, re-mapping a sensor, channel/group/tracking/video visibility as undoable commands, and which camera an untargeted action means (`focused_video_path`) (D-248) | `on_video_remove_requested()`, `on_sensor_mapping_changed()`, `focused_video_path()` |
+| `ui/window_wiring.py` | Construction-time signal wiring moved verbatim from `MainWindow.__init__`: annotations, the Sources sidebar, transport/toolbar/pane gestures. Order is load-bearing where two slots share a signal (D-248) | `connect_annotations()`, `connect_sources()`, `connect_transport_and_panes()` |
 | `ui/controllers/session_controller.py` | `.avv` save/load/restore, geometry, autosave, recent files. Also the recovery snapshot's UI side: `note_pending_recovery()` holds what a launch found, `offer_pending_recovery()` posts the opt-in bar, `recover_unsaved_work()` is the File command, `forget_pending_recovery()` drops the held offer beside every `clear_recovery()` (D-133) | `build_session_state()`, `restore_session()`, `start_session_save()` |
 | `ui/controllers/export_controller.py` | Snapshot, data slice, video clip, annotations, region stats. A clip's A/B loop is mapped onto each camera's clock before trimming | `export_snapshot()`, `start_data_export()`, `start_region_stats()` |
 | `ui/snapshot_capture.py` | UI-thread capture for the snapshot figure (D-101): cameras rendered as their panes draw them at one shared scale and placed by grid position, letterbox left empty, zoom readout moved to the caption (D-209), the 3D pose re-projected, the whole channel stack rather than the scroll viewport | `capture_figure()`, `capture_pane_figure()`, `capture_video_tile()`, `capture_plot_image()`, `plot_aspect()` |
@@ -987,21 +311,13 @@ ignore`, or one added to land a change, is a rejected PR (AGENTS.md, coding stan
 | `loaders/open_ephys_format.py` | What neo does not model: recording discovery (`structure.oebin`), the software-time epoch, and the rig UTC offset derived from the local session directory name (D-070). Also reads event **prose**, which neo models badly — per-stream timestamp rule, and `"U"`/`"S"` text alike (D-085) | `find_recordings()`, `anchor_epoch()`, `recording_utc_offset()`, `stream_folder_names()`, `read_messages()`, `event_stream_defects()`, `EventStreamDefect` |
 | `loaders/open_ephys_legacy.py` | The **original** `.continuous` format's `messages.events`, which neo filters out by name and never implements. Plain ASCII, no 1024-byte header. **Traps:** the rate comes from the `start time:` line, never the 1 MHz `Software time:` one; times are `stamp / rate` with no rebasing on the first sample, matching neo's `_segment_t_start` (D-085) | `is_legacy_recording()`, `read_messages()`, `MESSAGES_NAME` |
 | `loaders/open_ephys_session.py` | Lays out a record-node tree plus the cameras beside it on one acquisition clock (D-068) | `OpenEphysSessionSource`, `parse_filename_time()` |
-| `loaders/open_ephys_camera.py` | Rig camera timed by its per-frame sidecar rather than the container's nominal rate (D-072) | `OpenEphysCameraLoader`, `read_frame_timestamps()` |
+| `loaders/video_standard.py` | Standard PyAV video source: fast extension + stream probing, cached PTS table, and capture sidecar (`frame_number,timestamp` and AOL relative-time) exposure timing + dropped-frame accounting (D-072, D-075, D-202) | `VideoStandardLoader`, `RecordedFrames`, `read_frame_timestamps()`, `read_aol_relative_times()` |
 
 ---
 
 ## Architecture Rules (violations = rejected PR)
 
-1. Single master clock in `core/timeline.py`. UI and sources NEVER keep independent time state.
-2. `core/` is headless — importing it must not import PySide6. Enforced by test.
-3. UI thread never blocks. Any operation >30ms gets a worker thread + progress signal.
-4. Plotting only via decimation pyramid. Never pass raw full-resolution arrays >100k samples to pyqtgraph.
-5. All data sources go through plugin ABCs in `core/source.py`. No format special-casing in UI code.
-6. Sync correctness beats frame completeness. Drop frames, never drift. Paused/stepping: exact seeks only.
-7. Text data parsed once → binary cache in the per-user cache folder, mmap-read afterwards (D-160).
-8. AGPL-3.0-or-later-compatible dependencies only (D-076; PyQt remains banned in favour of LGPL PySide6). New dep requires license named in PR + pip-installable on all 3 OSes with no OS install step.
-9. No module >~500 lines; no function >~60 lines. Errors: typed exceptions from `core/errors.py`. Never `except Exception: pass`.
+All **17 architecture rules** (master clock, headless `core/`, non-blocking UI thread, decimation pyramid, plugin ABCs, `pts <= t` frame selection, per-user cache, evidence-based sync, benchmarked timing, never-block/always-inform, `MainWindow._run_job`, `error_presenter`, registered overlays, undoable command bus, single `QAction`/schema authority, worker-side high-bit-depth LUT, and accessibility/i18n build gates) live in `AGENTS.md` §Architecture rules and are binding without exception.
 
 ---
 
@@ -1016,15 +332,19 @@ the `_init_*` phases in order, and the pure wiring blocks are in `ui/window_wiri
 |---|---|
 | `sidebar.open_video_requested` | `_open_video()` |
 | `sidebar.open_sensor_requested` | `_open_data()` |
-| `sidebar.video_offset_changed(path, offset)` | `_on_video_offset_changed` → `video_grid.set_offset` |
+| `sidebar.video_offset_changed(path, offset)` | `_select_video` + `_on_video_offset_changed` → `video_grid.set_offset` |
+| `sidebar.video_mapping_changed(path, offset, drift)` | `_on_video_mapping_changed` |
 | `sidebar.video_remove_requested(path)` | `_on_video_remove_requested` → `video_grid.remove_pane` + `sidebar.remove_video` |
-| `sidebar.video_visibility_changed(path, bool)` | `video_grid.set_pane_visible` (direct) |
+| `sidebar.video_visibility_changed(path, bool)` | `_on_video_visibility_changed` (undoable command → `video_grid.set_pane_visible`) |
 | `sidebar.sensor_remove_requested(path)` | `_on_sensor_remove_requested` → `plot_pane.remove_channels` + `sidebar.remove_sensor` |
+| `sidebar.sensor_mapping_changed(path, offset, drift)` | `_on_sensor_mapping_changed` |
 | `sidebar.channel_remove_requested(path, ch)` | `_on_channel_remove_requested` → `plot_pane.remove_channel(ch)` |
 | `sidebar.channel_visibility_changed(path, ch, bool)` | `_on_channel_visibility_changed` → `plot_pane.set_channel_visible(ch, bool)` |
+| `sidebar.channel_group_visibility_changed(path, chs, bool)` | `_on_channel_group_visibility_changed` |
+| `sidebar.tracking_visibility_changed(path, kind, bool)` | `_on_tracking_visibility_changed` |
 | `sidebar.grid_mode_changed(bool)` | `video_grid.set_grid_mode` (direct) |
 
-### Transport → Player → subsystems
+### Transport / ViewToolbar → Player → subsystems
 
 | Signal | Handler |
 |---|---|
@@ -1033,24 +353,21 @@ the `_init_*` phases in order, and the pure wiring blocks are in `ui/window_wiri
 | `transport.rate_changed(float)` | `player.set_rate(float)` |
 | `transport.frame_step_requested(int)` | `player.step_frame(int)` |
 | `transport.ab_loop_changed(t_in, t_out)` | `player.set_ab_loop` AND `_on_ab_loop_changed` (readout stats) |
-| `transport.annotate_requested` | `_on_annotate_requested()` |
-| `transport.snapshot_requested` | `_export_snapshot()` |
-| `transport.fullscreen_requested` | `_toggle_fullscreen()` — toggles fullscreen of first pane or active pane |
 | `transport.jump_requested(float delta)` | `_on_jump_requested(delta)` → `player.seek(t + delta, exact=True)` |
-| `transport.reset_zoom_requested` | `plot_pane.reset_zoom()` |
-| `video_grid.pane_right_clicked(path, QPoint)` | `_on_pane_right_clicked` → context menu: fullscreen / snapshot / properties / copy frame info |
+| `transport.marker_move_requested(idx, t0, t1)` | `annotation_store.set_span` |
+| `view_toolbar.flag_requested` | `_on_annotate_requested()` (Snapshot, Fit All Videos, Fullscreen, Fix Tracker, Add 3D Marker bind directly to live menu `QAction`s via `ActionButton`) |
+| `video_grid.pane_right_clicked(path, QPoint)` | `_on_pane_right_clicked` → context menu: overlays / levels / detach / fullscreen / snapshot / properties / copy frame info |
 | `plot_pane.annotate_at_requested(float t)` | `_on_annotate_at_requested(t)` → `annotation_store.add_point(t, ...)` |
 
 ### PlotPane / Player → downstream
 
 | Source | Target |
 |---|---|
-| `plot_pane.sources_changed(readers)` | `readout_panel.update_sources` + `video_grid.set_tracking_readers` |
-| `plot_pane.sources_changed(readers)` | `tracking_3d_pane.set_readers` for complete XYZ triplets |
+| `plot_pane.visible_sources_changed(readers)` | `readout_panel.update_sources(readers, _channel_units)` (visible channels only, D-254) |
 | `video_grid.marker_clicked(path, x, y)` | `MainWindow._on_marker_clicked`: a wheel being placed or checked takes it (`wheel_controller.on_clicked` returns True), otherwise `custom_marker_controller.on_clicked` (D-112, D-113) |
 | `WheelView.observe` | `MainWindow._on_wheels_changed` → `wheel_display.refresh` (views + Wheel page); `WheelView` reads the shared `PropStore`, and files are queued through `PropsApp.persist` from the mutation target, never by an observer |
-| `plot_pane.measure_changed(t_a, t_b)` | `readout_panel.show_delta(t_a, t_b, panes)` |
-| `plot_pane.channel_close_requested(channel)` | `sidebar.set_channel_visible(channel, False)` → existing checkbox visibility signal |
+| `plot_pane.measure_changed(t_a, t_b)` | `readout_panel.show_delta(t_a, t_b, panes)` (`measure_cleared` → `readout_panel.clear_delta`) |
+| `plot_pane.channel_close_requested(channel)` | `_on_plot_channel_close_requested(channel)` → undoable channel hide |
 | `player._on_tick()` — direct calls | `plot_pane.set_cursor(t)`, `transport.set_time(t)`, and at presentation rate `readout_panel.set_cursor(t)` plus `set_camera_frame_records(video_grid.frame_records_at(t))` via `player._readout_panel` |
 | `Player._update_timeline_views(t)` | `tracking_3d_pane.set_cursor(t)` when the optional pane is present |
 
@@ -1065,24 +382,23 @@ the `_init_*` phases in order, and the pure wiring blocks are in `ui/window_wiri
 
 | Signal | Handler / Target |
 |---|---|
-| `VideoInfoWidget.badge_clicked(path)` | `MainWindow._show_video_properties(path)` → shows VideoPropertiesPanel |
-| `SensorInfoWidget.badge_clicked(path)` | `MainWindow._show_sensor_properties(path)` → shows SensorPropertiesPanel |
-| `SensorInfoWidget.report_requested(path)` | `MainWindow._show_import_report(path)` → ImportReportDialog |
+| `sidebar.video_badge_clicked(path)` | `_select_video(path)` + `_show_video_properties(path)` |
+| `sidebar.sensor_badge_clicked(path)` | `_show_sensor_properties(path)` |
+| `sidebar.sensor_report_requested(path)` | `_show_import_report(path)` → `ImportReportDialog` |
 | `VideoPropertiesPanel.copy_requested` | copies `as_plain_text()` to clipboard |
 | `SensorPropertiesPanel.copy_requested` | copies `as_plain_text()` to clipboard |
 
-### Import pipeline (updated, D-020)
+### Import pipeline (D-020, D-046, D-200)
 
 ```
-_start_data_import(path)
-  → ImportWizard.exec()          # CSV only; returns config dict
-  → ImportWorker (QThread)        # now also builds ImportReport + IntegrityFlags
+import_controller.start_data_import(path)
+  → ImportPreviewWorker (registered job) → ImportWizard (non-blocking prefix preview)
+  → ImportWorker (registered job via MainWindow._run_job)
       finished(path, cache_dir, channels, bounds, inspection: SourceInspection)
-        → plot_pane.load_channels(cache_dir, channels)
-        → _update_bounds(t0, t1)
-        → sidebar.add_sensor(path, channels)
-        → sidebar.set_sensor_inspection(path, inspection)   # populates badge
-        → MainWindow._inspections[path] = inspection        # persisted to session v2
+        → overlay2d / pose3d roles route to register_tracking_source(); sensor channels go to plot_pane.load_channels()
+        → _update_bounds(t0, t1) + sidebar.add_sensor(path, channels)
+        → sidebar.set_sensor_inspection(path, inspection)   # populates quality badge
+        → MainWindow._inspections[path] = inspection        # persisted in .avv (schema v15)
 ```
 
 ---
@@ -2068,7 +1384,7 @@ number of widgets actually took focus: the first version skipped the test on the
 refused focus and passed while checking nothing.
 
 ### 1. No bare `QWidget { }` QSS selector — blacks out video panes
-`QWidget { background-color: ... }` in QSS applies to `QOpenGLWidget` too, painting over the GL surface.  
+`QWidget { background-color: ... }` in QSS applies to custom surfaces (`VideoSurface`) too, painting over the rendered frame.  
 **Fix:** Use QPalette for all theme colours. Application-level QSS changes native control metrics and
 can change seek/scrollbar/splitter behavior, so `ui/theme.py` sets no theme stylesheet at all.
 The sanctioned way to move what a palette cannot reach — native-drawn scrollbars, check
@@ -2098,16 +1414,12 @@ took the 3-cam jump case from 106 ms to 293 ms, over budget.
 `target - keyframe + 1`, both in frames. Nothing in that file may be expressed in seconds.
 
 ### 6. Video pane needs `WA_StyledBackground = False`
-Without it, ancestor QSS may bleed through and paint over the OpenGL surface even when no bare `QWidget` selector exists.  
+Without it, ancestor QSS may bleed through and paint over `VideoSurface` even when no bare `QWidget` selector exists.  
 **Fix:** `VideoPane` calls `setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)` in `__init__`, and `VideoSurface` sets `WA_OpaquePaintEvent`. Do not remove these.
 
-### 7. Drive MasterClock from `time.monotonic()` — never accumulate timer intervals
-QTimer fires late under UI load. Accumulating the interval leads to drift.  
-**Fix:** `delta = now - self._last_tick_monotonic` where `now = time.monotonic()`.
-
-### 8. *(Historical, pre-D-075 — superseded by 8b below)* Drift correction hysteresis
-Libmpv rate/drift hysteresis (`_drift_counts`, `_DRIFT_HYSTERESIS_TICKS`) was removed with libmpv in
-D-075; see **8b** right below for the active frame-command rule.
+### 7. Drive MasterClock from `time.perf_counter()` — never accumulate timer intervals or use `time.monotonic()`
+QTimer fires late under UI load, so accumulating intervals drifts; on Windows, `time.monotonic()` uses `GetTickCount64` (`15.625 ms` steps), quantising 60 Hz playback ticks (`0, 0, 31 ms`).  
+**Fix:** `delta = now - self._last_tick` where `now = time.perf_counter()` (see also trap **0d**).
 
 ### 8b. Playback commands a frame, never a rate — do not reintroduce drift correction
 The old design inferred where libmpv had got to and nudged `mpv.speed` toward the master clock,
@@ -2129,7 +1441,7 @@ skips the repaint entirely when there are no readers or tracks.
 
 ### 8e. The plot scene must not repaint at the tick rate, and stays visually plain
 Advancing the sweep state costs 0.23 ms at 16 rows; repainting the scene costs 7.8 ms (14.9 ms at
-32 rows), on the same UI thread that must call `paintGL()` for every video pane. Repainting on
+32 rows), on the same UI thread that must call `paintEvent()` for every video pane. Repainting on
 every 60 Hz tick consumed 39–74 % of the UI thread and starved video presentation.  
 **Fix:** `PlotPane.set_cursor()` still sees every tick, but per-channel item updates are throttled
 to `_CURSOR_REPAINT_HZ` (30 Hz) with half a tick of slack; page boundaries and
@@ -2213,9 +1525,9 @@ returns `True` to consume the event. `VideoGrid.add_pane` connects `pane.right_c
 `_on_pane_right_clicked`, which builds the QMenu. Never remove the eventFilter or switch to
 `CustomContextMenu` — the menu will silently never appear.
 
-### 11. Annotation label edits via `markers` property are silently discarded
-`AnnotationStore.markers` returns `list(self._markers)` — a copy. Edits to the copy are lost.  
-**Fix:** Access `self._markers` directly when mutating. See `annotations.py:_on_label_edited`.
+### 11. Annotation mutations must go through `AnnotationStore` methods
+`AnnotationStore.markers` returns `list(self._markers)` — a copy — so edits to it are lost, while reaching into `_markers` directly from outside skips `marker_relabelled` / `marker_moved` signals and undo recording.  
+**Fix:** Mutate markers exclusively via `AnnotationStore.set_label()`, `set_span()`, `insert()`, `remove()`, and `remove_indices()`.
 
 ### 16. `type: ignore` is never a shipping mechanism
 Silencing a type checker to work around a known crash is forbidden. Only two legitimate uses:
@@ -2279,7 +1591,7 @@ one guessed font size with another to manufacture the workload.
 `Player._update_timeline_views` refreshes readout labels and pose sampling at 20 Hz and skips them
 entirely while hidden; the clock, plot cursor, and seek bar still see all 60 ticks. A test that
 asserts a readout value must pass `force=True` or advance past the interval, or it will read a
-stale label. The method takes the caller's `time.monotonic()` value and must never sample the clock
+stale label. The method takes the caller's `time.perf_counter()` value and must never sample the clock
 itself — doing so perturbs the tick's drift accounting and broke `test_scrubbing` once already.
 
 ### 23. Channel names are not unique — key by `ChannelKey` (D-045)
@@ -2362,10 +1674,10 @@ Two more that are easy to get wrong:
 - **The first `MI` sample is NaN in every file** (a frame-difference metric has no
   predecessor at frame 1). Never drop or fill it -- that shifts the whole channel one frame
   against every other source.
-- **Channel names become cache filenames verbatim.** The schema suggests `"{roi}/{column}"`;
-  `PyramidBuilder` writes `cache_dir / f"{channel_id}_t.npy"` with no sanitisation, so a
-  slash is a path separator on POSIX and illegal on Windows. `_safe_label` strips the
-  reserved set and names join with `_`.
+- **Channel labels avoid path separators, and cache stems percent-encode.** The schema suggests
+  `"{roi}/{column}"`; `_safe_label` strips reserved filename characters and joins with `_` (`{roi}_{column}`)
+  so channel IDs stay clean across OSes, while `core/channel_store.py::safe_channel_stem()` also
+  percent-encodes arbitrary channel IDs on disk.
 
 ### 26d. AOL camera timing and microscope trial imports (D-202)
 
@@ -2495,9 +1807,9 @@ ceiling, window close 1.9 ms fully loaded, keyframe scrub ~56 ms against the
 250 ms budget. These are indicative, not the certification the BLUEPRINT
 requires.
 
-### 17. Annotation schema (v3) — per-video frame records
+### 17. Annotation schema — per-video frame records and palette-live colours
 
-**`Marker` (in-memory):**
+**`Marker` (in-memory, `ui/annotations.py`):**
 ```python
 @dataclasses.dataclass
 class VideoFrame:
@@ -2511,11 +1823,11 @@ class Marker:
     t_start: float
     t_end: float | None
     label: str
-    color: str
-    video_frames: list[VideoFrame]  # one entry per loaded video at mark time
+    color_index: int = 0  # resolved live against the active palette via `.color`
+    video_frames: list[VideoFrame] = dataclasses.field(default_factory=list)
 ```
 
-**`MarkerEntry` (session file, v3):**
+**`MarkerEntry` (session file, schema v3–v15):**
 ```json
 {
   "t_start": 1.5, "t_end": null, "label": "stance",
@@ -2525,143 +1837,9 @@ class Marker:
 }
 ```
 
-**Schema versions:**
-- v1: `{t_start, t_end, label}` — no video_frames  
-- v2: same marker schema as v1  
-- v3: adds `video_frames: []` to each marker (defaults to `[]` when loading v1/v2)
-
-**Single authority:** `VideoGrid.frame_records_at(t_master)` computes per-pane records.
-MainWindow calls it and converts to `VideoFrame` objects — no fps/time_map logic anywhere else.
-
-**Export CSV** (`export_csv(path)`) writes one row per (marker × video):
-`label, comment, t_master, video_path, frame_index, media_timestamp`
-Plain CSV for DLC/LightningPose retraining pipelines.
-
----
-
-
-## Run Commands
-
-```bash
-# Install
-conda run -n avialsync pip install -e .[dev]
-
-# Run the app
-conda run -n avialsync avialsync
-
-# Run with sample data
-conda run -n avialsync avialsync open tests/fixtures/sample_session/
-
-# Generate test fixtures (needs ffmpeg in PATH)
-conda run -n avialsync python tools/make_fixtures.py
-
-# Tests (offscreen)
-QT_QPA_PLATFORM=offscreen conda run -n avialsync pytest -x -q
-
-# Lint + format
-conda run -n avialsync ruff check --fix . && conda run -n avialsync ruff format .
-
-# Type check — run BOTH; strict mode applies to core/
-conda run -n avialsync mypy --strict src/avialsync/core
-conda run -n avialsync mypy src/avialsync
-
-# Performance benchmarks
-QT_QPA_PLATFORM=offscreen conda run -n avialsync pytest --benchmark-only
-
-# Release preflight, version commit, annotated tag, and push (tag workflow publishes)
-conda run -n avialsync python tools/prepare_release.py 0.1.0b1 --dry-run
-conda run -n avialsync python tools/prepare_release.py 0.1.0b1
-```
-
----
-
-## Shortcuts Reference (D-022)
-
-### Playback
-
-| Key | Action |
-|---|---|
-| `Space` | Play / Pause (via `transport.play_toggled`) |
-| `←` | Step back 1 frame (via `transport.frame_step_requested(-1)`) |
-| `→` | Step forward 1 frame (via `transport.frame_step_requested(+1)`) |
-| `,` | Step back 1 frame (alias for `←`) |
-| `.` | Step forward 1 frame (alias for `→`) |
-| `Shift+←` | Jump back 1 second |
-| `Shift+→` | Jump forward 1 second |
-| `J` | Shuttle reverse (starts reverse playback at `-1×` or steps rate up; D-250) |
-| `K` | Pause and reset shuttle direction to forward (via `transport.play_toggled(False)`) |
-| `L` | Shuttle forward (starts at `1×` or steps rate up; D-250) |
-| `Home` | Jump to start |
-| `End` | Jump to end |
-
-Time and plot-window editors protect Space while text is being entered. Enter accepts a valid value
-and returns focus to the containing playback surface, so the next Space immediately plays/pauses.
-
-### Marking & Pose Review
-
-| Key | Action |
-|---|---|
-| `[` | Set A/B loop in-point |
-| `I` | Set A/B loop in-point (alias for `[`) |
-| `]` | Set A/B loop out-point |
-| `O` | Set A/B loop out-point (alias for `]`) |
-| `M` | Add point marker at playhead |
-| `Shift+M` | Mark A–B range as a span annotation |
-| `Alt+←` / `Alt+→` | Seek to previous / next annotation marker |
-| `1`–`9` | Trigger configured ethogram point or start/stop bout annotation |
-| `Ctrl+[` / `Ctrl+]` | Seek to previous / next suspect pose frame (low confidence or jump spike) |
-
-### View
-
-| Key | Action |
-|---|---|
-| `Ctrl+0` | Reset plot zoom (single QAction authority) |
-| `+` | Plot zoom in |
-| `-` | Plot zoom out |
-| `Ctrl+T` | Cycle theme (System → Dark → Light) |
-| `F11` / platform FullScreen | Toggle pane fullscreen (`StandardKey.FullScreen`) |
-| `F1` | Shortcuts dialog (`StandardKey.HelpContents`) |
-| `?` | Shortcuts dialog (alias) |
-
-### File
-
-| Key | Action |
-|---|---|
-| `Ctrl+S` / `Cmd+S` | Save session (`StandardKey.Save`) |
-| `Ctrl+O` / `Cmd+O` | Open session (`StandardKey.Open`) |
-| `Ctrl+Shift+V` | Open Videos… |
-| `Ctrl+Shift+D` | Open Sensor/Ephys Data… |
-| `Ctrl+E` | Export Snapshot (single QAction authority) |
-| `Ctrl+Q` / `Cmd+Q` | Quit (`StandardKey.Quit`, `QuitRole`) |
-
-
----
-
-## Performance Budgets (engineering-certified where ★)
-
-★ budgets are asserted in `tests/benchmarks/test_bench_pyramid.py` via
-`benchmark.stats["mean"] <= budget` without any multiplier. Run them locally on the intended
-engineering machine. GitHub Actions verifies the representative multi-camera/multi-stream workload
-for correctness only; it is not a speed authority. Never add per-test multipliers (D-023, D-029).
-
-| Metric | Budget |
-|---|---|
-| Scrub response (3 cams, exact seek) | ≤ 250 ms |
-| Plot pan/zoom frame time ★ | ≤ 16 ms |
-| Full populated cursor update per tick ★ | ≤ 2 ms |
-| 3D pose sample (128 points) ★ | ≤ 2 ms |
-| Cached session open (3 cams + 4×50 kHz) | ≤ 3 s |
-| First CSV import 1 GB | ≤ 60 s |
-| Pyramid build 180 M samples ★ | ≤ 2.5 s (revised, D-024) |
-| Idle RAM, session loaded | ≤ 2.5 GB |
-| Any UI-thread callback | target ≤ 8 ms, hard ceiling 30 ms |
-
-The pyramid builder creates the 16× level from raw data, then derives 256× and
-4096× levels from the preceding min/max envelopes. This preserves exact envelopes
-while avoiding repeated full-resolution passes. Coarse gap masks OR-reduce raw gap
-evidence into parent buckets (`_aggregate_gap_mask`) so short raw gaps are never lost
-under decimation. The raw gap scan is chunked to avoid a large temporary
-timestamp-difference allocation.
+**Single authorities:**
+- `VideoGrid.frame_records_at(t_master)` computes per-pane records (`ethogram_bar.frames_at` / `MainWindow` converts to `VideoFrame` — no fps/time_map logic anywhere else).
+- `core/annotation_io.py::write_marker_rows` and `MARKER_COLUMNS` (`label, comment, t_master, video_path, frame_index, media_timestamp`) own CSV serialization and provenance for both `AnnotationStore.export_csv` and `ChangesExportWorker`.
 
 ### 8f. The pyramid query must fill the point budget, not merely fit under it
 Stored levels step by 16. Choosing the first level that fits undershoots by up to that factor: 1 M
@@ -2880,3 +2058,87 @@ user guide, the command palette and the File menu all say File → Preferences�
 `MenuRole.NoRole` for that reason and keeps `StandardKey.Preferences`. Quit and About keep
 `QuitRole` and `AboutRole` (D-022.3): those belong in the application menu whatever it is called,
 and `QuitRole` is a notarization requirement. Do not "restore" the role on the Preferences action.
+
+---
+
+## Run Commands
+
+Always prefix project commands with `conda run -n <env>` (`avialview` on this Windows checkout — verify per `AGENTS.md` §How to run things). See `AGENTS.md` for full setup, test, lint, type-check, and screenshot commands, plus release preflight:
+
+```bash
+conda run -n <env> python tools/prepare_release.py <version> --dry-run
+```
+
+---
+
+## Shortcuts Reference (D-022)
+
+### Playback
+
+| Key | Action |
+|---|---|
+| `Space` | Play / Pause (via `transport.play_toggled`) |
+| `←` | Step back 1 frame (via `transport.frame_step_requested(-1)`) |
+| `→` | Step forward 1 frame (via `transport.frame_step_requested(+1)`) |
+| `,` | Step back 1 frame (alias for `←`) |
+| `.` | Step forward 1 frame (alias for `→`) |
+| `Shift+←` | Jump back 1 second |
+| `Shift+→` | Jump forward 1 second |
+| `J` | Shuttle reverse (starts reverse playback at `-1×` or steps rate up; D-250) |
+| `K` | Pause and reset shuttle direction to forward (via `transport.play_toggled(False)`) |
+| `L` | Shuttle forward (starts at `1×` or steps rate up; D-250) |
+| `Home` | Jump to start |
+| `End` | Jump to end |
+
+Time and plot-window editors protect Space while text is being entered. Enter accepts a valid value
+and returns focus to the containing playback surface, so the next Space immediately plays/pauses.
+
+### Marking & Pose Review
+
+| Key | Action |
+|---|---|
+| `[` | Set A/B loop in-point |
+| `I` | Set A/B loop in-point (alias for `[`) |
+| `]` | Set A/B loop out-point |
+| `O` | Set A/B loop out-point (alias for `]`) |
+| `M` | Add point marker at playhead |
+| `Shift+M` | Mark A–B range as a span annotation |
+| `Alt+←` / `Alt+→` | Seek to previous / next annotation marker |
+| `1`–`9` | Trigger configured ethogram point or start/stop bout annotation |
+| `Ctrl+[` / `Ctrl+]` | Seek to previous / next suspect pose frame (low confidence or jump spike) |
+
+### View
+
+| Key | Action |
+|---|---|
+| `Ctrl+0` | Reset plot zoom (single QAction authority) |
+| `+` | Plot zoom in |
+| `-` | Plot zoom out |
+| `Ctrl+T` | Cycle theme (System → Dark → Light) |
+| `F11` / platform FullScreen | Toggle pane fullscreen (`StandardKey.FullScreen`) |
+| `F1` | Shortcuts dialog (`StandardKey.HelpContents`) |
+| `?` | Shortcuts dialog (alias) |
+
+### File
+
+| Key | Action |
+|---|---|
+| `Ctrl+S` / `Cmd+S` | Save session (`StandardKey.Save`) |
+| `Ctrl+O` / `Cmd+O` | Open session (`StandardKey.Open`) |
+| `Ctrl+Shift+V` | Open Videos… |
+| `Ctrl+Shift+D` | Open Sensor/Ephys Data… |
+| `Ctrl+E` | Export Snapshot (single QAction authority) |
+| `Ctrl+Q` / `Cmd+Q` | Quit (`StandardKey.Quit`, `QuitRole`) |
+
+---
+
+## Performance Budgets
+
+Authoritative performance budgets live in `BLUEPRINT.md` §Performance budgets and are asserted without per-test multipliers in `tests/benchmarks/` (`pytest --benchmark-only` on the target engineering machine; GitHub Actions runs correctness gates only, D-023, D-029).
+
+The pyramid builder creates the 16× level from raw data, then derives 256× and
+4096× levels from the preceding min/max envelopes. This preserves exact envelopes
+while avoiding repeated full-resolution passes. Coarse gap masks OR-reduce raw gap
+evidence into parent buckets (`_aggregate_gap_mask`) so short raw gaps are never lost
+under decimation. The raw gap scan is chunked to avoid a large temporary
+timestamp-difference allocation.

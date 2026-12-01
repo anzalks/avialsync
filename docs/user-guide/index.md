@@ -10,8 +10,8 @@
   Drag the vertical splitter handle to give either view more space.
 - **Plots** show sensor, electrode, and tracking values in a fixed oscilloscope-style time window.
   The trace grows from left to right and starts again at the left edge when the window completes.
-  Set **Time span** in `ms`, `s`, `min`, or `h`, then use the single slider to choose the shared
-  visible span. A smaller limit gives fine adjustment; a larger unit gives coarse adjustment.
+  Set **Time span** in `ms`, `s`, `min`, or `h` (scaling the spinbox step), or drag the logarithmic
+  slider to sweep the shared visible span across the timeline.
   Left-click a trace to move the shared playhead to that exact time across every view.
 - **Data Streams** shows when every loaded file is available. A coloured span means the source has
   data; an empty span means it does not. A session made of trials adds a **Trials** lane, and its
@@ -34,7 +34,8 @@
   next time.
 - **Open Files** at the top of the Sources page lists every way in, one button each: **Open
   Videos…**, **Open Sensor/Ephys Data…**, **Open NWB…**, **Open Imaging…**, **Open Session…**,
-  **Align recordings…**, and, set apart, **Reset Session**.
+  **Align recordings…**, and, set apart, **Reset Session** (with a **Hide** / **Show** toggle once
+  recordings are loaded so the source cards get the vertical room; clearing sources re-expands it).
 - **Tasks** opens from the status bar and lists what is loading, with a cancel where the work
   supports one.
 - The left panel is a dock: drag its title to the other side of the window, float it onto a
@@ -57,10 +58,9 @@
   many are waiting and Dismiss brings up the next, so nothing is lost by being second. Successes do
   not queue: importing three files leaves one line, not three to clear. Failures keep their
   technical detail behind **Show details**.
-- **Unsaved work from a previous run** is kept in a recovery snapshot and loaded by
-  **File → Recover Unsaved Work…**. Being told about it at launch instead is a preference
-  (**Preferences → Storage → Offer unsaved work at launch**, off by default): with it on, **Restore**
-  opens the work and **Dismiss** hides that version on later launches while keeping its safety copy.
+- **Unsaved work from a previous run** is always saved to a recovery snapshot and reachable via
+  **File → Recover Unsaved Work…** (optional launch-time offer under **Preferences → Storage**; see
+  [Nothing blocks you, and nothing is lost on quit](sessions-and-media.md#nothing-blocks-you-and-nothing-is-lost-on-quit)).
 - **A command that cannot run yet is greyed out, with the reason in its tooltip.** Nothing accepts
   a click and then tells you it could not act on it.
 
@@ -103,7 +103,7 @@ Three routes, in the order to try them — all covered field by field, with anno
   move with them as you type. A 2D overlay whose frame numbers fit its camera is timed by that
   camera's own frames instead: its fields are greyed out, and the tooltip names the camera to move.
 - **Align → Align recordings…** fits the mapping from TTL pulses or frame triggers. Choose reference and target
-  evidence, set the **TTL high threshold** (or tick **Use all samples as events** when the reference
+  evidence, set the **TTL high threshold** (or tick **Event timestamps** when the reference
   is already a list of event times), then leave **Alignment strategy** (under **More…**) on **Automatic** unless you
   have a specific reason to override what the evidence supports. **Exact index** is valid only when
   each recorded frame has a corresponding event, not merely when an exposure was requested. Choose
@@ -159,10 +159,13 @@ Covered in [Tutorial: flag frames and export](../tutorials/annotating-and-export
 ## Useful controls
 
 Controls sit with what they act on. Under the videos: **Flag Frame**, **Fix Tracker**, **Add 3D
-Marker**, **Show Original Tracking**, **Snapshot**, **Fit All Videos** and **Fullscreen**, all glyph buttons
-except **Show Original Tracking**; hover for the name and shortcut. One row
-under the plots holds the visible page readout, **Time span** and its slider, **Fit Y**, row density (Compact,
-Comfortable or Large), and **Reset Plots**. Data Streams has a **Hide** control above its lanes.
+Marker**, **Show Original Tracking**, **Snapshot**, **Fit All Videos** and **Fullscreen** — glyph
+buttons by default (except **Show Original Tracking**), with optional text beside them under
+**Preferences → Appearance → Show text labels on video toolbar**; hover for the name and shortcut.
+The strip under the plots (wrapping cleanly onto two rows on narrow panes) holds the visible page
+readout, **Time span** and its logarithmic slider, the plot display mode (**Stacked**, **Grouped**,
+**Overlaid**, or **Heatmap**), **Fit Y**, row density (Compact, Comfortable or Large), and **Reset
+Plots**. Data Streams has a **Hide** control above its lanes.
 Its lane labels shorten when space is tight; hover to read the full name. Compact density shows
 up to ten lanes at once, then scrolls vertically. **Preferences → Appearance** sets the Data
 Streams density and the visible-row limit for each density.
@@ -207,11 +210,11 @@ Streams areas stay small. The layout you had comes back when the first recording
 - **Fit All Videos** (**View → Fit All Videos**, `Ctrl+Shift+0`) sets every camera back to its
   whole frame: zoom 1.00×, no pan. Each camera's own reset button does the same for one camera.
   **Fit Y** under the plots is different: it fits the plots' vertical range.
-- Set **Time span** and choose `ms`, `s`, `min`, or `h`, then drag the slider in the same row. The
-  slider is linear within that limit and controls every row; rows do not have separate
-  scroll or zoom controls. The number updates immediately, plot refreshes are capped at the display
-  cadence while dragging, and the final value renders on release, so rapid adjustment does not
-  queue redraws.
+- Set **Time span** in `ms`, `s`, `min`, or `h` (scaling the spinbox value and step), or drag the
+  logarithmic slider in the same strip across the loaded timeline. It controls every row; rows do
+  not have separate scroll or zoom controls. The number updates immediately, plot refreshes are
+  capped at the display cadence while dragging, and the final value renders on release, so rapid
+  adjustment does not queue redraws.
 - Select the small **×** beside a plot to hide it. This unchecks the same channel in the left panel.
 - Unchecking a video or plot keeps it loaded but hidden through window resizing, grid changes, and
   fullscreen toggles. Hidden videos are paused until shown again, then resynchronize automatically.
@@ -759,14 +762,6 @@ Every bold (primary) button is reachable with Tab, and Up and Down move between 
 
 ## Appearance and font size
 
-Use **View → Theme** to choose System, Dark, or Light, and **View → Font Size** to select System,
-Small, Medium, Large, or Extra large. System follows your desktop, including a change made while AvialSync is
-running, and returning to System from Dark or Light gives the appearance back to your desktop.
-
-A switch reaches the plots — background, axis lines, tick numbers, axis titles and playhead — the
-3D pose view, the pane boundaries you drag, and the controls the operating system draws, such as
-scroll bars and drop-down lists.
-
-These choices change colours, accent, and text presentation only. They do
-not reset or reinterpret your shared time, seek bar, plot navigation, playback, layout, or loaded
-data. A larger font may naturally reflow labels to remain readable.
+Choose **View → Theme** (System, Dark, or Light) and **View → Font Size** (System, Small, Medium,
+Large, or Extra large) to change colours and text scaling without disturbing your shared time, plot
+navigation, playback, or layout; see [Appearance](sessions-and-media.md#appearance) for details.

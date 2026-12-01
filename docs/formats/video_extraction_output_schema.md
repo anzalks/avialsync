@@ -156,11 +156,10 @@ ROI labels are user-entered and not guaranteed unique within a camera — fall b
 to `roi_ids[i]`, which is stable and unique by construction, on collision.
 
 > **AvialSync note.** The schema suggests a `"{roi_label}/{column}"` channel id.
-> AvialSync uses `"{roi}_{column}"` instead: a channel name becomes a cache
-> filename verbatim (`PyramidBuilder` writes `cache_dir / f"{channel_id}_t.npy"`
-> with no sanitisation), so a slash would be a path separator on POSIX and is
-> illegal on Windows. Two metrics in one file can also share a column name
-> (`motion_index` and `flow_kinematics` both emit `MI`), so the metric is
+> `AOLVideoExtractionLoader` emits `"{roi}_{column}"` (via `_safe_label`) so channel ids stay
+> portable across exports and scripts; `core/channel_store.py::safe_channel_stem()` also
+> percent-encodes `/` and Windows-reserved characters at the cache layer. Two metrics in one file
+> can share a column name (`motion_index` and `flow_kinematics` both emit `MI`), so the metric is
 > inserted before falling back to the ROI id. See D-081.
 
 ### `flow_kinematics` columns

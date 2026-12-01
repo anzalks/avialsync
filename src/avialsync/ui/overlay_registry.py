@@ -245,7 +245,7 @@ OVERLAY_LAYERS: tuple[OverlayLayer, ...] = (
         default_visible=True,
         locked=True,
         per_camera=False,
-        description="Always identifies the source frame inside each stimulus-grid tile.",
+        description="Always identifies each camera's source frame in composed figure snapshots.",
     ),
 )
 

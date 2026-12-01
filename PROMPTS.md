@@ -20,8 +20,8 @@ You are working on AvialSync. Before doing anything:
    conflicts with AGENTS.md, in which case stop and report the conflict.
 Hard rules recap: core/ never imports PySide6; UI thread never blocks; all plotting via the
 pyramid; PyAV only for video (D-075 — never libmpv/QtMultimedia/OpenCV); pip must need no OS-level
-install; prefer LGPL deps and escalate GPL binaries to DECISIONS.md; tests ship with code; never
-weaken failing tests.
+install; AGPL-3.0-or-later compatible deps only (GPL fine per D-076; PySide6 LGPL, never PyQt);
+tests ship with code; never weaken failing tests.
 For CI, playback, or packaging work, distinguish hosted-runner correctness from local performance
 certification and release validation. Preserve exact-frame evidence; do not hide a platform or
 lifecycle failure with sleeps, skips, a native CI display override, or a weaker assertion.
@@ -30,22 +30,9 @@ Work in small increments and run `pytest -x -q` + `ruff check .` after each incr
 
 ## Phase prompts
 
-Open work: window composition (Stage A merged into `main`). Run one slice per session,
-in the order given in `WINDOW_COMPOSITION_PLAN.md`. (Translation is parked; its plan is in
-`archive/plans/` and is not to be worked from.)
-
-### Window composition slice (A1–A10, B1–B4)
-
-```
-Task: WINDOW_COMPOSITION_PLAN.md slice <A#/B#>. Behaviour, connections, job ownership, undo
-and shutdown order must be identical. Stage A follows D-066 exactly (delegators stay; moved code
-calls window methods). Stage B requires D-next-e recorded in DECISIONS.md; if it is not, stop.
-Lower the controller boundary baselines in the same commit. Retarget tests only to the new
-owner of the same behaviour, with unchanged assertions, and name each retarget in the commit.
-```
-
-Phase 9's prompts were removed when it shipped; they are in git history, and its plan is
-`archive/plans/INTERFACE_DESIGN_PLAN.md`.
+No phase is currently open. Completed and parked plans (`WINDOW_COMPOSITION_PLAN.md` Stage B
+awaiting `D-next-e`, and `TRANSLATIONS_PLAN.md` slices T2–T8) live in `archive/plans/` as record
+only and are not to be worked from unless explicitly scheduled by the user.
 
 ## Debugging prompt template (any phase)
 
