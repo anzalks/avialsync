@@ -237,6 +237,8 @@ def test_the_shipped_dialogs_name_their_controls(window: MainWindow, qtbot) -> N
     from avialsync.ui.command_palette import CommandPalette
     from avialsync.ui.custom_marker_dialogs import CalibrationSourceDialog, _MarkerNameDialog
     from avialsync.ui.preferences_dialog import PreferencesDialog
+    from avialsync.ui.prop_tracking_dialog import PropDialogEntry, PropTrackingDialog
+    from avialsync.ui.reprojection_markers_dialog import CameraViewSpec, ReprojectionMarkersDialog
     from avialsync.ui.shortcuts_dialog import ShortcutsDialog
     from avialsync.ui.wheel_dialogs import _WheelSetupDialog
 
@@ -251,6 +253,15 @@ def test_the_shipped_dialogs_name_their_controls(window: MainWindow, qtbot) -> N
         _MarkerNameDialog((), "", window),
         CalibrationSourceDialog("/rec/pose-3d", window),
         _WheelSetupDialog((), None, [("enc.txt", "encoder_angle", "encoder_angle")], window),
+        ReprojectionMarkersDialog(["head"], [CameraViewSpec("cam1.mp4", "cam1")], {}, window),
+        PropTrackingDialog(
+            [
+                PropDialogEntry("wheel", "Wheel", (), (("3d", "3D CSV"),), ()),
+                PropDialogEntry("belt", "Belt", (), (("3d", "3D CSV"),), ()),
+            ],
+            {},
+            window,
+        ),
     ):
         qtbot.addWidget(dialog)
         dialog.show()

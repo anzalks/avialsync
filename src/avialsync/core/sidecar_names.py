@@ -24,15 +24,18 @@ def flat_name(source: Path | str) -> str:
 
 
 def on_disk(source: Path | str) -> Path:
-    """Where a source's sidecars are named from: itself, or for a name inside a file, beside it.
+    """Where a source's sidecars are named from: itself, or beside its container file.
 
-    A joined stream is named inside its first file (``a.avi/joined_parts``,
-    D-219), which no folder holds; its sidecars sit beside that file instead,
-    named after both: ``a_avi_joined_parts``.
+    Joined streams (``a.avi/joined_parts``, D-219) and multi-segment container
+    entries (``trial.nwb/acquisition/FaceCam``) name paths inside a file on
+    disk; walking :attr:`~pathlib.Path.parents` places sidecars beside that
+    file with every inner segment flattened onto the stem.
     """
     path = Path(source)
-    if path.parent.is_file():
-        return path.parent.with_name(f"{flat_name(path.parent)}_{path.name}")
+    for ancestor in path.parents:
+        if ancestor.is_file():
+            suffix = "_".join(part.replace(".", "_") for part in path.relative_to(ancestor).parts)
+            return ancestor.with_name(f"{flat_name(ancestor)}_{suffix}")
     return path
 
 

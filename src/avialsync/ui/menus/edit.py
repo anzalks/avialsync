@@ -25,7 +25,9 @@ Register = Callable[[QAction, str], QAction]
 
 def build_edit_menu(window: MainWindow, menu: QMenuBar, _reg: Register) -> QMenu:
     """Create undo and editing actions from live commands."""
-    window._edit_menu = menu.addMenu(tr("Edit"))
+    window._edit_menu = QMenu(tr("Edit"), menu)
+    menu.addMenu(window._edit_menu)
+    window.__dict__.setdefault("_menus", []).append(window._edit_menu)
     window._undo_actions = install_edit_menu(window, window._edit_menu)
     _reg(window._undo_actions.undo_action, "Edit")
     _reg(window._undo_actions.redo_action, "Edit")
@@ -52,6 +54,15 @@ def _edit_tracking(window: MainWindow, edit_menu: QMenu, _reg: Register) -> None
     window._act_fix_tracker.toggled.connect(window._toggle_point_edit_mode)
     _reg(window._act_fix_tracker, "Edit")
     window.view_toolbar.install_fix_tracker_action(window._act_fix_tracker)
+    window._require(
+        window._act_fix_tracker,
+        lambda: (
+            window._act_fix_tracker.isChecked()
+            or bool(identity_view.pose_sources(window))
+            or any(bool(sources) for sources in window._overlay_sources.values())
+        ),
+        tr("Import 2D tracking before dragging tracked points into place."),
+    )
 
     # Fix Identities: the other half of the same job. Fix Tracker moves a
     # coordinate the model got wrong; this fixes a *label* it got wrong,

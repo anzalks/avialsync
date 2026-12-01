@@ -27,6 +27,7 @@ __all__ = [
     "EXACT_MAPPING_DIR_SUFFIX",
     "ImagingEntry",
     "MarkerEntry",
+    "SESSION_SCHEMA_VERSION",
     "SensorEntry",
     "SessionState",
     "SyncProvenance",
@@ -34,6 +35,8 @@ __all__ = [
     "VideoEntry",
     "exact_mapping_dir",
 ]
+
+SESSION_SCHEMA_VERSION = 15
 
 
 @dataclasses.dataclass
@@ -229,7 +232,7 @@ class SessionState:
             for m in self.markers
         ]
         return {
-            "version": 15,
+            "version": SESSION_SCHEMA_VERSION,
             "videos": [dataclasses.asdict(v) for v in self.videos],
             "imaging": [dataclasses.asdict(v) for v in self.imaging],
             "sensors": [dataclasses.asdict(s) for s in self.sensors],
@@ -274,7 +277,7 @@ class SessionState:
         renders exactly as it did before the bump.
         """
         version = data.get("version", 1)
-        if version not in range(1, 16):
+        if version not in range(1, SESSION_SCHEMA_VERSION + 1):
             raise ValueError(f"Unsupported session file version: {version}")
         raw_mode = data.get("plot_view_mode", "stacked")
         mode = (
@@ -285,26 +288,6 @@ class SessionState:
             for item in (data.get("pinned_channels") or [])
             if isinstance(item, dict) and item.get("channel")
         ]
-        raw_reproj = data.get("reprojection_markers")
-        reproj_markers = (
-            {
-                str(video): [str(name) for name in names if str(name)]
-                for video, names in raw_reproj.items()
-                if video and isinstance(names, (list, tuple))
-            }
-            if isinstance(raw_reproj, dict)
-            else {}
-        )
-        raw_prop_tracking = data.get("prop_tracking")
-        prop_tracking = (
-            {
-                str(name): dict(cfg)
-                for name, cfg in raw_prop_tracking.items()
-                if name and isinstance(cfg, dict)
-            }
-            if isinstance(raw_prop_tracking, dict)
-            else {}
-        )
         return cls(
             videos=parse_video_entries(data, VideoEntry),
             imaging=parse_imaging_entries(data, ImagingEntry),
@@ -325,8 +308,8 @@ class SessionState:
             view_3d=dict(data.get("view_3d") or {}),
             plot_view_mode=mode,
             pinned_channels=pinned,
-            reprojection_markers=reproj_markers,
-            prop_tracking=prop_tracking,
+            reprojection_markers=_parse_reprojection_markers(data.get("reprojection_markers")),
+            prop_tracking=_parse_prop_tracking(data.get("prop_tracking")),
         )
 
     def save(self, path: Path) -> None:
@@ -347,6 +330,22 @@ class SessionState:
             state.sync_provenance[index].exact_master = prepared.master
             state.sync_provenance[index].exact_source = prepared.source
         return state
+
+
+def _parse_reprojection_markers(raw: object) -> dict[str, list[str]]:
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        str(video): [str(name) for name in names if str(name)]
+        for video, names in raw.items()
+        if video and isinstance(names, (list, tuple))
+    }
+
+
+def _parse_prop_tracking(raw: object) -> dict[str, dict[str, Any]]:
+    if not isinstance(raw, dict):
+        return {}
+    return {str(name): dict(cfg) for name, cfg in raw.items() if name and isinstance(cfg, dict)}
 
 
 def _encode_sync_provenance(item: SyncProvenance) -> dict[str, Any]:

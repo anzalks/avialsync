@@ -116,8 +116,12 @@ class ReprojectionMarkersDialog(QDialog):
         apply_btn = buttons.button(QDialogButtonBox.StandardButton.Ok)
         apply_btn.setText(tr("Apply"))
         apply_btn.setAccessibleName(tr("Apply reprojection marker selection"))
+        apply_btn.setAccessibleDescription(tr("Save per-camera 3D reprojection marker selections"))
         cancel_btn = buttons.button(QDialogButtonBox.StandardButton.Cancel)
         cancel_btn.setAccessibleName(tr("Cancel reprojection marker changes"))
+        cancel_btn.setAccessibleDescription(
+            tr("Close without changing reprojection marker selections")
+        )
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         footer.addWidget(buttons)
@@ -327,6 +331,10 @@ def _present_picker(window: MainWindow, *, parent: QWidget | None = None) -> boo
 
     before = window.reprojection_selection.snapshot()
     after = window.reprojection_selection.build_snapshot(dialog.selected_by_video(), markers)
+    calibrated_set = set(cameras)
+    for cam, names in before.items():
+        if cam not in calibrated_set:
+            after[cam] = names
     if after == before:
         return False
     window.document.execute(

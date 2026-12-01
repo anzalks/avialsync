@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from PySide6.QtGui import QAction
+from PySide6.QtWidgets import QMenu
 
 from avialsync.ui.menus.align import build_align_menu
 from avialsync.ui.menus.edit import build_edit_menu
@@ -21,6 +22,8 @@ def build_menus(window: MainWindow) -> None:
     window._all_actions.clear()
     window._letter_shortcuts.clear()
     window._action_preconditions.clear()
+    menus: list[QMenu] = []
+    window.__dict__["_menus"] = menus
 
     def register(action: QAction, category: str) -> QAction:
         """Tag one live action for shortcuts, palette, and enablement."""
@@ -36,6 +39,10 @@ def build_menus(window: MainWindow) -> None:
     view_menu = build_view_menu(window, menu, register)
     help_menu = build_help_menu(window, menu, register)
 
+    all_menus = (file_menu, edit_menu, align_menu, view_menu, help_menu, *menu.findChildren(QMenu))
+    for retained in all_menus:
+        if retained not in menus:
+            menus.append(retained)
     for opened in (file_menu, edit_menu, align_menu, view_menu, help_menu):
         opened.aboutToShow.connect(window._refresh_action_availability)
     window._refresh_action_availability()

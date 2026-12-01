@@ -21,8 +21,6 @@ from __future__ import annotations
 
 import dataclasses
 
-from avialsync.ui.i18n import tr
-
 __all__ = [
     "OverlayLayer",
     "OVERLAY_LAYERS",
@@ -177,10 +175,10 @@ OVERLAY_LAYERS: tuple[OverlayLayer, ...] = (
     ),
     OverlayLayer(
         overlay_id="tracking.reprojection_skeleton",
-        label=tr("3D reprojection skeleton"),
+        label="3D reprojection skeleton",
         group="Tracking",
         default_visible=False,
-        description=tr("Limb lines connecting 3D points projected back onto each camera view."),
+        description="Limb lines connecting 3D points projected back onto each camera view.",
     ),
     OverlayLayer(
         overlay_id="tracking.edit_handles",
@@ -196,11 +194,11 @@ OVERLAY_LAYERS: tuple[OverlayLayer, ...] = (
     ),
     OverlayLayer(
         overlay_id="tracking.3d_point_labels",
-        label=tr("3D body-part names"),
-        group=tr("3D view"),
+        label="3D body-part names",
+        group="3D view",
         default_visible=True,
         per_camera=False,
-        description=tr("Body-part names beside tracked points in the 3D view and its snapshots."),
+        description="Body-part names beside tracked points in the 3D view and its snapshots.",
     ),
     OverlayLayer(
         overlay_id="camera.name",
@@ -242,12 +240,12 @@ OVERLAY_LAYERS: tuple[OverlayLayer, ...] = (
     ),
     OverlayLayer(
         overlay_id="export.frame_number",
-        label=tr("Export frame number"),
-        group=tr("Export"),
+        label="Export frame number",
+        group="Export",
         default_visible=True,
         locked=True,
         per_camera=False,
-        description=tr("Always identifies the source frame inside each stimulus-grid tile."),
+        description="Always identifies the source frame inside each stimulus-grid tile.",
     ),
 )
 

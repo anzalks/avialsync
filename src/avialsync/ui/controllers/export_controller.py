@@ -8,6 +8,7 @@ so raw worker diagnostics stay behind "Show details".
 
 from __future__ import annotations
 
+import importlib.util
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -34,6 +35,7 @@ from avialsync.ui.snapshot_capture import capture_figure, capture_pane_figure
 
 if TYPE_CHECKING:
     from avialsync.ui.main_window import MainWindow
+    from avialsync.ui.stimulus_grid_dialog import StimulusGridDialog
 
 logger = logging.getLogger(__name__)
 
@@ -156,11 +158,8 @@ def start_snapshot_export(window: MainWindow, figure: SnapshotFigure, path: Path
         worker.finished.connect(window._on_snapshot_finished)
         worker.error.connect(window._on_snapshot_error)
 
-    window._run_job(
-        worker,
-        label=tr("Exporting snapshot {name}").format(name=path.name),
-        configure=_wire,
-    )
+    label = tr("Exporting snapshot {name}").format(name=path.name)
+    window._run_job(worker, label=label, configure=_wire)
 
 
 def on_snapshot_finished(window: MainWindow, path: str) -> None:
@@ -176,27 +175,37 @@ def on_snapshot_error(window: MainWindow, error: str) -> None:
 # ── Data slice ───────────────────────────────────────────────────────
 
 
+def parquet_available() -> bool:
+    """Return whether pyarrow is installed for Parquet slice export."""
+    try:
+        return importlib.util.find_spec("pyarrow") is not None
+    except (ImportError, ValueError):
+        return False
+
+
 def export_data_slice(window: MainWindow) -> None:
     if not window.plot_pane.channels:
         window.notifications.show_warning(tr("Load sensor data before exporting a data slice."))
         return
-
-    # Use A/B loop region if set, else full bounds
     t0, t1 = window.clock.state.bounds
     if window.player._ab_in is not None and window.player._ab_out is not None:
         t0 = min(window.player._ab_in, window.player._ab_out)
         t1 = max(window.player._ab_in, window.player._ab_out)
-
+    has_parquet = parquet_available()
+    file_filter = (
+        tr("CSV files (*.csv);;Parquet files (*.parquet)")
+        if has_parquet
+        else tr("CSV files (*.csv)")
+    )
     path = choose_file(
-        window,
-        "data-slice",
-        tr("Export Data Slice"),
-        Path("data_export.csv"),
-        tr("CSV files (*.csv);;Parquet files (*.parquet)"),
+        window, "data-slice", tr("Export Data Slice"), Path("data_export.csv"), file_filter
     )
     if not path:
         return
-
+    if path.suffix.lower() == ".parquet" and not has_parquet:
+        err = ExportError(tr("Parquet export requires pyarrow; choose a .csv filename instead."))
+        window.report_failure(err, doing=tr("The data slice could not be written"))
+        return
     window._start_data_export(t0, t1, path)
 
 
@@ -343,19 +352,22 @@ def on_video_clip_error(window: MainWindow, error: str) -> None:
 
 def _run_stimulus_dialog_worker(
     window: MainWindow,
-    dialog: object,
+    dialog: StimulusGridDialog,
     worker: StimulusEventScanWorker | StimulusTimelineWorker,
 ) -> None:
-    if isinstance(worker, StimulusTimelineWorker):
-        worker.finished.connect(dialog.set_preview)  # type: ignore[attr-defined]
-        worker.error.connect(dialog.set_preview_error)  # type: ignore[attr-defined]
-        label = tr("Preparing stimulus timeline")
-    else:
-        worker.finished.connect(dialog.set_events)  # type: ignore[attr-defined]
-        worker.error.connect(dialog.set_scan_error)  # type: ignore[attr-defined]
-        worker.cancelled.connect(dialog.set_scan_cancelled)  # type: ignore[attr-defined]
-        label = tr("Finding stimulus events")
-    window._run_job(worker, label=label)
+    is_timeline = isinstance(worker, StimulusTimelineWorker)
+    label = tr("Preparing stimulus timeline") if is_timeline else tr("Finding stimulus events")
+
+    def _wire(_thread: QThread) -> None:
+        if isinstance(worker, StimulusTimelineWorker):
+            worker.finished.connect(dialog.set_preview)
+            worker.error.connect(dialog.set_preview_error)
+        else:
+            worker.finished.connect(dialog.set_events)
+            worker.error.connect(dialog.set_scan_error)
+            worker.cancelled.connect(dialog.set_scan_cancelled)
+
+    window._run_job(worker, label=label, configure=_wire)
 
 
 def export_stimulus_grid(window: MainWindow) -> None:

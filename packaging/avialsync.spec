@@ -65,6 +65,7 @@ a = Analysis(
     datas=[
         (str(project_root / "src" / "avialsync" / "resources" / "avialsync.png"), "avialsync/resources"),
         (str(project_root / "CITATION.cff"), "avialsync/resources"),
+        (str(project_root / "LICENSE"), "."),
     ]
     + extra_datas
     + license_datas("h5py")

@@ -40,7 +40,9 @@ def build_align_menu(window: MainWindow, menu: QMenuBar, _reg: Register) -> QMen
     # Promoted out of File. Alignment is not a file operation -- it is the
     # reason this application exists, and it sat between Open Sensor Data
     # and Save Session.
-    window._align_menu = menu.addMenu(tr("Align"))
+    window._align_menu = QMenu(tr("Align"), menu)
+    menu.addMenu(window._align_menu)
+    window.__dict__.setdefault("_menus", []).append(window._align_menu)
 
     window._act_synchronize = window._align_menu.addAction(tr("Align recordings…"))
     act = window._act_synchronize

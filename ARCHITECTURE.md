@@ -27,7 +27,7 @@ avialsync/                          # repo root = GitHub repo `avialsync`
 │
 ├── src/avialsync/                  # the installable package (src layout — import avialsync)
 │   ├── __init__.py                   # __version__ single source (read by pyproject)
-│   ├── __main__.py                   # CLI: `avialsync` / `avialsync demo` / `avialsync open <path>` / `avialsync plugin-check`
+│   ├── __main__.py                   # CLI: `avialsync [--version]` / `demo` / `open <path>` / `plugin-check`
 │   ├── demo.py                       # in-process PyAV sample-session generator (`avialsync demo`)
 │   ├── core/                         # HEADLESS — must never import PySide6 (test-enforced)
 │   │   ├── timeline.py               # MasterClock, TimeMap(offset, drift), PlaybackState
@@ -37,7 +37,7 @@ avialsync/                          # repo root = GitHub repo `avialsync`
 │   │   ├── cache.py                  # per-user cache entries, content-hash key (D-008), atomic writes (D-160)
 │   │   ├── cache_store.py            # find/remove cache entries; deletes only what carries our record (D-160)
 │   │   ├── sidecar_names.py          # sidecar naming beside a source: `pose.csv` -> `pose_csv_avialfix.csv`
-│   │   ├── registry.py               # plugin scan: `~/.avialsync/plugins/` + bundled examples/ and sys._MEIPASS
+│   │   ├── registry.py               # plugin discovery: entry points + `~/.avialsync/plugins/` drop-ins
 │   │   ├── inspection.py             # ImportReport, IntegrityFlags, SourceInspection — headless dataclasses (D-020)
 │   │   ├── sync.py                   # SyncEvent, match evidence, affine fit/provenance dataclasses (D-026)
 │   │   ├── channel_reader.py         # MappedChannelReader (master-clock view) + ChannelKey identity (D-045)
@@ -181,8 +181,8 @@ avialsync/                          # repo root = GitHub repo `avialsync`
 │
 ├── examples/
 │   ├── data/                         # user-provided sample footage and sensor/tracking data for manual testing
-│   └── plugins/                      # bundled plugins loaded via sys._MEIPASS on compiled builds;
-│                                     #   template for custom drop-in plugin authors (Phase 5)
+│   ├── plugins/                      # installable `avialsync-plugin-example` entry-point package template
+│   └── plugin_tutorials/             # single-file `~/.avialsync/plugins/` drop-in plugin example
 │
 ├── docs/                             # Sphinx + MyST + Furo site → Read the Docs (`.readthedocs.yaml`)
 │   ├── conf.py  index.rst

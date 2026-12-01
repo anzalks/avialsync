@@ -38,8 +38,11 @@ from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractSlider,
+    QAbstractSpinBox,
     QComboBox,
     QDialog,
+    QFormLayout,
+    QLabel,
     QLineEdit,
     QScrollBar,
     QWidget,
@@ -75,26 +78,50 @@ GLYPH_NAMES: dict[str, str] = {
 }
 
 #: Widget types a keyboard or screen-reader user has to operate.
-INTERACTIVE = (QAbstractButton, QAbstractSlider, QComboBox, QLineEdit)
+INTERACTIVE = (QAbstractButton, QAbstractSlider, QAbstractSpinBox, QComboBox, QLineEdit)
 
 
 def _is_qt_internal(widget: QWidget) -> bool:
     """Whether *widget* is a private child Qt built inside another control.
 
-    A QSpinBox contains its own QLineEdit named ``qt_spinbox_lineedit``. Naming
-    it would make a screen reader announce the same control twice, once
-    meaninglessly: the spin box is what the user operates and what carries the
-    name.
+    A QSpinBox contains its own QLineEdit named ``qt_spinbox_lineedit``, and a
+    clearable QLineEdit builds ``_q_qlineeditclearbutton``. Naming them would
+    make a screen reader announce internal subcontrols alongside the control
+    the user actually operates.
     """
-    return widget.objectName().startswith("qt_")
+    return widget.objectName().startswith(("qt_", "_q_"))
+
+
+def _associated_label_text(widget: QWidget) -> str:
+    """Return text from an enclosing QFormLayout row label or buddy QLabel."""
+    parent = widget.parentWidget()
+    if parent is None:
+        return ""
+    forms: list[QFormLayout] = []
+    direct = parent.layout()
+    if isinstance(direct, QFormLayout):
+        forms.append(direct)
+    forms.extend(f for f in parent.findChildren(QFormLayout) if f not in forms)
+    for form in forms:
+        label = form.labelForField(widget)
+        if isinstance(label, QLabel):
+            cleaned = label.text().replace("&", "").rstrip(":").strip()
+            if cleaned:
+                return cleaned
+    for label in parent.findChildren(QLabel):
+        if label.buddy() is widget:
+            cleaned = label.text().replace("&", "").rstrip(":").strip()
+            if cleaned:
+                return cleaned
+    return ""
 
 
 def derive_name(widget: QWidget) -> str:
     """A usable accessible name for *widget*, or "" if nothing can be derived.
 
     Order matters: an explicit name beats a glyph translation, which beats the
-    visible text, which beats a tooltip. Each step is more specific than the
-    one after it.
+    visible text, which beats an associated form/buddy label, which beats a
+    tooltip. Each step is more specific than the one after it.
     """
     existing = widget.accessibleName()
     if existing:
@@ -120,6 +147,10 @@ def derive_name(widget: QWidget) -> str:
         if widget.orientation() == Qt.Orientation.Vertical:
             return "Scroll vertically"
         return "Scroll horizontally"
+
+    associated = _associated_label_text(widget)
+    if associated:
+        return associated
 
     tooltip = widget.toolTip().strip()
     if tooltip:

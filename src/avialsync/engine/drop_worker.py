@@ -17,6 +17,7 @@ from PySide6.QtCore import QObject, Signal, Slot
 
 from avialsync.core.prop_tracking_export import is_prop_tracking_csv_path
 from avialsync.core.registry import LoaderRegistry, is_own_sidecar
+from avialsync.core.reprojected_pose_export import is_reprojected_pose_path
 from avialsync.core.source import SessionItem, SessionLayout, SessionSource, TimeSeriesSource
 
 logger = logging.getLogger(__name__)
@@ -125,7 +126,11 @@ class DropScanWorker(QObject):
             for child in path.iterdir():
                 if child.name.startswith("."):
                     continue
-                if is_own_sidecar(child) or is_prop_tracking_csv_path(child):
+                if (
+                    is_own_sidecar(child)
+                    or is_prop_tracking_csv_path(child)
+                    or is_reprojected_pose_path(child)
+                ):
                     # Also ours: a corrections file is a CSV, so without this a
                     # folder the user has corrected offers to import the
                     # corrections back as a data source beside the pose file

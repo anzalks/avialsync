@@ -278,13 +278,7 @@ def draw_motion_trails(
         gaps = np.asarray(gx[start_idx:end_idx], dtype=bool) | np.asarray(
             gy[start_idx:end_idx], dtype=bool
         )
-        valid = (
-            (~gaps)
-            & np.isfinite(xs[:-1])
-            & np.isfinite(ys[:-1])
-            & np.isfinite(xs[1:])
-            & np.isfinite(ys[1:])
-        )
+        valid = (~gaps) & np.isfinite(xs[:-1] + ys[:-1] + xs[1:] + ys[1:])
         if not np.any(valid):
             continue
         base_color = QColor(*pt.color)
@@ -295,12 +289,9 @@ def draw_motion_trails(
             seg_color = QColor(base_color)
             seg_color.setAlpha(int(35 + 175 * frac))
             painter.setPen(QPen(seg_color, 1.0 + 1.4 * frac, Qt.PenStyle.SolidLine))
-            painter.drawLine(
-                QPointF(offset_x + float(xs[idx]) * scale, offset_y + float(ys[idx]) * scale),
-                QPointF(
-                    offset_x + float(xs[idx + 1]) * scale, offset_y + float(ys[idx + 1]) * scale
-                ),
-            )
+            x0, y0 = offset_x + float(xs[idx]) * scale, offset_y + float(ys[idx]) * scale
+            x1, y1 = offset_x + float(xs[idx + 1]) * scale, offset_y + float(ys[idx + 1]) * scale
+            painter.drawLine(QPointF(x0, y0), QPointF(x1, y1))
     painter.restore()
 
 
@@ -360,6 +351,36 @@ def draw_epipolar_guides(
     painter.restore()
 
 
+def _loupe_target_rect(
+    cursor_wx: float,
+    widget_width: int,
+    widget_height: int,
+    top_left_y: int,
+    chrome: Sequence[QRectF],
+) -> tuple[int, int, QRectF]:
+    """Place the magnifier inset in the opposite top corner clear of pane chrome."""
+    margin = 10
+    on_left = cursor_wx > widget_width * 0.5
+    left = margin if on_left else max(margin, widget_width - _LOUPE_SIZE - margin)
+    right = left + _LOUPE_SIZE
+    top = max(34, top_left_y) if on_left else 34
+    column_chrome = sorted(
+        (r for r in chrome if r.isValid() and r.right() > left and r.left() < right),
+        key=lambda r: r.top(),
+    )
+    for rect in column_chrome:
+        if rect.bottom() <= top:
+            continue
+        if rect.top() >= top + _LOUPE_SIZE or rect.top() >= widget_height * 0.5:
+            break
+        candidate = int(np.ceil(rect.bottom())) + 4
+        if candidate + _LOUPE_SIZE + margin <= widget_height:
+            top = candidate
+    if top + _LOUPE_SIZE + margin > widget_height:
+        top = max(margin, widget_height - _LOUPE_SIZE - margin)
+    return left, top, QRectF(left, top, _LOUPE_SIZE, _LOUPE_SIZE)
+
+
 def draw_magnifier_loupe(
     painter: QPainter,
     image: QImage | None,
@@ -371,21 +392,15 @@ def draw_magnifier_loupe(
     offset_y: float,
     *,
     top_left_y: int = 34,
+    chrome: Sequence[QRectF] = (),
 ) -> None:
     """Paint a 5x corner magnifier inset around *video_xy* during precision edits."""
     if image is None or image.isNull() or widget_width < 180 or widget_height < 180:
         return
     vx, vy = video_xy
-    cursor_wx = offset_x + vx * scale
-    # Place inset in top-right unless the cursor is already in the right half, in
-    # which case place it in top-left (below the header readout and any legend).
-    margin = 10
-    on_left = cursor_wx > widget_width * 0.5
-    top = max(34, top_left_y) if on_left else 34
-    if top + _LOUPE_SIZE + margin > widget_height:
-        top = max(margin, widget_height - _LOUPE_SIZE - margin)
-    left = margin if on_left else max(margin, widget_width - _LOUPE_SIZE - margin)
-    target = QRectF(left, top, _LOUPE_SIZE, _LOUPE_SIZE)
+    left, top, target = _loupe_target_rect(
+        offset_x + vx * scale, widget_width, widget_height, top_left_y, chrome
+    )
 
     half_patch = (_LOUPE_SIZE / _LOUPE_ZOOM) * 0.5
     ix0 = max(0, int(round(vx - half_patch)))
@@ -471,6 +486,38 @@ class LegendLayout:
     row_height: int
 
 
+def _legend_font(base_font: QFont) -> QFont:
+    """Scale *base_font* slightly down for compact video-overlay legends."""
+    font = QFont(base_font)
+    if font.pointSizeF() > 0:
+        font.setPointSizeF(max(7.5, font.pointSizeF() * 0.9))
+    elif font.pixelSize() > 0:
+        font.setPixelSize(max(10, round(font.pixelSize() * 0.9)))
+    return font
+
+
+def _fit_legend_column(
+    col_left: int,
+    width: int,
+    height: int,
+    widget_height: int,
+    margin: int,
+    chrome: Sequence[QRectF],
+) -> int | None:
+    """Return a non-overlapping top y in `[col_left, col_left + width]`, or None."""
+    col_right = col_left + width
+    top = margin
+    bottom_limit = widget_height - margin
+    for rect in chrome:
+        if not rect.isValid() or rect.right() <= col_left or rect.left() >= col_right:
+            continue
+        if rect.top() <= margin + 4:
+            top = max(top, int(np.ceil(rect.bottom())) + 3)
+        else:
+            bottom_limit = min(bottom_limit, int(np.floor(rect.top())) - 3)
+    return top if top + height <= bottom_limit else None
+
+
 def layout_overlay_legend(
     base_font: QFont,
     entries: Sequence[LegendEntry],
@@ -487,11 +534,7 @@ def layout_overlay_legend(
     normalized: list[tuple[str, tuple[int, int, int], str]] = [
         (item[0], item[1], item[2] if len(item) == 3 else "dot") for item in entries
     ]
-    font = QFont(base_font)
-    if font.pointSizeF() > 0:
-        font.setPointSizeF(max(7.5, font.pointSizeF() * 0.9))
-    elif font.pixelSize() > 0:
-        font.setPixelSize(max(10, round(font.pixelSize() * 0.9)))
+    font = _legend_font(base_font)
     metrics = QFontMetrics(font)
 
     margin = 8
@@ -516,24 +559,11 @@ def layout_overlay_legend(
         )
         return LegendLayout(QRectF(left, top, width, height), rows, font, swatch_w, row_h)
 
-    def _fit_column(col_left: int) -> int | None:
-        col_right = col_left + width
-        top = margin
-        bottom_limit = widget_height - margin
-        for rect in chrome:
-            if not rect.isValid() or rect.right() <= col_left or rect.left() >= col_right:
-                continue
-            if rect.top() <= margin + 4:
-                top = max(top, int(np.ceil(rect.bottom())) + 3)
-            else:
-                bottom_limit = min(bottom_limit, int(np.floor(rect.top())) - 3)
-        return top if top + height <= bottom_limit else None
-
     left = margin
-    placed_top = _fit_column(left)
+    placed_top = _fit_legend_column(left, width, height, widget_height, margin, chrome)
     if placed_top is None:
         right_left = max(margin, widget_width - width - margin)
-        placed_top = _fit_column(right_left)
+        placed_top = _fit_legend_column(right_left, width, height, widget_height, margin, chrome)
         if placed_top is not None:
             left = right_left
     if placed_top is None:

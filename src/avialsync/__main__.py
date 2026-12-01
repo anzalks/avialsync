@@ -8,10 +8,18 @@ import time
 from importlib.resources import files
 from pathlib import Path
 
+from avialsync import __version__
+
 
 def _parse_args(argv: list[str]) -> argparse.Namespace:
     """Parse the supported AvialSync command-line arguments."""
     parser = argparse.ArgumentParser(prog="avialsync")
+    parser.add_argument(
+        "-V",
+        "--version",
+        action="version",
+        version=f"%(prog)s {__version__}",
+    )
     parser.add_argument(
         "command",
         nargs="?",

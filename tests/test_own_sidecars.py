@@ -15,12 +15,15 @@ import pytest
 
 from avialsync.core.registry import LoaderRegistry, is_own_sidecar
 from avialsync.engine.drop_worker import DropScanWorker
+from avialsync.loaders.tracking_loader import TrackingLoader
 
 _ROWS = "frame,value\n1,2.0\n2,3.0\n"
+_DLC_ROWS = (
+    "scorer,DLC,DLC,DLC\nbodyparts,nose,nose,nose\ncoords,x,y,likelihood\n0,10.5,20.25,0.95\n"
+)
 SIDECARS = [
     "pose_csv_avialswap.csv",
     "pose_csv_avialfix.csv",
-    "FaceCam_eks_reprojected.csv",
     "session_custom_markers.csv",
     "wheel_prop.toml",
 ]
@@ -35,8 +38,25 @@ def test_no_loader_claims_one_of_our_sidecars(tmp_path: Path, name: str) -> None
     assert LoaderRegistry().find_best_loader(path) is None
 
 
+def test_reprojected_pose_csv_is_directly_openable_yet_skipped_on_folder_scan(
+    tmp_path: Path,
+) -> None:
+    reproj = tmp_path / "FaceCam_eks_reprojected.csv"
+    reproj.write_text(_DLC_ROWS, encoding="utf-8")
+
+    assert not is_own_sidecar(reproj)
+    registry = LoaderRegistry()
+    assert registry.find_best_loader(reproj) is TrackingLoader
+
+    direct = DropScanWorker([reproj], registry)._collect_drop_candidates(reproj)
+    assert [(p.name, cls) for p, cls, _cfg in direct] == [
+        ("FaceCam_eks_reprojected.csv", TrackingLoader)
+    ]
+
+
 def test_a_folder_scan_offers_the_data_and_none_of_its_sidecars(tmp_path: Path) -> None:
     (tmp_path / "pose.csv").write_text(_ROWS, encoding="utf-8")
+    (tmp_path / "FaceCam_eks_reprojected.csv").write_text(_DLC_ROWS, encoding="utf-8")
     for name in SIDECARS:
         (tmp_path / name).write_text(_ROWS, encoding="utf-8")
     registry = LoaderRegistry()
@@ -49,4 +69,5 @@ def test_a_folder_scan_offers_the_data_and_none_of_its_sidecars(tmp_path: Path) 
     }
 
     assert "pose.csv" in offered
+    assert "FaceCam_eks_reprojected.csv" not in offered
     assert offered.isdisjoint(SIDECARS)

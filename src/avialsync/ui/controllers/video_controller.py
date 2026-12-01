@@ -379,7 +379,7 @@ def on_video_thread_finished(window: MainWindow) -> None:
     thread = window.sender()
     if isinstance(thread, QThread):
         window.video_load_state.active_probes.discard(thread)
-        QTimer.singleShot(0, window._start_next_video_load)
+        QTimer.singleShot(0, window, window._start_next_video_load)
 
 
 def on_video_pane_ready(window: MainWindow) -> None:

@@ -447,20 +447,15 @@ class BatchImportDialog(QDialog):
         A tracking file whose name says which camera it came from has already
         answered the question the combo asks, and defaulting it to *Data
         channels* is how a pose file gets imported as eighty-one plotted
-        columns. It still draws dots on the video -- the overlay accepts loose
-        readers -- so everything looks right while nothing knows it is a pose:
-        no schema, no corrections, and Fix Identities greyed out with no way to
-        find out why.
-
-        Only when it is unambiguous. One loaded video, or exactly one whose
-        name this file is named after; several cameras and no match keeps the
-        choice with the person, which is what the dialog is for.
+        columns. Only unambiguous single-camera or stem-matched pairings apply;
+        derived-only ``*_prop_3d.csv`` files with no XYZ landmarks stay plotted.
         """
         if not isinstance(loader, type) or not issubclass(loader, TimeSeriesSource):
             return None
         path = self._candidates[row][0]
         if path.name.lower().endswith("_prop_3d.csv") and "pose3d" in loader.pose_roles():
-            return ["pose3d", ""]
+            probe = getattr(loader, "has_3d_pose_triplets", None)
+            return ["pose3d", ""] if not callable(probe) or probe(path) else ["", ""]
         if "overlay2d" not in loader.pose_roles():
             return None
         matched = self._auto_pair_video(path)

@@ -479,9 +479,12 @@ class PaintCanvas(MarkerOverlayMixin):
             if len(visible_tracks) > 1
             else []
         )
+        raw_can_draw_skeleton = (
+            any(is_p and len(pts) >= 2 for _t, is_p, pts in track_batches) or len(loose_points) >= 2
+        )
         if (
-            raw_has_visible
-            and reproj_has_visible
+            raw_can_draw_skeleton
+            and len(reproj_points) >= 2
             and self._skeleton_2d_visible
             and self._reprojection_skeleton_visible
         ):
@@ -557,11 +560,6 @@ class PaintCanvas(MarkerOverlayMixin):
         if self._loupe_visible and self._loupe_video_xy is not None:
             surface = getattr(self.parent(), "surface", None)
             image = getattr(surface, "_image", None) if surface is not None else None
-            loupe_top_left = (
-                int(np.ceil(legend_plan.rect.bottom())) + 6
-                if legend_plan is not None and legend_plan.rect.left() < self.width() * 0.5
-                else 34
-            )
             draw_magnifier_loupe(
                 painter,
                 image,
@@ -571,7 +569,7 @@ class PaintCanvas(MarkerOverlayMixin):
                 scale,
                 offset_x,
                 offset_y,
-                top_left_y=loupe_top_left,
+                chrome=chrome,
             )
 
     def _label_area(

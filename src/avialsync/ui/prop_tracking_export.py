@@ -1,18 +1,13 @@
-"""UI-thread snapshot builders and live derived-channel plotting for physical props."""
+"""UI-thread snapshot builders and export item constructors for physical props."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import numpy as np
-from PySide6.QtCore import QThread
-
-from avialsync.core.cache import cache_root
 from avialsync.core.calibration import CameraModel
-from avialsync.core.channel_reader import ChannelKey, MappedChannelReader
-from avialsync.core.inspection import SourceInspection
-from avialsync.core.physical_props import BallProp, BeltProp, PhysicalProp
+from avialsync.core.physical_props import BeltProp, PhysicalProp
 from avialsync.core.prop_tracking_export import prop_2d_csv_path, prop_3d_csv_path
 from avialsync.core.prop_tracking_selection import (
     PropFeatureSpec,
@@ -22,16 +17,19 @@ from avialsync.core.prop_tracking_selection import (
 )
 from avialsync.core.reprojection_selection import summarize_selected_markers
 from avialsync.core.sidecar_names import on_disk
-from avialsync.core.timeline import TimeMap
-from avialsync.core.wheel import Wheel
-from avialsync.engine.export_worker import ReaderReference
-from avialsync.engine.prop_tracking_job import DerivedPropChannelsWorker, PropTrackingJob
+from avialsync.engine.prop_tracking_job import PropTrackingJob
 from avialsync.ui import prop_context
 from avialsync.ui.batch_import_dialog import _disambiguated_video_names
 from avialsync.ui.controllers import rig_paths
 from avialsync.ui.export_dialog import PROP_TRACKING_2D, PROP_TRACKING_3D, ExportItem
 from avialsync.ui.i18n import tr
-from avialsync.ui.job_manager import on_ui_thread
+from avialsync.ui.prop_tracking_channels import (
+    cleanup_derived_prop_channels,
+    plot_derived_prop_channels,
+    pose_3d_clock,
+    sensor_bindings,
+    video_timing_snapshot,
+)
 from avialsync.ui.reprojected_pose_export import _quiet_calibration_state
 
 if TYPE_CHECKING:
@@ -41,6 +39,7 @@ __all__ = [
     "available_prop_targets",
     "can_export_prop_tracking",
     "can_pick_prop_features",
+    "cleanup_derived_prop_channels",
     "plot_derived_prop_channels",
     "prop_camera_map",
     "prop_export_items",
@@ -99,15 +98,41 @@ def available_prop_targets(window: MainWindow, prop: PhysicalProp) -> list[str]:
     return ["3d", *prop_camera_map(window, prop)]
 
 
+def _disambiguated_prop_slugs(props: Sequence[PhysicalProp]) -> dict[str, str]:
+    """Assign collision-free sanitized filename slugs when distinct prop names normalize alike."""
+    used: set[str] = set()
+    slugs: dict[str, str] = {}
+    for prop in props:
+        base = sanitize_feature_token(prop.name, "prop")
+        candidate = base
+        suffix = 2
+        while candidate in used:
+            candidate = f"{base}_{suffix}"
+            suffix += 1
+        used.add(candidate)
+        slugs[prop.name] = candidate
+    return slugs
+
+
 def prop_export_items(window: MainWindow, *, has_manual_changes: bool) -> list[ExportItem]:
     """Build 3D and per-camera 2D prop CSV export items honoring live selections."""
     if not can_pick_prop_features(window):
         return []
+    props = list(window.props_app.store)
+    slugs = _disambiguated_prop_slugs(props)
     videos = list(window.video_grid.pane_paths())
     short_names = _disambiguated_video_names(videos)
     items: list[ExportItem] = []
-    for prop in window.props_app.store:
-        items.extend(_items_for_prop(window, prop, short_names, selected=not has_manual_changes))
+    for prop in props:
+        items.extend(
+            _items_for_prop(
+                window,
+                prop,
+                short_names,
+                prop_slug=slugs[prop.name],
+                selected=not has_manual_changes,
+            )
+        )
     return items
 
 
@@ -116,6 +141,7 @@ def _items_for_prop(
     prop: PhysicalProp,
     short_names: dict[str, str],
     *,
+    prop_slug: str,
     selected: bool,
 ) -> list[ExportItem]:
     specs = prop_features_for_window(window, prop)
@@ -133,7 +159,15 @@ def _items_for_prop(
     if "3d" in chosen_targets and (chosen_fids or derived_specs):
         dnames = tuple(cid for cid, _lbl, _u in derived_specs)
         out.append(
-            _build_3d_item(window, prop, chosen_fids, len(all_fids), dnames, selected=selected)
+            _build_3d_item(
+                window,
+                prop,
+                chosen_fids,
+                len(all_fids),
+                dnames,
+                prop_slug=prop_slug,
+                selected=selected,
+            )
         )
     cam_map = prop_camera_map(window, prop)
     if chosen_fids:
@@ -142,7 +176,14 @@ def _items_for_prop(
                 lbl = short_names.get(video, Path(video).name)
                 out.append(
                     _build_2d_item(
-                        window, prop, video, lbl, chosen_fids, len(all_fids), selected=selected
+                        window,
+                        prop,
+                        video,
+                        lbl,
+                        chosen_fids,
+                        len(all_fids),
+                        prop_slug=prop_slug,
+                        selected=selected,
                     )
                 )
     return out
@@ -155,9 +196,10 @@ def _build_3d_item(
     total_fids: int,
     derived_names: tuple[str, ...],
     *,
+    prop_slug: str,
     selected: bool,
 ) -> ExportItem:
-    target = prop_3d_csv_path(_default_3d_folder(window), prop.name)
+    target = prop_3d_csv_path(_default_3d_folder(window), prop.name, prop_slug=prop_slug)
     subset = summarize_selected_markers(chosen_fids, total_fids)
     feat_desc = (
         tr("{k}/{total} selected 3D feature(s) ({names})").format(
@@ -193,10 +235,17 @@ def _build_2d_item(
     chosen_fids: tuple[str, ...],
     total_fids: int,
     *,
+    prop_slug: str,
     selected: bool,
 ) -> ExportItem:
     pose_2d = rig_paths.pose_2d_file(window.rig_paths, video)
-    target = prop_2d_csv_path(pose_2d if pose_2d is not None else video, prop.name)
+    cam_stem = rig_paths.camera_name(video)
+    target = prop_2d_csv_path(
+        pose_2d if pose_2d is not None else video,
+        prop.name,
+        camera_stem=cam_stem,
+        prop_slug=prop_slug,
+    )
     subset = summarize_selected_markers(chosen_fids, total_fids)
     if subset is not None:
         detail = tr(
@@ -254,13 +303,13 @@ def resolve_3d_prop_job(
     include_derived: bool,
 ) -> PropTrackingJob | None:
     """Build a 3D :class:`PropTrackingJob` anchored to 3D pose or reference camera."""
-    pose_clock, pose_fps, pose_epoch, pose_src = _pose_3d_clock(window)
+    p_clock, p_fps, p_epoch, p_src = pose_3d_clock(window)
     ref_video = _reference_video_for_prop(window, prop)
-    if pose_clock is None and ref_video is None:
+    if p_clock is None and ref_video is None:
         return None
-    v_path, frame_times, v_tmap = _video_timing_snapshot(window, ref_video)
-    scalar_ref, quat_refs, ref_master_t, sensor_src = _sensor_bindings(window, prop)
-    prov = tuple(p for p in (pose_src, v_path, sensor_src) if p is not None)
+    v_path, frame_times, v_tmap = video_timing_snapshot(window, ref_video)
+    scalar_ref, quat_refs, ref_master_t, sensor_src = sensor_bindings(window, prop)
+    prov = tuple(dict.fromkeys(p for p in (p_src, v_path, sensor_src) if p is not None))
     session = Path(window.session_runtime.path) if window.session_runtime.path else None
     return PropTrackingJob(
         target=target,
@@ -272,9 +321,12 @@ def resolve_3d_prop_job(
         video=v_path,
         video_time_map=v_tmap,
         frame_times=frame_times,
-        pose_3d_clock=pose_clock,
-        pose_3d_fps=pose_fps,
-        pose_3d_start_epoch=pose_epoch,
+        ref_video=v_path,
+        ref_video_time_map=v_tmap,
+        ref_frame_times=frame_times,
+        pose_3d_clock=p_clock,
+        pose_3d_fps=p_fps,
+        pose_3d_start_epoch=p_epoch,
         scalar_channel=scalar_ref,
         quaternion_channels=quat_refs,
         reference_master_time=ref_master_t,
@@ -293,14 +345,18 @@ def _resolve_2d_prop_job(
     cam_map = prop_camera_map(window, prop)
     if video not in cam_map:
         return None
-    v_path, frame_times, v_tmap = _video_timing_snapshot(window, video)
+    v_path, frame_times, v_tmap = video_timing_snapshot(window, video)
     if v_path is None and frame_times is None:
         return None
+    ref_video = _reference_video_for_prop(window, prop)
+    ref_v_path, ref_ftimes, ref_v_tmap = video_timing_snapshot(window, ref_video)
     pose_2d = rig_paths.pose_2d_file(window.rig_paths, video)
     disk_2d = on_disk(pose_2d) if pose_2d is not None else None
     template_2d = disk_2d if disk_2d is not None and disk_2d.is_file() else None
-    scalar_ref, quat_refs, ref_master_t, sensor_src = _sensor_bindings(window, prop)
-    prov = tuple(p for p in (v_path, template_2d, sensor_src) if p is not None)
+    scalar_ref, quat_refs, ref_master_t, sensor_src = sensor_bindings(window, prop)
+    prov = tuple(
+        dict.fromkeys(p for p in (v_path, ref_v_path, template_2d, sensor_src) if p is not None)
+    )
     session = Path(window.session_runtime.path) if window.session_runtime.path else None
     return PropTrackingJob(
         target=target,
@@ -314,6 +370,9 @@ def _resolve_2d_prop_job(
         video=v_path,
         video_time_map=v_tmap,
         frame_times=frame_times,
+        ref_video=ref_v_path,
+        ref_video_time_map=ref_v_tmap,
+        ref_frame_times=ref_ftimes,
         template_2d=template_2d,
         scalar_channel=scalar_ref,
         quaternion_channels=quat_refs,
@@ -321,61 +380,6 @@ def _resolve_2d_prop_job(
         provenance_sources=prov,
         session=session,
     )
-
-
-def plot_derived_prop_channels(window: MainWindow, prop_name: str) -> bool:
-    """Compute and plot *prop_name*'s derived kinematic channels via a background worker."""
-    prop = window.props_app.store.get(prop_name)
-    if prop is None or not derived_specs_for_prop(prop):
-        window.notifications.show_warning(tr("This prop has no motion-derived channels to plot."))
-        return False
-    job = resolve_3d_prop_job(
-        window,
-        prop,
-        target=Path("."),
-        selected_features=(),
-        include_derived=True,
-    )
-    if job is None:
-        window.notifications.show_warning(
-            tr("Load a camera video or 3D tracking source to time derived prop channels.")
-        )
-        return False
-    slug = sanitize_feature_token(prop.name, "prop")
-    cache_dir = cache_root() / "derived_props" / slug
-    source_id = f"prop_derived:{slug}"
-    worker = DerivedPropChannelsWorker(source_id, cache_dir, job)
-
-    def _on_done(sid: str, cdir: str, channels: list, units: dict) -> None:
-        cpath = Path(cdir)
-        window.plot_pane.remove_channels(cpath)
-        window.plot_pane.load_channels(cpath, list(channels), 0.0, 0.0, source_id=sid)
-        scoped: dict[ChannelKey | str, str] = {
-            ChannelKey(sid, str(ch)): str(u) for ch, u in units.items() if u
-        }
-        if scoped:
-            window._channel_units.update(
-                {k: u for k, u in scoped.items() if isinstance(k, ChannelKey)}
-            )
-            window.plot_pane.set_channel_units(scoped)
-        window._recompute_bounds()
-        window.notifications.show_success(
-            tr("Plotted {n} derived channel(s) for '{name}'.").format(
-                n=len(channels), name=prop.name
-            )
-        )
-
-    def _on_err(msg: str) -> None:
-        window.notifications.show_error(tr("Could not compute derived prop channels"), details=msg)
-
-    def _wire(thread: QThread) -> None:
-        worker.finished.connect(on_ui_thread(_on_done, window))
-        worker.error.connect(on_ui_thread(_on_err, window))
-        worker.finished.connect(thread.quit)
-        worker.error.connect(thread.quit)
-
-    window._run_job(worker, label=tr("Computing derived prop channels"), configure=_wire)
-    return True
 
 
 def _cameras_3d_for(window: MainWindow, prop: PhysicalProp) -> dict[str, CameraModel]:
@@ -402,28 +406,6 @@ def _default_3d_folder(window: MainWindow) -> Path:
     return Path.home()
 
 
-def _pose_3d_clock(
-    window: MainWindow,
-) -> tuple[ReaderReference | None, float, float, Path | None]:
-    for source_id in sorted(window._pose_3d_sources):
-        readers = window._pose_3d_sources.get(source_id, [])
-        first = next((r for r in readers if isinstance(r, MappedChannelReader)), None)
-        if first is None:
-            continue
-        ins = window._inspections.get(source_id)
-        cfg = ins.import_config if isinstance(ins, SourceInspection) else {}
-        fps = float(cfg.get("fps", 0.0))
-        start_epoch = float(cfg.get("start_epoch", 0.0))
-        disk = on_disk(source_id)
-        return (
-            ReaderReference.from_reader(first),
-            fps,
-            start_epoch,
-            disk if disk.exists() else None,
-        )
-    return None, 0.0, 0.0, None
-
-
 def _reference_video_for_prop(window: MainWindow, prop: PhysicalProp) -> str | None:
     videos = list(window.video_grid.pane_paths())
     if not videos:
@@ -439,78 +421,3 @@ def _reference_video_for_prop(window: MainWindow, prop: PhysicalProp) -> str | N
     if cam_map:
         return next(iter(cam_map))
     return videos[0]
-
-
-def _video_timing_snapshot(
-    window: MainWindow, video: str | None
-) -> tuple[Path | None, np.ndarray | None, TimeMap]:
-    if not video:
-        return None, None, TimeMap()
-    raw = window._video_frame_times.get(video)
-    frame_times = (
-        np.asarray(raw, dtype=np.float64).copy() if raw is not None and len(raw) > 0 else None
-    )
-    tmap = window.video_grid.time_map_for(video)
-    if tmap is not None:
-        v_tmap = tmap.copy()
-    elif video in window._video_time_mappings:
-        off, drift = window._video_time_mappings[video]
-        v_tmap = TimeMap(offset=off, drift_ms_per_hour=drift)
-    else:
-        v_tmap = TimeMap()
-    disk = on_disk(video)
-    return (disk if disk.is_file() else None), frame_times, v_tmap
-
-
-def _reader_ref_for(window: MainWindow, source_id: str, channel: str) -> ReaderReference | None:
-    cache = window._sensor_cache_dirs.get(source_id)
-    if cache is None:
-        return None
-    reader = window.plot_pane.reader_for(cache, channel)
-    if reader is not None:
-        return ReaderReference.from_reader(reader)
-    if not (cache / f"{channel}_meta.json").is_file():
-        return None
-    tmap = window.plot_pane.source_time_map(cache)
-    return ReaderReference(
-        cache_dir=cache,
-        channel_id=channel,
-        time_map=tmap.copy() if tmap is not None else TimeMap(),
-        source_id=source_id,
-    )
-
-
-def _sensor_bindings(
-    window: MainWindow, prop: PhysicalProp
-) -> tuple[
-    ReaderReference | None,
-    tuple[ReaderReference, ReaderReference, ReaderReference, ReaderReference] | None,
-    float | None,
-    Path | None,
-]:
-    if isinstance(prop, Wheel) and prop.binding is not None:
-        ref = _reader_ref_for(window, prop.binding.source_id, prop.binding.channel)
-        ref_t = prop_context.reference_time(window, prop)
-        disk = on_disk(prop.binding.source_id)
-        return ref, None, ref_t, (disk if disk.exists() else None)
-    if isinstance(prop, BeltProp) and prop.binding is not None:
-        ref = _reader_ref_for(window, prop.binding.source_id, prop.binding.channel)
-        ref_t = prop_context.frame_master_time(window, prop, prop.binding.reference_frame)
-        disk = on_disk(prop.binding.source_id)
-        return ref, None, ref_t, (disk if disk.exists() else None)
-    if isinstance(prop, BallProp) and prop.binding is not None:
-        r0, r1, r2, r3 = (
-            _reader_ref_for(window, prop.binding.source_id, prop.binding.channels[0]),
-            _reader_ref_for(window, prop.binding.source_id, prop.binding.channels[1]),
-            _reader_ref_for(window, prop.binding.source_id, prop.binding.channels[2]),
-            _reader_ref_for(window, prop.binding.source_id, prop.binding.channels[3]),
-        )
-        q_tuple = (
-            (r0, r1, r2, r3)
-            if r0 is not None and r1 is not None and r2 is not None and r3 is not None
-            else None
-        )
-        ref_t = prop_context.frame_master_time(window, prop, prop.binding.reference_frame)
-        disk = on_disk(prop.binding.source_id)
-        return None, q_tuple, ref_t, (disk if disk.exists() else None)
-    return None, None, None, None

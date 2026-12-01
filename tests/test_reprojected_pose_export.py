@@ -134,6 +134,7 @@ def test_reprojected_path_helpers_and_name_matching() -> None:
         "paw": "ensemble_paw",
         "dlc_snout": "snout",
     }
+    assert match_3d_to_2d_names([], []) == {}
 
 
 def test_project_frames_to_camera_filters_nan_and_points_behind_camera() -> None:
@@ -220,17 +221,19 @@ def test_write_reprojected_copy_preserves_scorer_likelihood_derived_and_unmatche
 
 def test_write_reprojected_copy_edge_cases_and_validation(tmp_path: Path) -> None:
     source = tmp_path / "pose.csv"
-    # Header where "broken" has only x (no y), plus malformed/short/empty/negative data rows
+    # Header where "only_x" lacks y, "only_y" lacks x, plus short/malformed/negative rows
     with open(source, "w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
-        writer.writerow(["scorer", "DLC", "DLC", "DLC"])
-        writer.writerow(["bodyparts", "nose", "nose", "broken"])
-        writer.writerow(["coords", "x", "y", "x"])
+        writer.writerow(["scorer", "DLC", "DLC", "DLC", "DLC"])
+        writer.writerow(["bodyparts", "nose", "nose", "only_x", "only_y"])
+        writer.writerow(["coords", "x", "y", "x", "y"])
         writer.writerow([])
-        writer.writerow(["not_a_frame", "1", "2", "3"])
-        writer.writerow(["-1", "1", "2", "3"])
+        writer.writerow(["not_a_frame", "1", "2", "3", "4"])
+        writer.writerow(["-1", "1", "2", "3", "4"])
+        writer.writerow(["0"])  # shorter than x_col=1
         writer.writerow(["0", "1"])  # shorter than y_col=2
-        writer.writerow(["1", "5", "6", "7"])
+        writer.writerow(["1", "5", "6", "7", "8"])
+        writer.writerow(["2", "9", "10", "11", "12"])
 
     with pytest.raises(ValueError, match="different path"):
         write_reprojected_copy(source, source, {})
@@ -243,22 +246,37 @@ def test_write_reprojected_copy_edge_cases_and_validation(tmp_path: Path) -> Non
     # Empty targets dict exercises `and targets` False branch
     unmatched_target = tmp_path / "unmatched_reprojected.csv"
     rep_unmatched = write_reprojected_copy(source, unmatched_target, {"other": np.zeros((2, 2))})
-    assert rep_unmatched.rows == 5
+    assert rep_unmatched.rows == 7
     assert rep_unmatched.projected_points == 0
 
-    # Matched nose + incomplete "broken" column + malformed rows
+    # Header-only CSV (0 data rows)
+    header_only = tmp_path / "header_only.csv"
+    with open(header_only, "w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["scorer", "DLC", "DLC"])
+        writer.writerow(["bodyparts", "nose", "nose"])
+        writer.writerow(["coords", "x", "y"])
+    rep_empty = write_reprojected_copy(
+        header_only,
+        tmp_path / "header_only_reprojected.csv",
+        {"nose": np.array([[1.0, 2.0]])},
+    )
+    assert rep_empty.rows == 0
+
+    # Matched nose (incl. finite px + NaN py at frame 2) + incomplete columns + malformed rows
     edge_target = tmp_path / "edge_reprojected.csv"
     rep_edge = write_reprojected_copy(
         source,
         edge_target,
         {
-            "nose": np.array([[10.0, 20.0], [30.0, 40.0]]),
-            "broken": np.array([[1.0, 2.0], [3.0, 4.0]]),
+            "nose": np.array([[10.0, 20.0], [30.0, 40.0], [50.0, np.nan]]),
+            "only_x": np.zeros((3, 2)),
+            "only_y": np.zeros((3, 2)),
         },
     )
-    assert rep_edge.rows == 5
+    assert rep_edge.rows == 7
     assert rep_edge.projected_points == 1
-    assert rep_edge.cleared_points == 0
+    assert rep_edge.cleared_points == 1
 
 
 def test_write_reprojected_csv_standalone_single_and_multi_animal(tmp_path: Path) -> None:
@@ -293,6 +311,21 @@ def test_write_reprojected_csv_standalone_single_and_multi_animal(tmp_path: Path
     rows_multi = list(csv.reader(multi_target.open(newline="", encoding="utf-8")))
     assert rows_multi[1] == ["individuals", "m1", "m1", "m1"]
     assert rows_multi[2] == ["bodyparts", "nose", "nose", "nose"]
+
+    # Standalone edge branches: finite px + NaN py, empty bodyparts, and zero frames
+    partial_nan_target = tmp_path / "CamC_reprojected.csv"
+    rep_pnan = write_reprojected_csv(
+        partial_nan_target,
+        ["nose"],
+        {"nose": np.array([[12.5, np.nan]])},
+        frame_count=1,
+    )
+    assert rep_pnan.cleared_points == 1
+    assert rep_pnan.projected_rows == 0
+
+    zero_target = tmp_path / "CamZero_reprojected.csv"
+    rep_zero = write_reprojected_csv(zero_target, [], {}, frame_count=0, point_labels={})
+    assert rep_zero.rows == 0
 
 
 # ── Worker & UI integration: Export Changes + Exports tab ────────────
@@ -561,3 +594,154 @@ def test_export_changes_dialog_shows_full_windows_paths_without_drive_colon_wrap
     assert far_right_glyphs > 25, (
         "path text must render across the Destination column, not stop at 'C:...'"
     )
+
+
+def test_exact_time_map_coverage_pre_start_nan_and_mismatched_channel_lengths(
+    tmp_path: Path,
+) -> None:
+    from avialsync.engine.reprojected_pose_job import run_reprojected_pose_job
+
+    cam = CAMERAS["Front"]
+    truth_0 = np.array([10.0, -20.0, 95.0])
+    truth_1 = np.array([15.0, -15.0, 100.0])
+
+    # Build unequal-length XYZ channels: z has only 2 samples while x & y have 3!
+    cache_dir = tmp_path / "unequal_cache"
+    cache_dir.mkdir()
+    PyramidBuilder(cache_dir, "nose_x").build_and_save(
+        np.array([1.0, 1.1, 1.2]), np.array([truth_0[0], truth_1[0], 30.0])
+    )
+    PyramidBuilder(cache_dir, "nose_y").build_and_save(
+        np.array([1.0, 1.1, 1.2]), np.array([truth_0[1], truth_1[1], -5.0])
+    )
+    PyramidBuilder(cache_dir, "nose_z").build_and_save(
+        np.array([1.0, 1.1]), np.array([truth_0[2], truth_1[2]])
+    )
+
+    pose_map = TimeMap()
+    pose_map.set_exact_mapping(np.array([10.0, 10.1]), np.array([1.0, 1.1]))
+    rx = MappedChannelReader(PyramidReader(cache_dir, "nose_x"), pose_map, "pose3d")
+    ry = MappedChannelReader(PyramidReader(cache_dir, "nose_y"), pose_map, "pose3d")
+    rz = MappedChannelReader(PyramidReader(cache_dir, "nose_z"), pose_map, "pose3d")
+
+    video_map = TimeMap()
+    video_map.set_exact_mapping(
+        np.array([9.95, 10.0, 10.1, 10.2]),
+        np.array([0.0, 0.1, 0.2, 0.3]),
+    )
+    # Frame 0 (src=-0.1): outside video_map exact_source -> NaN!
+    # Frame 1 (src=0.0 -> master=9.95): 50 ms BEFORE pose_map / times[0] -> causal NaN!
+    # Frame 2 (src=0.1 -> master=10.0 -> pose=1.0): covered -> truth_0!
+    # Frame 3 (src=0.2 -> master=10.1 -> pose=1.1): covered -> truth_1!
+    # Frame 4 (src=0.3 -> master=10.2): outside pose_map exact_master [10.0, 10.1] -> NaN!
+    target = tmp_path / "Front_reprojected.csv"
+    job = ReprojectedPoseJob(
+        target=target,
+        video=tmp_path / "Front.mp4",
+        camera=cam,
+        pose_3d_source=tmp_path / "pose3d.csv",
+        calibration_path=tmp_path / "calibration.toml",
+        axes={
+            "nose": (
+                ReaderReference.from_reader(rx),
+                ReaderReference.from_reader(ry),
+                ReaderReference.from_reader(rz),
+            )
+        },
+        video_time_map=video_map,
+        frame_times=np.array([-0.1, 0.0, 0.1, 0.2, 0.3], dtype=np.float64),
+    )
+    summary = run_reprojected_pose_job(job)
+    assert "2 reprojected point(s) in 5 row(s)" in summary
+    rows = list(csv.reader(target.open(newline="", encoding="utf-8")))
+    assert rows[3][1:4] == ["", "", ""]  # Frame 0: out of video exact coverage
+    assert rows[4][1:4] == ["", "", ""]  # Frame 1: pre-start (9.95 < 10.0) stays NaN!
+    px0 = cam.project(truth_0)[0]
+    px1 = cam.project(truth_1)[0]
+    assert float(rows[5][1]) == pytest.approx(float(px0[0]))
+    assert float(rows[6][1]) == pytest.approx(float(px1[0]))
+    assert rows[7][1:4] == ["", "", ""]  # Frame 4: out of pose exact coverage
+
+    for r in (rx, ry, rz):
+        r.source_reader.close()
+
+
+def test_loose_3d_channels_custom_markers_multi_source_targets_and_quiet_cache(
+    window: MainWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from avialsync.core.custom_markers import CustomMarker
+    from avialsync.ui import reprojected_pose_export as rpe
+
+    cam_front = str(tmp_path / "Front.mp4")
+    (tmp_path / "Front.mp4").write_bytes(b"")
+    window.video_grid._paths = [cam_front]
+    window.video_grid.panes = [
+        SimpleNamespace(
+            time_map=TimeMap(),
+            set_custom_markers=lambda _m: None,
+            frame_record_at=lambda _t: (0, 0.0),
+            close=lambda: None,
+            deleteLater=lambda: None,
+        )
+    ]
+    window._video_frame_times[cam_front] = np.array([0.0, 0.1], dtype=np.float64)
+
+    # Verify negative _quiet_calibration_state lookup is memoized (not re-probed per refresh)
+    locate_calls: list[int] = []
+    orig_locate = rpe.calibration_ref.locate
+    monkeypatch.setattr(
+        rpe.calibration_ref,
+        "locate",
+        lambda folder: (locate_calls.append(1), orig_locate(folder))[1],
+    )
+    assert rpe.calibrated_camera_paths(window) == []
+    assert rpe.calibrated_camera_paths(window) == []
+    assert len(locate_calls) == 1
+
+    # Install calibration, 1 pose3d source, 1 loose plotted 3D source, and 1 custom 3D marker
+    cal_path = tmp_path / "calibration.toml"
+    write_calibration(cal_path, Calibration(cameras=(CAMERAS["Front"],)))
+    window._calibration_state = CalibrationState(
+        path=cal_path, cameras={cam_front: CAMERAS["Front"]}
+    )
+
+    pose_a = str(tmp_path / "run1" / "_eks.csv")
+    loose_b = str(tmp_path / "run2" / "_eks.csv")
+    readers_a = _build_3d_cache(
+        tmp_path / "cache_a", np.array([0.0, 0.1]), {"nose": np.array([[5.0, -5.0, 90.0]] * 2)}
+    )
+    readers_b = _build_3d_cache(
+        tmp_path / "cache_b", np.array([0.0, 0.1]), {"beak": np.array([[8.0, -3.0, 92.0]] * 2)}
+    )
+    for r in readers_b:
+        r._source_id = loose_b  # loose plotted source id distinct from cache_dir
+    window._pose_3d_sources[pose_a] = readers_a
+    window._plotted_readers = list(readers_b)
+    window.custom_markers.load([CustomMarker(name="post", frame=1, xyz=(2.0, 4.0, 88.0))])
+
+    assert rpe.available_3d_markers(window) == ["nose", "beak", "post"]
+    items = rpe.reprojected_export_items(window, has_manual_changes=False)
+    assert len(items) == 2
+    # Colliding `_eks.csv` stems in run1/ vs run2/ produce distinct *_reprojected.csv targets!
+    assert items[0].target != items[1].target
+    assert items[0].target.name.endswith("_reprojected.csv")
+    assert items[1].target.name.endswith("_reprojected.csv")
+
+    jobs = [rpe.reprojected_job_for(window, it) for it in items]
+    assert all(j is not None for j in jobs)
+    worker = ChangesExportWorker([j for j in jobs if j is not None])
+    worker.run()
+
+    rows_0 = list(csv.reader(items[0].target.open(newline="", encoding="utf-8")))
+    # First job carries both pose_a ('nose') and custom marker ('post' on frame 1 only)!
+    assert rows_0[1] == ["bodyparts", "nose", "nose", "nose", "post", "post", "post"]
+    assert rows_0[3][4:7] == ["", "", ""]  # frame 0: custom marker absent -> blank
+    assert rows_0[4][4] != "" and rows_0[4][6] == "1.0"  # frame 1: custom marker projected!
+
+    rows_1 = list(csv.reader(items[1].target.open(newline="", encoding="utf-8")))
+    assert rows_1[1] == ["bodyparts", "beak", "beak", "beak"]
+
+    for r in (*readers_a, *readers_b):
+        r.source_reader.close()

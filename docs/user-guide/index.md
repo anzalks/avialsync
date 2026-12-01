@@ -296,9 +296,10 @@ and the video frame.
 - Double-click an annotation's detail to rename it.
 - **Delete** removes the selected annotation or identity swap, or restores a corrected point to what the model predicted. Each deletion is undoable with `Ctrl+Z`.
 
-**Export…** in that tab, or **File → Export Changes…**, writes your work out. Only recordings with
-something to export are listed, each with a destination already filled in beside the data it came
-from, which you can edit or choose with **Browse**. Three things can be written:
+**Export…** in that tab, or **File → Export Changes…**, writes your work out. Only recordings and
+apparatus with something to export are listed, each with a destination already filled in beside the
+data it came from, which you can edit or choose with **Browse**. Up to five kinds of output can be
+written:
 
 - **Annotations** — one CSV row per flag and camera.
 - **Edited pose data** — one full copy of the pose file with your corrections and accepted identity swaps applied, for analysis. It is offered even if a swap is the only edit. The scorer name is marked so the file never reads as raw model output, and a corrected
@@ -314,6 +315,17 @@ from, which you can edit or choose with **Browse**. Three things can be written:
   This export is off by default. A missing frame, image write failure, or coordinate outside its
   image leaves no partial folder. The sibling `_avialsync.json` lists the frames, body parts, and
   label counts. DeepLabCut still needs its CSV-to-H5 conversion before training.
+- **3D-to-2D reprojected pose (`<Stem>_reprojected.csv`)** — one drop-in per-camera 2D CSV when 3D
+  pose points and a camera calibration are available. Existing DeepLabCut / Lightning Pose headers,
+  `scorer`, `likelihood`, smoother columns, and unselected 2D landmarks are preserved verbatim while
+  selected `(point, x)` and `(point, y)` cells are replaced with depth-gated camera projections;
+  provenance goes into the companion `_avialsync.json`. Use **Pick Markers…** inside the dialog (or
+  **Edit → Pick Reprojection Markers…**) to choose which 3D markers project per camera.
+- **Physical-prop tracking (`<Prop>_prop_3d.csv` and `<Camera>_<Prop>_prop_2d.csv`)** — frame-matched
+  3D landmark trajectories (with `fnum`, `<feature>_x/_y/_z`, optional derived kinematic channels,
+  and master `time_s`) and per-camera 2D DeepLabCut-layout projections for wheels, ladders, treadmill
+  belts, and balls. Use **Pick Prop Features…** inside the dialog (or **Edit → Pick Prop Tracking
+  Features…**) to choose landmarks, 3D/2D output targets, and derived channels.
 
 Nothing is written until you choose it, and your original pose files are never modified.
 
@@ -414,8 +426,18 @@ calibration never takes the name of a file already there.
 
 **View → Overlays → 3D reprojection** (also the button below the 3D scene) projects every 3D
 point back into each camera as a **cross**, beside the 2D tracking's dot: the gap between the two is
-the reconstruction's error on that body part. Switching it on without a calibration does not stop
-you; a message offers **Choose Calibration…**.
+the reconstruction's error on that body part. **View → Overlays → 3D reprojection skeleton** draws
+the active 3D skeleton limbs on the projected points: limb lines appear in crisp white when only one
+pose family is shown on a camera, and switch to dashed pastel sky blue beside a solid white 2D
+skeleton when both raw 2D and 3D reprojection skeletons are visible at once (while markers keep their
+body-part colours). Switching reprojection on without a calibration does not stop you; a message
+offers **Choose Calibration…**.
+
+Use **Edit → Pick Reprojection Markers…** to choose, per camera, which 3D markers are projected on
+screen and written to `<Stem>_reprojected.csv` in **File → Export Changes…**. Selections are undoable,
+saved in the `.avv` session, and shared between the live overlay and the export so unselected 2D
+columns keep their original predictions untouched. Exported `*_reprojected.csv` files can also be
+opened or dropped directly back into AvialSync as 2D tracking sources.
 
 ## Physical props
 
@@ -584,6 +606,16 @@ be cleared or undone. Clicking a visual mark replaces the prop's channel motion 
 ![The ball's (1) named surface-mark selector and (2) camera-click tracking control](../_static/screenshots/feature_props_ball_evidence.png)
 
 The wheel has its own workflow, described in [Placing a running wheel](#placing-a-running-wheel).
+
+Any accepted wheel, ladder, belt, or ball can also export frame-matched 3D (`<Prop>_prop_3d.csv`) and
+per-camera 2D (`<Camera>_<Prop>_prop_2d.csv`) tracking CSVs from **File → Export Changes…** or the
+**Exports** tab. Use **Edit → Pick Prop Tracking Features…** (or **Pick Prop Features…** in Export
+Changes) to choose which landmarks (including **Clicked Reference Only** for clicked wheel bars or
+ladder steps), output targets (3D, per-camera 2D), and optional derived kinematic channels
+(`turn_deg`, `angular_velocity_deg_s`, `rim_speed`, `travel`, `speed`, `quat_w` / `qx` / `qy` / `qz`,
+`angular_speed_deg_s`) are written, or select **Plot Derived Channels** to plot the prop's kinematic
+traces directly on the timeline. Exported 3D and 2D prop CSVs re-open 1-to-1 in AvialSync through
+`3D Tracking (EKS)` and `Tracking Data (2D/3D)`.
 
 ## Placing a running wheel
 

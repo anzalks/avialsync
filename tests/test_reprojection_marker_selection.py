@@ -137,6 +137,86 @@ def test_store_normalizes_full_selections_roundtrips_and_notifies() -> None:
     assert summarize_selected_markers(("nose",), 3) == "nose"
     assert summarize_selected_markers(("a", "b", "c", "d", "e"), 6) == "a, b, c, d, +1 more"
     assert summarize_selected_markers(("a", "b"), 2) is None
+    assert summarize_selected_markers(("a",), 0) is None
+    assert summarize_selected_markers((), 3) == "0 markers"
+
+
+def test_store_exhaustive_edge_branches() -> None:
+    store = ReprojectionSelectionStore()
+    events: list[int] = []
+    store.observe(lambda: events.append(1))
+
+    # Empty clear, forget, relink, and load(None) do not notify
+    store.clear()
+    store.forget_camera("absent.mp4")
+    store.relink({})
+    store.relink({"a.mp4": "b.mp4"})
+    store.load(None)
+    assert events == []
+
+    # build_snapshot with empty all_markers, blank video key, and blank marker entries
+    snap_no_all = store.build_snapshot({"": ["nose"], "Cam.mp4": ["", "nose"]}, ())
+    assert snap_no_all == {"Cam.mp4": ("nose",)}
+    snap_blank_marker_list = store.build_snapshot({"Cam.mp4": ["nose"]}, ("", "nose"))
+    assert snap_blank_marker_list == {}
+
+    # apply_snapshot filters blank video keys and blank marker names
+    assert store.apply_snapshot({"": ["x"], "Cam.mp4": ["", "nose"]}) is True
+    assert len(events) == 1
+
+    # relink with unrelated camera key is a no-op; forget_camera on absent key is a no-op
+    store.relink({"Other.mp4": "Moved.mp4"})
+    store.forget_camera("Other.mp4")
+    assert len(events) == 1
+
+    # load ignores invalid entries and is idempotent when unchanged
+    store.load({"": ["a"], "BadVal": 123, "Cam.mp4": ["", "nose"]})
+    assert len(events) == 1
+    store.load({"Cam.mp4": ["paw"]})
+    assert len(events) == 2
+    assert store.selected_for("Cam.mp4", ("nose", "paw")) == ("paw",)
+
+
+def test_present_picker_preserves_uncalibrated_camera_overrides(
+    window: MainWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QDialog
+
+    from avialsync.ui import reprojection_markers_dialog as rmd
+
+    cam_cal = str(tmp_path / "Front.mp4")
+    cam_uncal = str(tmp_path / "Overhead.mp4")
+    (tmp_path / "Front.mp4").write_bytes(b"")
+    (tmp_path / "Overhead.mp4").write_bytes(b"")
+    pose3d_path = str(tmp_path / "pose-3d" / "session_3d.csv")
+    readers = _build_3d_cache(
+        tmp_path / "cache_uncal",
+        np.array([0.0, 0.1], dtype=np.float64),
+        {"nose": np.ones((2, 3)), "paw": np.ones((2, 3)) * 2.0},
+    )
+    window._pose_3d_sources[pose3d_path] = readers
+    window.video_grid._paths = [cam_cal, cam_uncal]
+    window._calibration_state = CalibrationState(
+        path=tmp_path / "cal.toml",
+        cameras={cam_cal: CAMERAS["Front"]},
+    )
+    # Pre-existing .avv override on Overhead.mp4 (not in active calibration)
+    window.reprojection_selection.apply_snapshot({cam_uncal: ("paw",)})
+
+    def _accept_nose_only(self: ReprojectionMarkersDialog) -> int:
+        self._clear_all_btn.click()
+        self._table.item(0, 1).setCheckState(rmd.Qt.CheckState.Checked)
+        return int(QDialog.DialogCode.Accepted)
+
+    monkeypatch.setattr(ReprojectionMarkersDialog, "exec", _accept_nose_only)
+    assert rmd.open_reprojection_markers_dialog(window) is True
+    assert window.reprojection_selection.snapshot() == {
+        cam_cal: ("nose",),
+        cam_uncal: ("paw",),
+    }
+
+    for r in readers:
+        r.source_reader.close()
 
 
 def test_session_state_serializes_reprojection_markers() -> None:

@@ -209,6 +209,7 @@ class NWBImagingSource(VideoSource):
         container = av.open(str(target), "w")
         try:
             stream = container.add_stream("ffv1")
+            assert isinstance(stream, av.VideoStream)
             stream.height, stream.width = info.frame_shape[0], info.frame_shape[1]
             stream.pix_fmt = layout.encoded
             stream.time_base = _TIME_BASE

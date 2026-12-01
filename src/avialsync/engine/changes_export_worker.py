@@ -206,7 +206,7 @@ class ChangesExportWorker(QObject):
 
     @staticmethod
     def _write_annotations(job: AnnotationJob) -> str:
-        from avialsync.ui.annotations import write_marker_rows
+        from avialsync.core.annotation_io import write_marker_rows
 
         # No mkdir: a missing parent means the user typed a path that is not
         # there, and inventing the folder hides the typo instead of reporting

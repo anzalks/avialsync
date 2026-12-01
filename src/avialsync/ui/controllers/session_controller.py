@@ -304,7 +304,9 @@ def start_session_save(window: MainWindow, path: Path, is_autosave: bool = False
         worker.error.connect(on_ui_thread(on_error, window))
         worker.finished.connect(thread.quit)
         worker.error.connect(thread.quit)
-        thread.finished.connect(lambda: setattr(window, "_save_in_progress", False))
+        thread.finished.connect(
+            on_ui_thread(lambda: setattr(window, "_save_in_progress", False), window)
+        )
 
     window._run_job(worker, configure=_wire)
 

@@ -41,9 +41,15 @@ DERIVED_CHANNEL_UNITS: dict[str, str] = {
 }
 
 
-def is_derived_prop_channel(column_name: str) -> str | None:
+def is_derived_prop_channel(
+    column_name: str,
+    companion_units: Mapping[str, str] | None = None,
+) -> str | None:
     """Return the unit string if *column_name* is a recognized derived prop channel, else None."""
-    lowered = column_name.strip().lower()
+    stripped = column_name.strip()
+    if companion_units is not None and stripped in companion_units:
+        return str(companion_units[stripped])
+    lowered = stripped.lower()
     for suffix, unit in DERIVED_CHANNEL_UNITS.items():
         if lowered == suffix or lowered.endswith(f"_{suffix}"):
             return unit
@@ -82,9 +88,7 @@ def prop_features_for(
         return _ladder_features(prop, cameras or {})
     if isinstance(prop, BeltProp):
         return _belt_features(prop)
-    if isinstance(prop, BallProp):
-        return _ball_features(prop)
-    return ()
+    return _ball_features(prop)
 
 
 def derived_specs_for_prop(prop: PhysicalProp) -> tuple[tuple[str, str, str], ...]:
@@ -190,26 +194,25 @@ def _ladder_features(
                         )
                     )
     for num, ends in generated_ladder_rungs(resolved):
-        if len(ends) == 1 and ends[0] is not None:
+        if len(ends) == 1:
             specs.append(
                 PropFeatureSpec(f"est_step_{num}", f"Step {num} (est.)", "Generated rungs")
             )
-        elif len(ends) >= 2:
-            for side_idx, side in enumerate(("left", "right")):
-                if side_idx < len(ends) and ends[side_idx] is not None:
-                    specs.append(
-                        PropFeatureSpec(
-                            f"est_rung_{num}_{side}",
-                            f"Rung {num} ({side}, est.)",
-                            "Generated rungs",
-                        )
+        else:
+            for side in ("left", "right"):
+                specs.append(
+                    PropFeatureSpec(
+                        f"est_rung_{num}_{side}",
+                        f"Rung {num} ({side}, est.)",
+                        "Generated rungs",
                     )
+                )
     return tuple(specs)
 
 
 def generated_ladder_rungs(
     resolved_ladder: Ladder,
-) -> tuple[tuple[int, tuple[Point3 | None, ...]], ...]:
+) -> tuple[tuple[int, tuple[Point3, ...]], ...]:
     pattern = resolved_ladder.pattern
     if pattern is None:
         return ()
@@ -224,11 +227,13 @@ def generated_ladder_rungs(
         rung_places(solved, pat_tuple, between_endpoints=pattern.between_endpoints),
         between_endpoints=pattern.between_endpoints,
     )
-    out: list[tuple[int, tuple[Point3 | None, ...]]] = []
+    out: list[tuple[int, tuple[Point3, ...]]] = []
     for num, pts in layout.generated:
-        typed = tuple(None if p is None else (float(p[0]), float(p[1]), float(p[2])) for p in pts)
-        if any(p is not None for p in typed):
-            out.append((num, typed))
+        typed: list[Point3] = []
+        for p in pts:
+            assert p is not None
+            typed.append((float(p[0]), float(p[1]), float(p[2])))
+        out.append((num, tuple(typed)))
     return tuple(out)
 
 
@@ -268,7 +273,7 @@ def _ball_features(ball: BallProp) -> tuple[PropFeatureSpec, ...]:
     specs: list[PropFeatureSpec] = [
         PropFeatureSpec("centre", "Sphere centre", "Support geometry", clicked_reference=True)
     ]
-    if ball.binding is not None and ball.surface_marks:
+    if ball.binding is not None:
         for idx in range(len(ball.surface_marks)):
             specs.append(
                 PropFeatureSpec(
@@ -367,8 +372,13 @@ class PropTrackingSelectionStore:
         return {
             name: (cfg.features, cfg.targets, cfg.include_derived)
             for name, cfg in sorted(self._configs.items())
-            if cfg != PropTrackingConfig()
         }
+
+    def forget_prop(self, prop_name: str) -> None:
+        """Remove stored selection overrides for a deleted prop."""
+        if prop_name in self._configs:
+            del self._configs[prop_name]
+            self._notify()
 
     def apply_snapshot(self, snapshot: Mapping[str, tuple[Any, Any, bool]]) -> bool:
         """Adopt *snapshot* and notify observers when anything changed."""
@@ -421,8 +431,6 @@ class PropTrackingSelectionStore:
         """Serialize non-default prop selections for ``SessionState``."""
         out: dict[str, dict[str, Any]] = {}
         for name, cfg in sorted(self._configs.items()):
-            if cfg == PropTrackingConfig():
-                continue
             entry: dict[str, Any] = {"include_derived": cfg.include_derived}
             if cfg.features is not None:
                 entry["features"] = list(cfg.features)

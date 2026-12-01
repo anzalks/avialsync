@@ -22,9 +22,11 @@ from typing import Any
 import h5py
 import numpy as np
 
-from avialsync.core.custom_markers import is_custom_marker_path
 from avialsync.core.errors import RotaryCalibrationError
 from avialsync.core.pose import split_channel
+from avialsync.core.prop_tracking_export import is_prop_tracking_csv_path
+from avialsync.core.registry import is_own_sidecar
+from avialsync.core.reprojected_pose_export import is_reprojected_pose_path
 from avialsync.core.rig_naming import match_label
 from avialsync.core.settings_schema import Setting
 from avialsync.core.source import (
@@ -48,22 +50,12 @@ from avialsync.loaders.aol_pairing import (
 logger = logging.getLogger(__name__)
 
 #: Anatomical order of the AOL rig: up one forelimb, across the head bar, and
-#: down the other. Consecutive members are bones; the chain is walked in order,
-#: so a rig missing a joint links straight across it — a session without
-#: ``left_elbow`` joins ``left_paw`` to ``left_shoulder`` rather than losing
-#: that side of the animal to two dropped edges.
-#:
-#: This is the AOL pipeline's own rig, not a guess about anatomy in general:
-#: it applies only to a folder ``AOLSessionSource`` claimed, only when
-#: ``trial_config.yml`` declares no skeleton of its own, and only to the parts
-#: the EKS export actually contains. A rig it does not recognise produces
-#: nothing and leaves the 3D view to detect its own.
-#: One Data Streams lane for everything the pipeline derived from the cameras:
-#: 3D pose, per-camera 2D pose, and the extracted ROI metrics. They are read
-#: from the same videos frame for frame, so their coverage spans are the same
-#: span, and one recording drew seven identical lanes above the encoder trace
-#: whose span is the only one that differs. The videos keep their own lanes:
-#: that a camera is present is not the same statement as that it was tracked.
+#: down the other. Consecutive members are bones; a rig missing a joint links
+#: straight across it rather than losing two edges. Applies only when
+#: ``trial_config.yml`` declares no skeleton of its own.
+#: One Data Streams lane for everything derived frame-for-frame from the cameras
+#: (3D pose, per-camera 2D pose, and extracted ROI metrics); raw videos keep
+#: their own lanes because camera presence differs from tracking coverage.
 VIDEO_DERIVED_COVERAGE_GROUP = "Video tracking"
 
 DEFAULT_SKELETON_CHAIN: tuple[str, ...] = (
@@ -436,20 +428,17 @@ def build_manifest(session_dir: Path) -> AOLManifest:
                 manifest.videos = labeled_videos
                 manifest.camera_labels = [_camera_label_from_labeled(v) for v in labeled_videos]
 
-    # ── Discover EKS tracking files ──────────────────────────────────
-    # Search in pose-3d/*/ subdirectories
+    # ── Discover EKS tracking files (excluding AvialSync sidecars/exports) ──
     pose_3d = session_dir / "pose-3d"
     if pose_3d.is_dir():
         for sub in pose_3d.iterdir():
             if sub.is_dir():
                 for csv_file in sub.glob("*_eks*.csv"):
-                    # `_eks_custom_markers.csv` is our own output and matches.
-                    if not is_custom_marker_path(csv_file):
+                    if not _is_exported_or_sidecar_csv(csv_file):
                         manifest.eks_files.append(csv_file)
 
-    # Also check directly in session dir
     for csv_file in session_dir.glob("*_eks*.csv"):
-        if not is_custom_marker_path(csv_file):
+        if not _is_exported_or_sidecar_csv(csv_file):
             manifest.eks_files.append(csv_file)
 
     manifest.eks_files.sort()
@@ -995,12 +984,24 @@ def _video_items(manifest: AOLManifest, anchor_epoch: float, registry: Any) -> l
     return items
 
 
+def _is_exported_or_sidecar_csv(path: Path) -> bool:
+    """Return whether *path* is an AvialSync sidecar or exported pose/prop CSV."""
+    return (
+        is_own_sidecar(path)
+        or is_reprojected_pose_path(path)
+        or is_prop_tracking_csv_path(path)
+        or path.name.lower().endswith("_corrected.csv")
+    )
+
+
 def _eks_items(manifest: AOLManifest, anchor_epoch: float) -> list[SessionItem]:
     """3D triangulated pose, which drives the 3D view rather than a plot row."""
     from avialsync.loaders.aol_eks_loader import AOLEksLoader
 
     items: list[SessionItem] = []
     for eks_file in manifest.eks_files:
+        if _is_exported_or_sidecar_csv(eks_file):
+            continue
         start_epoch = _rebased(resolve_eks_start_epoch(eks_file, manifest), anchor_epoch)
         items.append(
             SessionItem(
@@ -1014,15 +1015,10 @@ def _eks_items(manifest: AOLManifest, anchor_epoch: float) -> list[SessionItem]:
                     "_is_frame_indexed": True,
                     "role": "pose3d",
                 },
-                # Named by where it goes, not by what reads it. A session emits
-                # one 3D file and one 2D file per camera, all ending "_eks.csv"
-                # and all detected as "Tracking Data (2D/3D)" — and none of them
-                # becomes a plot row, so the filename alone left no way
-                # to tell which drives the 3D view and which paint a video.
+                # Named by where it goes: one 3D file and one 2D file per camera
+                # all end "_eks.csv", so the label states which view it drives.
                 label=f"{eks_file.name} — 3D pose",
                 coverage_group=VIDEO_DERIVED_COVERAGE_GROUP,
-                # Emitted as `frame/fps + start_epoch`, and `start_epoch` is
-                # rebased, so this file's axis counts from midnight.
                 source_epoch=anchor_epoch or None,
             )
         )

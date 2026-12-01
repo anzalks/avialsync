@@ -164,7 +164,7 @@ class _AcceptingExportDialog:
 
     target: Path = Path()
 
-    def __init__(self, items: list, _parent: object = None) -> None:
+    def __init__(self, items: list, _parent: object = None, **_kwargs: object) -> None:
         self._items = items
 
     def exec(self) -> int:

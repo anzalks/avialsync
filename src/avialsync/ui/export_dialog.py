@@ -25,6 +25,7 @@ set decodes a video frame for every corrected image.
 from __future__ import annotations
 
 import dataclasses
+import os
 from collections.abc import Callable
 from pathlib import Path
 
@@ -141,13 +142,21 @@ class ExportChangesDialog(QDialog):
             tr("Tick what to write, and where each file should go")
         )
         layout.addWidget(self._table)
+        layout.addWidget(self._build_button_box())
+        self._table.itemChanged.connect(self._update_can_export)
+        self.set_items(items)
 
+    def _build_button_box(self) -> QDialogButtonBox:
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
-        buttons.button(QDialogButtonBox.StandardButton.Ok).setText(tr("Export"))
+        export_btn = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        export_btn.setText(tr("Export"))
+        export_btn.setAccessibleName(tr("Export selected artifacts"))
+        cancel_btn = buttons.button(QDialogButtonBox.StandardButton.Cancel)
+        cancel_btn.setAccessibleName(tr("Cancel export"))
         self._pick_markers_button: QPushButton | None = None
-        if on_pick_reprojection is not None:
+        if self._on_pick_reprojection is not None:
             pick_btn = buttons.addButton(
                 tr("Pick Reprojection Markers…"),
                 QDialogButtonBox.ButtonRole.ActionRole,
@@ -159,7 +168,7 @@ class ExportChangesDialog(QDialog):
             pick_btn.clicked.connect(self._handle_pick_reprojection)
             self._pick_markers_button = pick_btn
         self._pick_props_button: QPushButton | None = None
-        if on_pick_prop_features is not None:
+        if self._on_pick_prop_features is not None:
             prop_btn = buttons.addButton(
                 tr("Pick Prop Tracking Features…"),
                 QDialogButtonBox.ButtonRole.ActionRole,
@@ -172,10 +181,8 @@ class ExportChangesDialog(QDialog):
             self._pick_props_button = prop_btn
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-        self._export_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
-        self._table.itemChanged.connect(self._update_can_export)
-        self.set_items(items)
+        self._export_button = export_btn
+        return buttons
 
     def _handle_pick_reprojection(self) -> None:
         if self._on_pick_reprojection is None:
@@ -244,24 +251,7 @@ class ExportChangesDialog(QDialog):
             self._table.setItem(row, 1, destination)
 
             if item.kind == RETRAINING_SET:
-                profile = QComboBox(self._table)
-                profile.addItem(tr("DeepLabCut"), "dlc")
-                if not item.multi_animal:
-                    profile.addItem(tr("Lightning Pose (single view)"), "lightning_pose")
-                profile.setAccessibleName(
-                    tr("Training format for {title}").format(title=item.title)
-                )
-                profile.setAccessibleDescription(tr("Choose the project format for these labels"))
-                profile.setCurrentIndex(max(0, profile.findData(prof_val)))
-                self._table.setCellWidget(row, 2, profile)
-
-                scorer = QLineEdit(self._table)
-                scorer.setText(scor_val)
-                scorer.setPlaceholderText(tr("Project scorer"))
-                scorer.setAccessibleName(tr("Project scorer for {title}").format(title=item.title))
-                scorer.setAccessibleDescription(tr("Enter the scorer name used by your project"))
-                scorer.textChanged.connect(self._update_can_export)
-                self._table.setCellWidget(row, 3, scorer)
+                self._populate_retraining_cells(row, item, prof_val, scor_val)
             else:
                 self._table.removeCellWidget(row, 2)
                 self._table.removeCellWidget(row, 3)
@@ -276,8 +266,28 @@ class ExportChangesDialog(QDialog):
         self._table.blockSignals(False)
         self._update_can_export()
 
+    def _populate_retraining_cells(
+        self, row: int, item: ExportItem, prof_val: str, scor_val: str
+    ) -> None:
+        profile = QComboBox(self._table)
+        profile.addItem(tr("DeepLabCut"), "dlc")
+        if not item.multi_animal:
+            profile.addItem(tr("Lightning Pose (single view)"), "lightning_pose")
+        profile.setAccessibleName(tr("Training format for {title}").format(title=item.title))
+        profile.setAccessibleDescription(tr("Choose the project format for these labels"))
+        profile.setCurrentIndex(max(0, profile.findData(prof_val)))
+        self._table.setCellWidget(row, 2, profile)
+
+        scorer = QLineEdit(self._table)
+        scorer.setText(scor_val)
+        scorer.setPlaceholderText(tr("Project scorer"))
+        scorer.setAccessibleName(tr("Project scorer for {title}").format(title=item.title))
+        scorer.setAccessibleDescription(tr("Enter the scorer name used by your project"))
+        scorer.textChanged.connect(self._update_can_export)
+        self._table.setCellWidget(row, 3, scorer)
+
     def _update_can_export(self, changed: object = None) -> None:
-        """Keep destination tooltips synced and validate any selected training scorer."""
+        """Keep destination tooltips synced and validate every checked export row."""
         if isinstance(changed, QTableWidgetItem) and changed.column() == 1:
             text = changed.text().strip()
             if changed.toolTip() != text:
@@ -290,28 +300,41 @@ class ExportChangesDialog(QDialog):
                 tr("Select at least one artifact or reprojection marker to export")
             )
             return
-        valid = True
+        reason = self._invalid_export_reason()
+        self._export_button.setEnabled(reason is None)
+        self._export_button.setToolTip(reason or "")
+
+    def _invalid_export_reason(self) -> str | None:
+        checked_count = 0
+        seen_targets: set[str] = set()
         for row, item in enumerate(self._items):
             title = self._table.item(row, 0)
-            if item.kind != RETRAINING_SET or title is None:
+            if title is None or title.checkState() != Qt.CheckState.Checked:
                 continue
-            if title.checkState() != Qt.CheckState.Checked:
-                continue
+            checked_count += 1
             destination = self._table.item(row, 1)
-            if destination is None or not destination.text().strip():
-                valid = False
-            scorer = self._table.cellWidget(row, 3)
-            if not isinstance(scorer, QLineEdit):
-                valid = False
-                continue
-            try:
-                training_csv_path(Path("."), "video", scorer.text().strip(), "dlc")
-            except ValueError:
-                valid = False
-        self._export_button.setEnabled(valid)
-        self._export_button.setToolTip(
-            "" if valid else tr("Enter a portable scorer name used by the target project")
-        )
+            dest_text = destination.text().strip() if destination is not None else ""
+            if not dest_text:
+                return tr("Choose a destination for every ticked artifact")
+            norm_target = os.path.normcase(os.path.abspath(dest_text))
+            if norm_target in seen_targets:
+                return tr("Each ticked artifact must have a distinct destination")
+            seen_targets.add(norm_target)
+            if item.kind == RETRAINING_SET and not self._row_has_valid_scorer(row):
+                return tr("Enter a portable scorer name used by the target project")
+        if checked_count == 0:
+            return tr("Tick at least one artifact to export")
+        return None
+
+    def _row_has_valid_scorer(self, row: int) -> bool:
+        scorer = self._table.cellWidget(row, 3)
+        if not isinstance(scorer, QLineEdit):
+            return False
+        try:
+            training_csv_path(Path("."), "video", scorer.text().strip(), "dlc")
+        except ValueError:
+            return False
+        return True
 
     def _browse(self, index: int) -> None:
         item = self._table.item(index, 1)

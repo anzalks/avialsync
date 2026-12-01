@@ -57,15 +57,16 @@ The **Exports** inspector page shows every output as a visible button. The same 
 
 | Export | What you get | Use it for |
 |---|---|---|
-| **Export Changes…** | Annotation rows, one edited pose copy per source with corrections or accepted identity swaps, and a DeepLabCut or single-view Lightning Pose retraining set when frames were hand-corrected | Analysis and pose-model retraining |
+| **Export Changes…** | Annotation rows, one edited pose copy per source with corrections or accepted identity swaps, a DeepLabCut or single-view Lightning Pose retraining set when frames were hand-corrected, per-camera calibrated 3D-to-2D reprojected pose CSVs (`*_reprojected.csv`), and frame-matched 3D (`*_prop_3d.csv`) and 2D (`*_prop_2d.csv`) physical-prop tracking CSVs | Analysis, drop-in 2D/3D pose or apparatus pipelines, and pose-model retraining |
 | **Export Snapshot…** | A composed figure of the current moment | Figures, notes, lab reports |
 | **Export Trimmed Video Clip…** | The marked range, copied out of each loaded camera without overwriting existing files | Sharing a moment without re-encoding it |
 | **Export Stimulus Grid…** | Selected TTL- or session-event windows as a multi-column comparison grid MP4 (cameras, imaging, and overlaid sensor bands) or separate trimmed clips per event | Comparing or extracting repeated stimuli across cameras, imaging and sensors |
 | **Export Data Slice…** | The marked range of the loaded signals | Analysis in another tool |
 
 **Export Changes…** is also the **Export…** button in the Changes tab; it is one action, so the two
-cannot offer different things. It lists only the recordings that actually have something to export,
-and nothing is written until you choose it. [Correcting a tracked
+cannot offer different things. It lists only the recordings and apparatus that actually have something
+to export — with inline **Pick Markers…** and **Pick Prop Features…** buttons when 3D reprojection or
+physical props are present — and nothing is written until you choose it. [Correcting a tracked
 point](../user-guide/index.md#correcting-a-tracked-point) covers the pose outputs in full.
 
 **An export that has nothing to work on is greyed out, and says why.** Export Data Slice needs
@@ -85,9 +86,11 @@ existing output intact, and a destination that names a loaded source or the disp
 rejected before writing.
 
 Exports carry an `avialsync` schema ID, program version, UTC write time, and source names and sizes
-where their format permits it. Corrected pose and retraining CSVs keep their strict
-three-row headers (four for multi-animal DeepLabCut) and get a sibling `<name>_avialsync.json`
-provenance file. Annotation CSVs also
+where their format permits it. Corrected pose, reprojected pose (`*_reprojected.csv`), 2D prop
+tracking (`*_prop_2d.csv`), and retraining CSVs keep their strict three-row headers (four for
+multi-animal DeepLabCut) and get a sibling `<name>_avialsync.json` provenance file (`*_reprojected.csv`
+preserves row zero's original `scorer` verbatim so downstream scorer-indexed scripts run unchanged,
+and 3D prop tracking `*_prop_3d.csv` likewise writes a sibling `_avialsync.json` companion). Annotation CSVs also
 get a JSON companion. Data slice CSVs have a final provenance comment; Parquet embeds the record
 in schema metadata; PNG snapshots carry PNG text fields; MP4 clips record their actual keyframe
 start in the container comment. CSV files use UTF-8 without a BOM. For a retraining set, enter your

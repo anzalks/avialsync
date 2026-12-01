@@ -199,13 +199,17 @@ jobs:
     name: Read the Docs build
     runs-on: ubuntu-24.04
     env:
-      PIP_CONSTRAINT: ${{ github.workspace }}/requirements/ci-py3.11.txt
-      PIP_BUILD_CONSTRAINT: ${{ github.workspace }}/requirements/ci-py3.11.txt
+      PIP_CONSTRAINT: ${{ github.workspace }}/requirements/ci-py3.12.txt
+      PIP_BUILD_CONSTRAINT: ${{ github.workspace }}/requirements/ci-py3.12.txt
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.11"
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            requirements/ci-py*.txt
       - name: Install constrained pip
         run: python -m pip install --upgrade pip
       - name: Install documentation dependencies

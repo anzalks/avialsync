@@ -96,10 +96,10 @@ def start_data_import(
             fps, provisional = frame_rate_for_tracking(window, config)
             config["fps"] = fps
             config["fps_provisional"] = provisional
+        prepare = getattr(loader_cls, "prepare_import_config", None)
+        if callable(prepare):
+            config = prepare(path, config)
         if config.get("fps_provisional"):
-            # Imported anyway, at an assumed rate, and re-imported the moment a
-            # camera can date these frames (never block, always
-            # inform). The quality badge carries the "assumed" until then.
             window._frame_indexed_sources.append((path, loader_cls, config))
 
     window._enqueue_import(path, loader_cls, config)
@@ -210,24 +210,16 @@ def on_import_thread_finished(window: MainWindow) -> None:
     if not window.import_state.pending:
         return
     path, loader_cls, config = window.import_state.pending.popleft()
-    QTimer.singleShot(0, lambda: window._start_import(path, loader_cls, config))
+    QTimer.singleShot(0, window, lambda: window._start_import(path, loader_cls, config))
 
 
 def rebind_frame_indexed_sources(window: MainWindow) -> None:
-    """Re-import provisional frame-indexed sources now a camera can date them.
-
-    Each source resolves its own rate: two tracking files may name two cameras,
-    and the one whose camera is still missing stays provisional rather than
-    being dated by somebody else's video.
-    """
+    """Re-import provisional frame-indexed sources now a camera can date them."""
     pending = list(window._frame_indexed_sources)
     window._frame_indexed_sources.clear()
     for dlc_path, loader_cls, config in pending:
         fps, provisional = frame_rate_for_tracking(window, config)
         if provisional or window.sidebar.sensor_widget(str(dlc_path)) is None:
-            # Still undated, or its first import has not landed: replacing it
-            # now removed nothing and both imports arrived, as two sources.
-            # It is rebound when that import finishes.
             window._frame_indexed_sources.append((dlc_path, loader_cls, config))
             continue
         teardown_for_rebind(window, dlc_path)

@@ -350,6 +350,7 @@ class MainWindow(QMainWindow):
         self._inspector_actions: list[QAction] = []
         self._letter_shortcuts: set[str] = set()
         self._action_preconditions: list[tuple[QAction, Callable[[], bool], str, str]] = []
+        self._demo_launch: Any = None
 
     def _init_video_state(self) -> None:
         """Per-video timing, alignment evidence, trigger files, and pending imports."""
@@ -841,6 +842,9 @@ class MainWindow(QMainWindow):
         encodes video, so it goes through the activity bar like any other long
         job rather than blocking the window.
         """
+        if self._demo_launch is not None and self._demo_launch.is_running():
+            self._demo_launch.raise_dialog()
+            return
         from avialsync.demo import DemoLaunch
 
         try:
@@ -1308,11 +1312,17 @@ class MainWindow(QMainWindow):
         self._close_step("stopping playback", self.player.stop)
         self._close_step("saving window geometry", self._save_geometry)
         self._close_step("writing the final autosave", self._autosave_before_close)
+        self._close_step("stopping demo preparation", self._shutdown_demo)
         self._close_step("stopping background jobs", self._job_manager.shutdown)
         self._close_step("releasing pending cache deliveries", self._release_import_deliveries)
         self._close_step("shutting down video panes", self.video_grid.shutdown)
         self._close_step("shutting down imaging pane", self.imaging_pane.shutdown)
         super().closeEvent(event)
+
+    def _shutdown_demo(self) -> None:
+        """Stop any in-flight demo generation before window teardown."""
+        if self._demo_launch is not None:
+            self._demo_launch.shutdown()
 
     def _remove_app_event_filter(self) -> None:
         """Detach from the application before this window is destroyed.
@@ -1490,6 +1500,7 @@ class MainWindow(QMainWindow):
 
     def _toggle_point_edit_mode(self, enabled: bool) -> None:
         point_edit_controller.toggle_point_edit_mode(self, enabled)
+        self._refresh_action_availability()
 
     def _on_tracked_point_moved(self, move: object) -> None:
         point_edit_controller.on_tracked_point_moved(self, move)

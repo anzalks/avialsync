@@ -48,6 +48,7 @@ class PropExportReport:
     written_rows: int = 0
     landmarks: tuple[str, ...] = ()
     derived_channels: tuple[str, ...] = ()
+    derived_units: tuple[tuple[str, str], ...] = ()
 
 
 def is_prop_tracking_csv_path(path: Path | str) -> bool:
@@ -56,17 +57,28 @@ def is_prop_tracking_csv_path(path: Path | str) -> bool:
     return lowered.endswith(PROP_3D_SUFFIX) or lowered.endswith(PROP_2D_SUFFIX)
 
 
-def prop_3d_csv_path(folder: Path | str, prop_name: str) -> Path:
+def prop_3d_csv_path(
+    folder: Path | str,
+    prop_name: str,
+    *,
+    prop_slug: str = "",
+) -> Path:
     """Default ``<PropName>_prop_3d.csv`` destination inside *folder*."""
-    stem = sanitize_feature_token(prop_name, "prop")
+    stem = prop_slug or sanitize_feature_token(prop_name, "prop")
     return Path(folder) / f"{stem}{PROP_3D_SUFFIX}"
 
 
-def prop_2d_csv_path(video_or_pose: Path | str, prop_name: str) -> Path:
+def prop_2d_csv_path(
+    video_or_pose: Path | str,
+    prop_name: str,
+    *,
+    camera_stem: str = "",
+    prop_slug: str = "",
+) -> Path:
     """Default ``<CameraStem>_<PropName>_prop_2d.csv`` beside *video_or_pose*."""
     disk = on_disk(video_or_pose)
-    prop_stem = sanitize_feature_token(prop_name, "prop")
-    cam_stem = disk.stem
+    prop_stem = prop_slug or sanitize_feature_token(prop_name, "prop")
+    cam_stem = camera_stem.strip() or disk.stem
     if cam_stem.lower().endswith("_eks"):
         cam_stem = cam_stem[:-4]
     return disk.with_name(f"{cam_stem}_{prop_stem}{PROP_2D_SUFFIX}")
@@ -84,6 +96,7 @@ def write_prop_3d_csv(
     provenance_sources = tuple(dict.fromkeys(Path(s) for s in sources if str(s)))
     landmarks = tuple(evaluated.features_xyz)
     derived_names = tuple(evaluated.derived)
+    derived_units = tuple((name, evaluated.derived_units.get(name, "")) for name in derived_names)
 
     header = ["fnum"]
     for fid in landmarks:
@@ -109,6 +122,7 @@ def write_prop_3d_csv(
                 written_rows=written_rows,
                 landmarks=landmarks,
                 derived_channels=derived_names,
+                derived_units=derived_units,
             )
         )
 
@@ -229,4 +243,5 @@ def _write_prop_provenance(
     payload["prop_landmarks"] = list(report.landmarks)
     if report.derived_channels:
         payload["derived_channels"] = list(report.derived_channels)
+        payload["derived_units"] = dict(report.derived_units)
     write_companion(target_path, payload, sources=sources)

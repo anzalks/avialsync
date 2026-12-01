@@ -166,6 +166,19 @@ retraining set for DeepLabCut or single-view Lightning Pose: a new folder whose 
 into the project root. See [Correcting a tracked
 point](user-guide/index.md#correcting-a-tracked-point).
 
+When 3D pose tracks and camera calibration are loaded, **File → Export Changes…** can also write a
+per-camera reprojected 2D pose CSV (`<pose_stem>_reprojected.csv`, or
+`<camera_stem>_<3d_stem>_reprojected.csv` when no 2D pose CSV is loaded for that camera) alongside a
+`_avialsync.json` provenance companion. Reprojected exports preserve the original 3-row multi-index
+header, `scorer`, unselected 2D columns, and `likelihood` untouched (or write a synthetic 3-row
+DeepLabCut-style header with `likelihood = 1.0` when generated without a template 2D pose CSV).
+Accepted physical props likewise export frame-matched 3D (`<Prop>_prop_3d.csv`, EKS-compatible
+`time_s` + `<landmark>_x/_y/_z` + optional derived kinematic columns) and per-camera 2D
+(`<Camera>_<Prop>_prop_2d.csv`, 3-row multi-index `x`, `y`, `likelihood`) CSVs with `_avialsync.json`
+companions. Opening or dragging a `*_reprojected.csv`, `*_prop_3d.csv`, or `*_prop_2d.csv` file
+directly loads it through `Tracking Data (2D/3D)` or `3D Tracking (EKS)`, while folder scans skip all
+three so dropping a recording directory does not duplicate tracks.
+
 ### Vicon Nexus motion capture
 
 Drop a Vicon session folder containing `.c3d` trials, matching `.xcp` calibration files, and the

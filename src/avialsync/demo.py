@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
+import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
+import av
 import numpy as np
 from PySide6.QtCore import QObject, QThread, QTimer, Signal, Slot
+from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -143,7 +147,9 @@ def _generate_video(
     no media runtime installed — the point of decoding in-process, and the last
     place the application shelled out to FFmpeg.
     """
-    partial_path = video_path.with_name(f"{video_path.stem}.partial{video_path.suffix}")
+    partial_path = video_path.with_name(
+        f"{video_path.stem}.partial.{os.getpid()}.{uuid.uuid4().hex[:8]}{video_path.suffix}"
+    )
     partial_path.unlink(missing_ok=True)
 
     height, width = _DEMO_SIZE
@@ -472,6 +478,12 @@ def load_demo(window: DemoWindow, data: DemoData) -> None:
     )
 
 
+logger = logging.getLogger(__name__)
+
+#: Detached demo threads that exceeded close timeout so ~QThread never aborts.
+_ABANDONED_DEMO: list[tuple[QThread, QObject]] = []
+
+
 class DemoProgressDialog(QDialog):
     """Show demo generation progress and an inspectable activity log."""
 
@@ -479,6 +491,8 @@ class DemoProgressDialog(QDialog):
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
+        self._closing_from_owner = False
+        self._cancel_emitted = False
         self.setWindowTitle(tr("Preparing AvialSync Demo"))
         # Not modal. Demo generation encodes four videos and can take
         # minutes; the log below is worth watching, and the window behind it
@@ -499,7 +513,28 @@ class DemoProgressDialog(QDialog):
         layout.addWidget(self._progress)
         layout.addWidget(self._log)
         layout.addLayout(buttons)
-        self._cancel.clicked.connect(self.cancelled)
+        self._cancel.clicked.connect(self._emit_cancelled_once)
+
+    def _emit_cancelled_once(self) -> None:
+        """Emit cancelled at most once unless programmatically closed by owner."""
+        if not self._closing_from_owner and not self._cancel_emitted:
+            self._cancel_emitted = True
+            self.cancelled.emit()
+
+    def close_from_owner(self) -> None:
+        """Close programmatically without treating dismissal as user cancel."""
+        self._closing_from_owner = True
+        self.close()
+
+    def reject(self) -> None:
+        """Treat Esc dismissal as cancellation of demo preparation."""
+        self._emit_cancelled_once()
+        super().reject()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        """Treat window-frame dismissal as cancellation unless owner-closed."""
+        self._emit_cancelled_once()
+        super().closeEvent(event)
 
     @Slot(int, str)
     def update_progress(self, value: int, message: str) -> None:
@@ -522,7 +557,7 @@ class DemoGenerationWorker(QObject):
         try:
             thread = QThread.currentThread()
             data = ensure_demo_data(self.progress.emit, thread.isInterruptionRequested)
-        except (OSError, RuntimeError) as error:
+        except (OSError, RuntimeError, ValueError, av.FFmpegError) as error:
             self.failed.emit(str(error))
             return
         self.finished.emit(data)
@@ -534,6 +569,8 @@ class DemoLaunch(QObject):
     def __init__(self, window: MainWindow) -> None:
         super().__init__(window)
         self._window = window
+        self._cancelled = False
+        self._shutting_down = False
         self._dialog = DemoProgressDialog(window)
         self._thread = QThread(self)
         self._worker = DemoGenerationWorker()
@@ -559,9 +596,38 @@ class DemoLaunch(QObject):
         self._dialog.show()
         self._thread.start()
 
+    def is_running(self) -> bool:
+        """Return whether demo preparation is still running."""
+        return self._thread.isRunning()
+
+    def raise_dialog(self) -> None:
+        """Bring the active demo preparation dialog to the front."""
+        self._dialog.show()
+        self._dialog.raise_()
+        self._dialog.activateWindow()
+
+    def shutdown(self, timeout_ms: int = 2000) -> None:
+        """Stop demo preparation on window close without blocking teardown."""
+        self._shutting_down = True
+        self._dialog.close_from_owner()
+        if not self._thread.isRunning():
+            return
+        self._thread.requestInterruption()
+        self._thread.quit()
+        if not self._thread.wait(timeout_ms):
+            logger.warning(
+                "Demo preparation thread did not stop within %d ms; detaching",
+                timeout_ms,
+            )
+            self._thread.setParent(None)
+            _ABANDONED_DEMO.append((self._thread, self._worker))
+
     @Slot()
     def _on_cancelled(self) -> None:
         """Request cancellation without touching the worker from the UI thread."""
+        if self._cancelled:
+            return
+        self._cancelled = True
         self._thread.requestInterruption()
         self._dialog.update_progress(self._dialog._progress.value(), "Cancelling demo preparation…")
         self._dialog._cancel.setEnabled(False)
@@ -569,9 +635,11 @@ class DemoLaunch(QObject):
     @Slot(object)
     def _on_finished(self, data: object) -> None:
         """Close progress UI and load the newly available demo files."""
-        self._dialog.close()
+        self._dialog.close_from_owner()
+        if self._cancelled or self._shutting_down:
+            return
         if isinstance(data, DemoData):
-            QTimer.singleShot(0, lambda: load_demo(self._window, data))
+            QTimer.singleShot(0, self._window, lambda: load_demo(self._window, data))
 
     @Slot(str)
     def _on_failed(self, message: str) -> None:
@@ -582,8 +650,8 @@ class DemoLaunch(QObject):
         cause, and the command's raw diagnostic text behind Show details rather
         than in the message itself.
         """
-        self._dialog.close()
-        if message == "Demo preparation was cancelled.":
+        self._dialog.close_from_owner()
+        if self._cancelled or self._shutting_down or message == "Demo preparation was cancelled.":
             return
         self._window.report_failure(
             SourceOpenError(message), doing=tr("The demo could not be prepared")

@@ -46,10 +46,10 @@ def build_overlays_menu(window: MainWindow, register: Register) -> None:
             window._overlays_menu.addSeparator()
         current_group = layer.group
 
-        action = window._overlays_menu.addAction(layer.label)
+        action = window._overlays_menu.addAction(tr(layer.label))
         action.setCheckable(True)
         action.setChecked(window.overlay_state.is_visible(layer.overlay_id))
-        action.setToolTip(layer.description)
+        action.setToolTip(tr(layer.description))
         if layer.locked:
             # Registered and shown, but not switchable. Greyed with the
             # reason in the tooltip, so the exception stays visible rather
@@ -110,9 +110,16 @@ def set_all_overlays(window: MainWindow, visible: bool) -> None:
             window._on_overlay_toggled(layer.overlay_id, visible)
 
 
+def _attach_menu(window: MainWindow, parent: QMenuBar | QMenu, sub: QMenu) -> QMenu:
+    """Add *sub* to *parent* and retain a Python reference on *window*."""
+    parent.addMenu(sub)
+    window.__dict__.setdefault("_menus", []).append(sub)
+    return sub
+
+
 def build_view_menu(window: MainWindow, menu: QMenuBar, _reg: Register) -> QMenu:
     """Create View actions without duplicating their QAction identity."""
-    view_menu = menu.addMenu(tr("View"))
+    view_menu = _attach_menu(window, menu, QMenu(tr("View"), menu))
     _view_modes(window, view_menu, _reg)
     _view_overlays(window, view_menu, _reg)
     _view_panels(window, view_menu, _reg)
@@ -123,7 +130,7 @@ def build_view_menu(window: MainWindow, menu: QMenuBar, _reg: Register) -> QMenu
 
 def _view_modes(window: MainWindow, view_menu: QMenu, _reg: Register) -> None:
     """Offer appearance and time display modes."""
-    theme_menu = view_menu.addMenu(tr("Theme"))
+    theme_menu = _attach_menu(window, view_menu, QMenu(tr("Theme"), view_menu))
     window._theme_group = QActionGroup(window)
     for label, key in [("System", "system"), ("Dark", "dark"), ("Light", "light")]:
         ta = theme_menu.addAction(label)
@@ -133,7 +140,7 @@ def _view_modes(window: MainWindow, view_menu: QMenu, _reg: Register) -> None:
     window._theme_group.triggered.connect(window._on_theme_selected)
     window._sync_theme_menu()
 
-    font_menu = view_menu.addMenu(tr("Font Size"))
+    font_menu = _attach_menu(window, view_menu, QMenu(tr("Font Size"), view_menu))
     window._font_size_group = QActionGroup(window)
     # The same choices and names as Preferences: one authority (rule 15).
     font_setting = setting_for("font/preference")
@@ -146,7 +153,7 @@ def _view_modes(window: MainWindow, view_menu: QMenu, _reg: Register) -> None:
     window._font_size_group.triggered.connect(window._on_font_size_selected)
     window._sync_font_size_menu()
 
-    time_menu = view_menu.addMenu(tr("Time Display"))
+    time_menu = _attach_menu(window, view_menu, QMenu(tr("Time Display"), view_menu))
     window._time_mode_group = QActionGroup(window)
     for label, mode in [
         ("Relative (HH:MM:SS)", TimeDisplayMode.RELATIVE),
@@ -168,7 +175,7 @@ def _view_overlays(window: MainWindow, view_menu: QMenu, _reg: Register) -> None
     # Reset Plot Zoom — single authority; QShortcut removed from _setup_shortcuts
     # Overlays: one checkbox per registered layer, generated from the
     # registry so a new overlay cannot ship without one.
-    window._overlays_menu = view_menu.addMenu(tr("Overlays"))
+    window._overlays_menu = _attach_menu(window, view_menu, QMenu(tr("Overlays"), view_menu))
     window._build_overlays_menu(_reg)
     window.tracking_3d_pane.install_reprojection_action(
         window._overlay_actions[calibration_controller.REPROJECTION_OVERLAY]
@@ -235,14 +242,14 @@ def _view_panels(window: MainWindow, view_menu: QMenu, _reg: Register) -> None:
     _reg(window._act_panels_back, "View")
     view_menu.addSeparator()
 
-    window._workspace_menu = view_menu.addMenu(tr("Workspace"))
+    window._workspace_menu = _attach_menu(window, view_menu, QMenu(tr("Workspace"), view_menu))
     window._rebuild_workspace_menu()
     view_menu.addSeparator()
 
 
 def _view_inspector(window: MainWindow, view_menu: QMenu, _reg: Register) -> None:
     """One action per inspector page, plus secondary pop-out windows."""
-    inspector_menu = view_menu.addMenu(tr("Inspector"))
+    inspector_menu = _attach_menu(window, view_menu, QMenu(tr("Inspector"), view_menu))
     inspector_menu.addAction(_reg(window.inspector_dock.toggleViewAction(), "View"))
     inspector_menu.addSeparator()
     nav = window._left_tabs
@@ -264,7 +271,7 @@ def _view_inspector(window: MainWindow, view_menu: QMenu, _reg: Register) -> Non
     )
     pop_current.triggered.connect(lambda: window.panel_detachment.pop_out_inspector_page())
     _reg(pop_current, "View")
-    pop_menu = inspector_menu.addMenu(tr("Pop Out Page"))
+    pop_menu = _attach_menu(window, inspector_menu, QMenu(tr("Pop Out Page"), inspector_menu))
     for index in range(nav.count()):
         name = nav.tabText(index)
         pop_act = pop_menu.addAction(tr("Pop Out {page}").format(page=name))

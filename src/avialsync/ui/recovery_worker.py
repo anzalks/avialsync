@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -17,6 +18,8 @@ from avialsync.ui.job_manager import on_ui_thread
 
 if TYPE_CHECKING:
     from avialsync.ui.main_window import MainWindow
+
+logger = logging.getLogger(__name__)
 
 
 class RecoveryReadWorker(QObject):
@@ -103,6 +106,7 @@ def start_recovery_write(window: MainWindow) -> None:
     try:
         state = window._build_session_state()
     except Exception:  # noqa: BLE001 - match _write_recovery_snapshot safety guarantee
+        logger.exception("Could not serialise the workspace for recovery; skipping the snapshot")
         return
     window._save_in_progress = True
     revision = window.session_runtime.recovery_revision
@@ -126,7 +130,9 @@ def start_recovery_write(window: MainWindow) -> None:
         worker.finished.connect(on_ui_thread(on_finished, window))
         worker.finished.connect(thread.quit)
         worker.error.connect(thread.quit)
-        thread.finished.connect(lambda: setattr(window, "_save_in_progress", False))
+        thread.finished.connect(
+            on_ui_thread(lambda: setattr(window, "_save_in_progress", False), window)
+        )
 
     window._run_job(
         worker,

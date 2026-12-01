@@ -5,8 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+from typing import Final
 
 from avialsync.core.sidecar_names import beside, on_disk
+
+#: Current `.avv` session schema version written by `core/session.py`.
+SESSION_SCHEMA_VERSION: Final[int] = 15
 
 
 class ArtifactClass(StrEnum):
@@ -119,7 +123,7 @@ KINDS: dict[str, ArtifactKind] = {
             "session",
             ArtifactClass.SESSION,
             "JSON",
-            "avialsync-session/13",
+            f"avialsync-session/{SESSION_SCHEMA_VERSION}",
             "top-level fields",
             ExistingFile.REPLACE,
             True,

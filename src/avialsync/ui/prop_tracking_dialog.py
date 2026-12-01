@@ -134,6 +134,7 @@ class PropTrackingDialog(QDialog):
         lbl = QLabel(tr("Physical prop:"), self)
         row.addWidget(lbl)
         self._prop_combo = QComboBox(self)
+        lbl.setBuddy(self._prop_combo)
         for entry in self._entries:
             self._prop_combo.addItem(f"{entry.name} ({entry.kind_label})", entry.name)
         self._prop_combo.setAccessibleName(tr("Physical prop"))
@@ -307,6 +308,7 @@ class PropTrackingDialog(QDialog):
             self._targets_row.addWidget(chk)
             self._target_checks.append((target_id, chk))
         self._targets_row.addStretch(1)
+        apply_accessibility(self)
 
     def _apply_filter(self, text: str) -> None:
         if not self._current_prop:
@@ -407,14 +409,10 @@ def _prop_kind_label(prop: PhysicalProp) -> str:
     return tr("Prop")
 
 
-def open_prop_tracking_dialog(window: MainWindow, *, parent: QWidget | None = None) -> bool:
-    """Open the prop tracking feature/target selector and record undoable changes."""
-    props = list(window.props_app.store)
-    if not props:
-        window.notifications.show_warning(
-            tr("Add or load a physical prop before picking prop tracking features.")
-        )
-        return False
+def _build_dialog_entries(
+    window: MainWindow,
+    props: Sequence[PhysicalProp],
+) -> tuple[list[PropDialogEntry], dict[str, PropTrackingConfig]]:
     short_names = _disambiguated_video_names(window.video_grid.pane_paths())
     entries: list[PropDialogEntry] = []
     initial: dict[str, PropTrackingConfig] = {}
@@ -438,6 +436,18 @@ def open_prop_tracking_dialog(window: MainWindow, *, parent: QWidget | None = No
             )
         )
         initial[prop.name] = window.prop_tracking_selection.config_for(prop.name)
+    return entries, initial
+
+
+def open_prop_tracking_dialog(window: MainWindow, *, parent: QWidget | None = None) -> bool:
+    """Open the prop tracking feature/target selector and record undoable changes."""
+    props = list(window.props_app.store)
+    if not props:
+        window.notifications.show_warning(
+            tr("Add or load a physical prop before picking prop tracking features.")
+        )
+        return False
+    entries, initial = _build_dialog_entries(window, props)
 
     def _plot_now(prop_name: str) -> None:
         plot_derived_prop_channels(window, prop_name)
@@ -454,7 +464,6 @@ def open_prop_tracking_dialog(window: MainWindow, *, parent: QWidget | None = No
     store = window.prop_tracking_selection
     before = store.snapshot()
     after = dialog.build_snapshot()
-    # Preserve configs for any saved props not currently loaded in PropStore.
     for existing_name, existing_val in before.items():
         if all(e.name != existing_name for e in entries):
             after[existing_name] = existing_val

@@ -237,8 +237,11 @@ jobs:
           python -m venv smoke-venv
           smoke-venv/bin/python -m pip install --upgrade pip
           smoke-venv/bin/python -m pip install dist/*.whl
-      - name: Verify package import
-        run: smoke-venv/bin/python -c "import avialsync; print('avialsync import succeeded')"
+      - name: Verify package import and CLI entry points
+        run: |
+          smoke-venv/bin/python -c "import avialsync; print('avialsync import succeeded')"
+          smoke-venv/bin/avialsync --version
+          smoke-venv/bin/avialsync plugin-check
 
   packages:
     name: Bundle ${{ matrix.os }}

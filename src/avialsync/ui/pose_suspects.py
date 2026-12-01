@@ -9,6 +9,7 @@ identity jumps), or tracking dropouts, then steps through them with
 from __future__ import annotations
 
 import dataclasses
+import logging
 import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -16,6 +17,9 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 
+from avialsync.core.cache_leases import GenerationPin, pin_reader_directory
+from avialsync.core.channel_store import safe_channel_stem
+from avialsync.core.errors import FileUnreadableError
 from avialsync.core.point_edits import PointKey
 from avialsync.core.pyramid import PyramidReader
 from avialsync.ui.i18n import tr
@@ -26,6 +30,8 @@ if TYPE_CHECKING:
     from avialsync.core.pose import PoseSchema
     from avialsync.core.timeline import TimeMap
     from avialsync.ui.main_window import MainWindow
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "SuspectFrame",
@@ -70,7 +76,8 @@ def _resolve_channel_dir(
 ) -> Path | None:
     """Return the directory containing *ch_name*'s pyramid files, or None if missing."""
     target = (channel_dirs or {}).get(ch_name, cache_dir)
-    if (target / f"{ch_name}_v.npy").exists() or (target / f"{ch_name}_layout.json").exists():
+    stem = safe_channel_stem(ch_name)
+    if (target / f"{stem}_v.npy").exists() or (target / f"{stem}_layout.json").exists():
         return target
     return None
 
@@ -248,21 +255,9 @@ def _velocity_jump_suspects(
     for step_i, dist in peaks:
         idx = step_i + 1
         t_m = float(time_map.to_master(float(times[idx])))
-        reason = (
-            tr("{point}: jump ({dist:.1f} units)").format(point=point_name, dist=dist)
-            if is_3d
-            else tr("{point}: jump ({dist:.1f} px)").format(point=point_name, dist=dist)
-        )
-        found.append(
-            SuspectFrame(
-                t_master=t_m,
-                source_id=source_id,
-                point=point_name,
-                sample_index=idx,
-                severity=dist / cutoff,
-                reason=reason,
-            )
-        )
+        msg_3d, msg_2d = tr("{point}: jump ({dist:.1f} units)"), tr("{point}: jump ({dist:.1f} px)")
+        reason = (msg_3d if is_3d else msg_2d).format(point=point_name, dist=dist)
+        found.append(SuspectFrame(t_m, source_id, point_name, idx, dist / cutoff, reason))
     return found
 
 
@@ -324,6 +319,26 @@ def _chunked_velocity_peaks(
     return _cluster_sparse_peaks(np.concatenate(idx_parts), np.concatenate(val_parts)), cutoff
 
 
+def _open_point_readers(
+    point: Any, cache_dir: Path, channel_dirs: dict[str, Path] | None
+) -> tuple[PyramidReader, PyramidReader, PyramidReader | None] | None:
+    """Open x, y, and optional z PyramidReaders for *point*, or None if missing."""
+    if "x" not in point.axes or "y" not in point.axes:
+        return None
+    x_ch, y_ch = point.channel("x"), point.channel("y")
+    x_dir = _resolve_channel_dir(x_ch, cache_dir, channel_dirs)
+    y_dir = _resolve_channel_dir(y_ch, cache_dir, channel_dirs)
+    if x_dir is None or y_dir is None:
+        return None
+    rz: PyramidReader | None = None
+    if "z" in point.axes:
+        z_ch = point.channel("z")
+        z_dir = _resolve_channel_dir(z_ch, cache_dir, channel_dirs)
+        if z_dir is not None:
+            rz = PyramidReader(z_dir, z_ch)
+    return PyramidReader(x_dir, x_ch), PyramidReader(y_dir, y_ch), rz
+
+
 def _scan_point(
     source_id: str,
     point: Any,
@@ -335,22 +350,11 @@ def _scan_point(
     cancel_event: threading.Event | None = None,
 ) -> list[SuspectFrame]:
     """Scan one bodypart's channels for low-confidence and velocity-jump frames."""
-    if "x" not in point.axes or "y" not in point.axes:
+    opened = _open_point_readers(point, cache_dir, channel_dirs)
+    if opened is None:
         return []
-    x_ch, y_ch = point.channel("x"), point.channel("y")
-    x_dir = _resolve_channel_dir(x_ch, cache_dir, channel_dirs)
-    y_dir = _resolve_channel_dir(y_ch, cache_dir, channel_dirs)
-    if x_dir is None or y_dir is None:
-        return []
+    rx, ry, rz = opened
     is_3d = "z" in point.axes
-    rz: PyramidReader | None = None
-    if is_3d:
-        z_ch = point.channel("z")
-        z_dir = _resolve_channel_dir(z_ch, cache_dir, channel_dirs)
-        if z_dir is not None:
-            rz = PyramidReader(z_dir, z_ch)
-    rx = PyramidReader(x_dir, x_ch)
-    ry = PyramidReader(y_dir, y_ch)
     try:
         times, xs, gx = rx.mapped_columns()
         _, ys, gy = ry.mapped_columns()
@@ -463,14 +467,22 @@ def _deduplicate_nearby(items: list[SuspectFrame], min_dt: float = 0.02) -> list
 
 class _SuspectScanWorker(QObject):
     finished = Signal(object, object)  # signature, list[SuspectFrame]
+    error = Signal(str)
     cancelled = Signal()
     progress = Signal(int)
 
-    def __init__(self, signature: int, specs: list[_SourceSpec], threshold: float) -> None:
+    def __init__(
+        self,
+        signature: int,
+        specs: list[_SourceSpec],
+        threshold: float,
+        pins: tuple[GenerationPin, ...] = (),
+    ) -> None:
         super().__init__()
         self._signature = signature
         self._specs = specs
         self._threshold = threshold
+        self._pins = pins
         self._cancel = threading.Event()
 
     def cancel(self) -> None:
@@ -478,21 +490,33 @@ class _SuspectScanWorker(QObject):
 
     @Slot()
     def run(self) -> None:
+        try:
+            suspects = self._scan_all()
+            if suspects is None:
+                self.cancelled.emit()
+                return
+            self.finished.emit(self._signature, suspects)
+        except Exception as exc:  # noqa: BLE001 - reported via error signal so QThread quits
+            logger.warning("Could not scan pose for suspect frames", exc_info=exc)
+            self.error.emit(str(exc))
+        finally:
+            for pin in self._pins:
+                pin.close()
+
+    def _scan_all(self) -> list[SuspectFrame] | None:
         total_points = max(1, sum(len(spec.schema.points) for spec in self._specs))
         done_points = 0
         all_suspects: list[SuspectFrame] = []
         for spec in self._specs:
             if self._cancel.is_set():
-                self.cancelled.emit()
-                return
+                return None
             overrides_by_pt: dict[str, list[tuple[int, float, float]]] = {}
             for (pt_name, idx), (ox, oy) in spec.point_overrides.items():
                 overrides_by_pt.setdefault(pt_name, []).append((idx, float(ox), float(oy)))
             src_candidates: list[SuspectFrame] = []
             for point in spec.schema.points:
                 if self._cancel.is_set():
-                    self.cancelled.emit()
-                    return
+                    return None
                 src_candidates.extend(
                     _scan_point(
                         spec.source_id,
@@ -512,10 +536,9 @@ class _SuspectScanWorker(QObject):
             trimmed.sort(key=lambda item: (item.t_master, -item.severity))
             all_suspects.extend(_deduplicate_nearby(trimmed))
         if self._cancel.is_set():
-            self.cancelled.emit()
-            return
+            return None
         all_suspects.sort(key=lambda item: item.t_master)
-        self.finished.emit(self._signature, _deduplicate_nearby(all_suspects))
+        return _deduplicate_nearby(all_suspects)
 
 
 def _collect_specs(window: MainWindow) -> list[_SourceSpec]:
@@ -593,6 +616,28 @@ def _signature_for(window: MainWindow, specs: list[_SourceSpec], threshold: floa
     )
 
 
+def _acquire_scan_pins(
+    window: MainWindow, specs: list[_SourceSpec]
+) -> tuple[GenerationPin, ...] | None:
+    """Pin every base and edited cache directory before scanning off-thread (D-200)."""
+    directories = sorted(
+        {spec.cache_dir for spec in specs}
+        | {directory for spec in specs for directory in spec.channel_dirs.values()}
+    )
+    pins: list[GenerationPin] = []
+    for directory in directories:
+        pin = pin_reader_directory(directory)
+        if pin is None:
+            for held in pins:
+                held.close()
+            window.notifications.show_warning(
+                tr("Pose cache is currently updating; try again in a moment.")
+            )
+            return None
+        pins.append(pin)
+    return tuple(pins)
+
+
 def jump_suspect_frame(window: MainWindow, direction: int) -> None:
     """Jump to the next (``+1``) or previous (``-1``) suspect pose frame."""
     specs = _collect_specs(window)
@@ -604,9 +649,12 @@ def jump_suspect_frame(window: MainWindow, direction: int) -> None:
     if cached is not None and cached[0] == sig:
         _apply_jump(window, cached[1], direction)
         return
+    pins = _acquire_scan_pins(window, specs)
+    if pins is None:
+        return
 
     session_gen = window.session_runtime.generation
-    worker = _SuspectScanWorker(sig, specs, threshold)
+    worker = _SuspectScanWorker(sig, specs, threshold, pins)
 
     def _on_done(done_sig: int, suspects: list[SuspectFrame]) -> None:
         if window.session_runtime.generation != session_gen:
@@ -614,9 +662,17 @@ def jump_suspect_frame(window: MainWindow, direction: int) -> None:
         window._suspect_cache = (done_sig, suspects)
         _apply_jump(window, suspects, direction)
 
+    def _on_error(message: str) -> None:
+        if window.session_runtime.generation == session_gen:
+            window.report_failure(
+                FileUnreadableError(message), doing=tr("Scanning pose for suspect frames")
+            )
+
     def _wire(thread: QThread) -> None:
         worker.finished.connect(on_ui_thread(_on_done, window))
+        worker.error.connect(on_ui_thread(_on_error, window))
         worker.finished.connect(thread.quit)
+        worker.error.connect(thread.quit)
         worker.cancelled.connect(thread.quit)
 
     window._run_job(worker, label=tr("Scanning pose for suspect frames"), configure=_wire)

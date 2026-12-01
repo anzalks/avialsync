@@ -23,7 +23,9 @@ FIRST_SESSION_PAGE = "tutorials/first-session.html"
 def build_help_menu(window: MainWindow, menu: QMenuBar, _reg: Register) -> QMenu:
     """Create this menu and connect its actions to the window."""
     # ── Help ──────────────────────────────────────────────────────
-    help_menu = menu.addMenu(tr("Help"))
+    help_menu = QMenu(tr("Help"), menu)
+    menu.addMenu(help_menu)
+    window.__dict__.setdefault("_menus", []).append(help_menu)
 
     window._act_review_workflow = help_menu.addAction(tr("Review Workflow…"))
     window._act_review_workflow.setToolTip(

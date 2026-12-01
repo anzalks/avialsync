@@ -134,9 +134,17 @@ def run_startup_diagnostics(parent=None) -> dict:
                     ).format(speed=speed)
                 )
 
-            from PySide6.QtCore import QTimer
+            from PySide6.QtCore import QObject, QTimer
 
-            QTimer.singleShot(0, _warn)
+            owner = (
+                notifications
+                if isinstance(notifications, QObject)
+                else (parent if isinstance(parent, QObject) else None)
+            )
+            if owner is not None:
+                QTimer.singleShot(0, owner, _warn)
+            else:
+                _warn()
 
     t = threading.Thread(target=_probe, daemon=True, name="avialsync-diagnostics")
     t.start()

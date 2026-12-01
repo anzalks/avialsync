@@ -212,7 +212,7 @@ Two product laws govern that phase and outrank convention:
   registered layer with a checkbox in View → Overlays, plugin overlays included (D-090).
 
 ### Done (Phase 4)
-- Session save/load `.avv` (current schema v15, adding `plot_view_mode` and `pinned_channels`; I/O and dict-parsing helpers in `core/session_io.py`; large exact mappings in `<session>_avv_sync/`), autosave 2 min, recent files, relink dialog
+- Session save/load `.avv` (current schema v15, adding `plot_view_mode`, `pinned_channels`, `reprojection_markers`, and `prop_tracking`; I/O and dict-parsing helpers in `core/session_io.py`; large exact mappings in `<session>_avv_sync/`), autosave 2 min, recent files, relink dialog
 - File → Reset Session (also Sources → Open Files) cancels pending loads and clears the current workspace without
   modifying recordings, their cache, or a saved `.avv` file.
 - File → Cache: Delete Cache for This Trial / Delete All Cache / Trim Cache / Show Cache Folder
@@ -540,8 +540,8 @@ Fixture: `tools/make_fixtures.generate_sync_ground_truth`.
   Exact `TimeMap.copy()` snapshots share immutable evidence arrays rather than copying large mappings.
   The 3D pose setup job opens XYZ arrays, samples trajectories, and infers skeletons for every
   vertical-axis choice off the UI thread; only the newest selection is installed.
-- **P2 maintainability — composition still in progress.** `ui/main_window.py` is 2 302
-  lines after WINDOW_COMPOSITION_PLAN Stage A (3 893 → 3 440 in the engineering hardening,
+- **P2 maintainability — composition still in progress.** `ui/main_window.py` is ~2 280
+  lines (2 302 ceiling after WINDOW_COMPOSITION_PLAN Stage A: 3 893 → 3 440 in the engineering hardening,
   3 440 → 2 302 in Stage A, with no function over 60 lines; see the plan's Stage A outcome). Keyboard actions/focus
   policy, feedback presentation, and workspace geometry have bounded components with explicit
   widget/state/callback inputs (D-232). File, Edit, Align, View, and Help menus live
@@ -741,16 +741,17 @@ ignore`, or one added to land a change, is a rejected PR (AGENTS.md, coding stan
 | `core/cache_leases.py` | Process-local reader pins shared by cache replacement, pruning, and removal (D-200) | `GenerationPin`, `pin_reader_directory()`, `cache_entry_pinned()` |
 | `core/cache_store.py` | The only code that deletes from the cache: lists entries, finds a trial's, and trims old or over-budget entries only inside `sources/` with our record (D-160, D-199) | `list_entries()`, `entries_under()`, `remove_entries()`, `remove_all()`, `trim_cache()`, `working_folders()` |
 | `core/sidecar_names.py` | How a sidecar beside a source is named: full name, dots → `_`, plus a tag (D-160) | `beside()`, `flat_name()` |
-| `core/artifacts.py` | Registry of authored file and export kinds (D-197); cache excluded | `KINDS`, `ArtifactKind`, `get_kind()` |
+| `core/artifacts.py` | Registry of authored file and export kinds (D-197); cache excluded | `SESSION_SCHEMA_VERSION`, `KINDS`, `ArtifactKind`, `get_kind()` |
 | `core/artifact_io.py` | Validate, stage, sync and atomically publish files or directories; waits out a momentary Windows refusal (scanner, or a reader racing a replace). Read authored sidecars through `read_text()`, never `Path.read_text`, or a racing read drops the user's work on adopt | `publish()`, `publish_dir()`, `read_text()` |
 | `core/artifact_provenance.py` | Versioned provenance and JSON companions for strict external layouts | `record()`, `write_companion()` |
+| `core/annotation_io.py` | Headless CSV writer for timeline point and range markers | `write_marker_rows()` |
 | `core/source.py` | Plugin ABCs — time-series/video APIs plus `ImagingSource` for random-access 2D frames; `VideoSource.prepare_is_atomic()` marks an uncancellable conversion; `TriggerSource` returns evidence instants | `TimeSeriesSource`, `VideoSource`, `ImagingSource`, `ImagingMetadata`, `TriggerSource` |
 | `ui/coverage_lanes.py` | Where each source has data, where its alignment is **measured** rather than extended past the last sync point, and where it stops and resumes. Always the whole session — never auto-ranged to the overlap | `CoverageLanes`, `SourceCoverage`, `SourceCoverage.extrapolated()` |
 | `ui/sync_acceptance.py` | Gathers what the wizard may offer -- references on their own clocks with their accepted mappings, targets acceptance can place -- and places a video, sensor, or trigger file by one path for accept, undo, and redo (D-201) | `collect_sync_evidence()`, `install_sync_mapping()`, `accept_sync_proposal()` |
 | `ui/trigger_dialog.py` | Where the user says what each trigger column **is**. Leads with the kind, because the difference between a strobe and a trigger is the difference between an exact mapping and a fitted one | `TriggerEvidenceDialog`, `TrainChoice` |
 | `engine/trigger_worker.py` | Reads every declared train in one job, off the UI thread. All or nothing — a partial set leaves the user to notice which train went missing | `TriggerReadWorker`, `TriggerTrainResult` |
 | `loaders/trigger_csv.py` | Trigger evidence from a delimited file, either a sampled line or a column of event times. The config declares each train's `TriggerKind` — `suggest_trains` never guesses `frame_strobe` | `TriggerCSVSource`, `LEVEL`, `TIMESTAMPS` |
-| `core/session.py`, `core/session_io.py` | `.avv` session JSON and content-addressed exact-sync sidecar I/O (`exact-sync-<digest>.npz` reused when unchanged, stale sidecars pruned on publish), schema v15: `plot_view_mode` and `pinned_channels`; v14 adds per-channel visibility overrides (D-202); v13 adds imaging stacks with their import choices, time map and display view (D-190); v12 holds drift as ms/h (D-184); earlier versions retain their defaults | `SessionState`, `VideoEntry`, `ImagingEntry`, `SensorEntry`, `MarkerEntry`, `SyncProvenance`, `exact_mapping_dir()`, `exact_pair_filename()` |
+| `core/session.py`, `core/session_io.py` | `.avv` session JSON and content-addressed exact-sync sidecar I/O (`exact-sync-<digest>.npz` reused when unchanged, stale sidecars pruned on publish), schema v15: `plot_view_mode`, `pinned_channels`, `reprojection_markers`, and `prop_tracking` (D-252, D-255, D-256); v14 adds per-channel visibility overrides (D-202); v13 adds imaging stacks with their import choices, time map and display view (D-190); v12 holds drift as ms/h (D-184); earlier versions retain their defaults | `SessionState`, `VideoEntry`, `ImagingEntry`, `SensorEntry`, `MarkerEntry`, `SyncProvenance`, `exact_mapping_dir()`, `exact_pair_filename()` |
 | `loaders/imaging_loader.py` | Lazy HDF5 hyperslab and TIFF page readers (plain, OME, ScanImage-interleaved); per-channel reads; a missing dataset/axes/depth/frame rate raises `ImagingChoiceRequired` rather than being guessed | `HDF5ImagingLoader`, `TIFFImagingLoader` |
 | `core/imaging_axes.py` | Default reading of a stack's dimensions (valid tag, else sizes) and every valid alternative, named by meaning and size for the pane's Axes list | `default_axes()`, `axis_choices()`, `describe_axes()` |
 | `core/imaging_display.py` | Headless display maths: per-channel reference window + brightness/contrast, centred odd-length moving average, additive colour overlay | `ImagingView`, `ChannelView`, `compose()`, `average_range()`, `auto_window()` |

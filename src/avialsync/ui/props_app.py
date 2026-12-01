@@ -98,6 +98,7 @@ from avialsync.ui.prop_support_drawing import (
     rung_positions,
     side_view_pixels,
 )
+from avialsync.ui.prop_tracking_channels import cleanup_derived_prop_channels
 from avialsync.ui.props_panel import PropsPanel, PropsTab, irregular_text, support_text
 
 if TYPE_CHECKING:
@@ -230,6 +231,7 @@ class PropsApp:
         self._motion_proposals: dict[
             str, BeltMotionCalibrationProposal | BallMotionCalibrationProposal
         ] = {}
+        self._derived_cache_dirs: dict[str, Path] = {}
 
     # What is collecting clicks. Properties so that the panel's Save, Next and
     # Cancel follow every one of the many places that start or end a gesture.
@@ -1055,6 +1057,8 @@ class PropsApp:
         prop = self.store.get(name)
         if prop is None or prop_kind(prop) != kind:
             return
+        cleanup_derived_prop_channels(self.window, name)
+        self.window.prop_tracking_selection.forget_prop(name)
         if isinstance(prop, Wheel):
             # Wheel verification/rotation has specialized ownership cleanup.
             wheel_controller.remove(self.window, name)
@@ -1499,6 +1503,8 @@ class PropsApp:
             changed_prop = self.store.get(_name)
             if changed_prop is not None:
                 self._known_kinds[_name] = prop_kind(changed_prop)
+            else:
+                cleanup_derived_prop_channels(self.window, _name)
         if self.panel is not None:
             self.panel.refresh()
         if hasattr(self.window, "_update_tracking_pane_visibility"):
@@ -1922,6 +1928,7 @@ class PropsApp:
     def reset(self) -> None:
         """Forget this session's props and discovery state."""
         self.cancel_step()
+        cleanup_derived_prop_channels(self.window)
         self.store.clear()
         self._adopted.clear()
         self._discovery_sources.clear()
@@ -1929,6 +1936,7 @@ class PropsApp:
         self._edited.clear()
         self._known_sidecars.clear()
         self._folders.clear()
+        self._derived_cache_dirs.clear()
 
     def _accept_prop(self, prop: PropRecord, label: str) -> None:
         """Accept changed declarations once; an unchanged Save retries persistence."""

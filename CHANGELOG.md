@@ -31,6 +31,22 @@ full history is in git. Versions follow the tags in the repository.
   middle-elide long paths so Windows drive colons (`C:\…`) no longer break onto a clipped second line
   as `C:...`, while `Export Changes` hides unused retraining `Format` / `Scorer` columns and keeps
   per-row default destinations beside each recording (D-255).
+- Per-camera `*_reprojected.csv` exports now re-open directly via `File → Open` and single-file drag
+  and drop while remaining skipped on folder drops, match live overlay frame alignment for custom 3D
+  markers and loose XYZ channel triplets, and validate destination rows cleanly in `Export Changes`
+  (D-255).
+- Physical-prop tracking exports and derived channels now read unplotted sensor motion channels directly
+  from disk caches, store live derived prop arrays inside the managed `sources/` cache with Windows
+  mmap-safe re-plotting, evaluate visual-only prop observations against the calibrated reference camera's
+  exact `TimeMap` coverage bounds, and round-trip blank-`time_s` or non-`mm` `*_prop_3d.csv` files cleanly
+  (D-256).
+- `avialsync --version` (`-V`) prints the running package version cleanly on the CLI without starting Qt,
+  and frozen PyInstaller bundles now ship the root AGPL-3.0-or-later `LICENSE` file alongside
+  `CITATION.cff` (D-076, D-228).
+- `Edit → Fix Tracker` disables with an explanatory tooltip until a camera and 2D tracking data are
+  loaded, off-thread `Suspect Frame` scans pin reader caches and report read errors cleanly, and
+  `Export Data Slice` honours `.parquet` destinations instead of falling back to CSV (D-107, D-200,
+  D-251).
 
 ## 0.1.14 — 2026-11-25
 

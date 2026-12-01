@@ -115,12 +115,14 @@ def _add_camera_overlays(
 
     The View menu sets the default for every camera; this overrides one.
     """
-    overlays_menu = menu.addMenu(tr("Overlays on this camera"))
+    overlays_menu = QMenu(tr("Overlays on this camera"), menu)
+    menu.addMenu(overlays_menu)
+    menu.__dict__["_overlays_menu"] = overlays_menu
     camera_actions: dict[QAction, str] = {}
     for layer in OVERLAY_LAYERS:
         if layer.locked or not layer.per_camera:
             continue
-        act = overlays_menu.addAction(layer.label)
+        act = overlays_menu.addAction(tr(layer.label))
         act.setCheckable(True)
         act.setChecked(window.overlay_state.is_visible(layer.overlay_id, path))
         camera_actions[act] = layer.overlay_id

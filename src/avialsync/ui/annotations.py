@@ -7,7 +7,6 @@ recording, and a reviewer wants them in one place.
 
 from __future__ import annotations
 
-import csv
 import dataclasses
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
@@ -19,7 +18,17 @@ from PySide6.QtWidgets import (
     QApplication,
 )
 
+from avialsync.core.annotation_io import MARKER_COLUMNS, write_marker_rows
 from avialsync.ui.theme import marker_color
+
+__all__ = [
+    "AnnotationStore",
+    "MARKER_COLUMNS",
+    "Marker",
+    "VideoFrame",
+    "marker_rows",
+    "write_marker_rows",
+]
 
 
 def _resolved_marker_color(index: int) -> str:
@@ -223,13 +232,6 @@ class AnnotationStore(QObject):
         write_marker_rows(path, marker_rows(self._markers))
 
 
-#: Columns of the annotation export. One authority: the store's own
-#: ``export_csv`` and the off-thread worker both build rows through
-#: :func:`marker_rows`, so the layout cannot drift between them. It used to be
-#: written out in both places and in the panel's export button besides.
-MARKER_COLUMNS = ("label", "comment", "t_master", "video_path", "frame_index", "media_timestamp")
-
-
 def marker_rows(markers: list[Marker]) -> list[list[Any]]:
     """Return one row per ``(marker, video)``, in export order.
 
@@ -254,28 +256,3 @@ def marker_rows(markers: list[Marker]) -> list[list[Any]]:
         else:
             rows.append([marker.label, "", marker.t_start, "", "", ""])
     return rows
-
-
-def write_marker_rows(
-    path: Path,
-    rows: list[list[Any]],
-    *,
-    sources: tuple[Path, ...] = (),
-    session: Path | None = None,
-) -> None:
-    """Write annotation *rows* to *path* with the standard header."""
-    from avialsync.core.artifact_io import publish
-    from avialsync.core.artifact_provenance import record, write_companion
-
-    def write(temporary: Path) -> None:
-        with open(temporary, "w", newline="", encoding="utf-8") as handle:
-            writer = csv.writer(handle)
-            writer.writerow(list(MARKER_COLUMNS))
-            writer.writerows(rows)
-
-    publish(path, write, kind="annotations", sources=sources)
-    write_companion(
-        path,
-        record("annotations", sources, session=session, edit_counts={"annotations": len(rows)}),
-        sources=sources,
-    )

@@ -175,7 +175,9 @@ class GridOverlayMixin:
         """Hand-placed 3D markers for the pane showing *path* only."""
         self._custom_markers[path] = markers
         if path in self._paths:
-            self.panes[self._paths.index(path)].set_custom_markers(markers)
+            idx = self._paths.index(path)
+            if idx < len(self.panes):
+                self.panes[idx].set_custom_markers(markers)
 
     def set_reprojection_source(self, source: Callable[[str, float], list] | None) -> None:
         """One projection function for every pane, each asking for its own camera."""

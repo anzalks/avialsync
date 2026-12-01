@@ -18,7 +18,6 @@ from avialsync.core.custom_markers import is_custom_marker_path
 from avialsync.core.identity_sidecar import is_swap_path
 from avialsync.core.point_edit_sidecar import is_correction_path
 from avialsync.core.prop_file import is_prop_path
-from avialsync.core.reprojected_pose_export import is_reprojected_pose_path
 from avialsync.core.settings_schema import Setting
 from avialsync.core.source import (
     PLUGIN_API_VERSION,
@@ -45,7 +44,6 @@ def is_own_sidecar(path: Path | str) -> bool:
         or is_swap_path(path)
         or is_custom_marker_path(path)
         or is_prop_path(path)
-        or is_reprojected_pose_path(path)
     )
 
 
@@ -243,11 +241,10 @@ class LoaderRegistry:
     def _default_plugin_dirs() -> list[Path]:
         """Return supported loose-plugin directories, in discovery order.
 
-        There are two locations: the user's own drop-in folder
-        and the bundled ``examples/plugins/``.  In a PyInstaller bundle the
-        source tree does not exist, so the bundled directory is resolved from
-        ``sys._MEIPASS`` — without it no loose plugin can load from a release
-        build at all.
+        Scans the user's ``~/.avialsync/plugins`` drop-in folder first, followed
+        by ``examples/plugins/`` if any loose development scripts are placed
+        there (the packaged example template lives in its own subdirectory and
+        built-in loaders ship inside :mod:`avialsync.loaders`).
         """
         dirs = [Path.home() / ".avialsync" / "plugins"]
 

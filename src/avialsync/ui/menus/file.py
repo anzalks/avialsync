@@ -20,9 +20,16 @@ if TYPE_CHECKING:
 Register = Callable[[QAction, str], QAction]
 
 
+def _attach_menu(window: MainWindow, parent: QMenuBar | QMenu, sub: QMenu) -> QMenu:
+    """Add *sub* to *parent* and retain a Python reference on *window*."""
+    parent.addMenu(sub)
+    window.__dict__.setdefault("_menus", []).append(sub)
+    return sub
+
+
 def build_file_menu(window: MainWindow, menu: QMenuBar, _reg: Register) -> QMenu:
     """Create File actions in their original order."""
-    file_menu = menu.addMenu(tr("File"))
+    file_menu = _attach_menu(window, menu, QMenu(tr("File"), menu))
     file_menu.aboutToShow.connect(window._refresh_action_availability)
     _file_open(window, file_menu, _reg)
     _file_reset(window, file_menu, _reg)
@@ -161,7 +168,7 @@ def _file_changes(window: MainWindow, file_menu: QMenu, _reg: Register) -> None:
         ),
     )
 
-    window._recent_menu = file_menu.addMenu(tr("Recent Sessions"))
+    window._recent_menu = _attach_menu(window, file_menu, QMenu(tr("Recent Sessions"), file_menu))
     window._rebuild_recent_menu()
 
     file_menu.addSeparator()
@@ -234,7 +241,7 @@ def _file_cache(window: MainWindow, file_menu: QMenu, _reg: Register) -> None:
         # writes nothing, and must not grey out the button beside the size.
         return not any(not is_measuring(job) for job in window._job_manager.jobs())
 
-    cache_menu = file_menu.addMenu(tr("Cache"))
+    cache_menu = _attach_menu(window, file_menu, QMenu(tr("Cache"), file_menu))
     # Opening the submenu re-answers its preconditions: a job may have finished
     # since File itself was opened.
     cache_menu.aboutToShow.connect(window._refresh_action_availability)
@@ -295,7 +302,7 @@ def _file_application(window: MainWindow, file_menu: QMenu, _reg: Register) -> N
     # when the window was built.
     from avialsync.ui.controllers.plugin_controller import fill_plugin_menu
 
-    plugins_menu = file_menu.addMenu(tr("Plugins"))
+    plugins_menu = _attach_menu(window, file_menu, QMenu(tr("Plugins"), file_menu))
     plugins_menu.aboutToShow.connect(lambda: fill_plugin_menu(window, plugins_menu))
 
     file_menu.addSeparator()
