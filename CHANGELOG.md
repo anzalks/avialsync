@@ -6,6 +6,8 @@ full history is in git. Versions follow the tags in the repository.
 
 ## Unreleased
 
+## 0.1.15 — 2026-12-01
+
 ### Added
 - Frame-matched 3D (`<Prop>_prop_3d.csv`) and per-camera 2D (`<Camera>_<Prop>_prop_2d.csv`) physical-prop
   tracking CSV exports for wheels, ladders (clicked steps + generated rungs), belts, and balls in
