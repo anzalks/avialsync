@@ -190,81 +190,29 @@ class RecordedFrames:
 def read_frame_timestamps(sidecar: Path) -> RecordedFrames | None:
     """Return per-frame exposure evidence from a ``frame_number,timestamp`` sidecar.
 
-    Both columns matter.  The timestamps place every stored frame on the
-    timeline; the counter says how many exposures never reached the file, which
-    no other field in the recording records.
-
-    Returns ``None`` rather than raising for anything unreadable: a missing or
-    malformed sidecar costs exact timing, which is a degraded import, while a
-    raised error would cost the video entirely.
+    Supports optional header rows and seconds, milliseconds, microseconds, or
+    integer nanosecond counters. Returns ``None`` rather than raising for
+    anything unreadable so a missing or malformed sidecar degrades timing
+    without costing the video.
     """
-    try:
-        if sidecar.stat().st_size == 0:
-            logger.warning("Frame timestamp sidecar %s is empty.", sidecar)
-            return None
-        raw = np.loadtxt(sidecar, delimiter=",", dtype=np.float64, ndmin=2)
-    except (OSError, ValueError):
-        logger.warning("Cannot parse frame timestamp sidecar %s", sidecar, exc_info=True)
-        return None
-    if raw.size == 0 or raw.ndim != 2 or raw.shape[1] < 2:
-        logger.warning("Frame timestamp sidecar %s has no timestamp column.", sidecar)
-        return None
+    from avialsync.loaders.camera_timing import read_camera_frame_timing
 
-    return _recorded_frames(raw[:, 0], raw[:, 1] / _SIDECAR_NANOSECONDS, sidecar)
+    timing = read_camera_frame_timing(sidecar, explicit=True)
+    if timing is None:
+        logger.warning("Cannot parse frame timestamp sidecar %s", sidecar)
+        return None
+    return RecordedFrames(times=timing.times_s, dropped=timing.dropped_frames)
 
 
 def read_aol_relative_times(sidecar: Path) -> RecordedFrames | None:
-    """Read AOL's whitespace-separated frame, milliseconds and wall-clock rows.
+    """Read AOL's whitespace-separated frame, milliseconds and wall-clock rows."""
+    from avialsync.loaders.camera_timing import read_aol_frame_timing
 
-    The wall-clock column is intentionally ignored here. AOL's session scanner
-    uses its first stamp to declare the shared source epoch; this table supplies
-    the per-frame relative timing only.
-    """
-    counters: list[float] = []
-    times: list[float] = []
-    try:
-        with sidecar.open(encoding="utf-8") as handle:
-            for line in handle:
-                fields = line.split()
-                if not fields:
-                    continue
-                if len(fields) < 3:
-                    logger.warning(
-                        "Cannot parse AOL relative-times row in %s: expected frame, "
-                        "relative milliseconds and wall-clock stamp",
-                        sidecar,
-                    )
-                    return None
-                counters.append(float(fields[0]))
-                times.append(float(fields[1]) / 1_000.0)
-    except (OSError, UnicodeError, ValueError):
-        logger.warning("Cannot parse AOL relative-times file %s", sidecar, exc_info=True)
+    timing = read_aol_frame_timing(sidecar)
+    if timing is None:
+        logger.warning("Cannot parse AOL relative-times file %s", sidecar)
         return None
-    if not counters:
-        logger.warning("AOL relative-times file %s is empty.", sidecar)
-        return None
-    return _recorded_frames(np.asarray(counters), np.asarray(times), sidecar)
-
-
-def _recorded_frames(
-    counter: np.ndarray, times: np.ndarray, sidecar: Path
-) -> RecordedFrames | None:
-    """Apply the shared timestamp and frame-counter validation."""
-    if len(times) < 2 or not np.all(np.isfinite(times)):
-        logger.warning("Frame timestamp sidecar %s holds no usable timestamps.", sidecar)
-        return None
-    if np.any(np.diff(times) <= 0):
-        logger.warning("Frame timestamps in %s are not strictly increasing.", sidecar)
-        return None
-    rebased: np.ndarray = times - times[0]
-
-    counter = np.asarray(counter, dtype=np.float64)
-    steps = np.diff(counter)
-    # A step of one is consecutive; anything larger is that many lost exposures.
-    # Guarded against a counter that wraps or restarts, which would otherwise
-    # report a negative or absurd loss.
-    dropped = int(np.sum(steps[steps > 1] - 1)) if len(steps) and np.all(steps > 0) else 0
-    return RecordedFrames(times=rebased, dropped=dropped)
+    return RecordedFrames(times=timing.times_s, dropped=timing.dropped_frames)
 
 
 class VideoStandardLoader(VideoSource):
@@ -298,6 +246,8 @@ class VideoStandardLoader(VideoSource):
         self._exact_master: np.ndarray | None = None
         self._exact_source: np.ndarray | None = None
         self._dropped_frames: int = 0
+        self._timing_file: str = ""
+        self._timing_start_epoch: float | None = None
 
     @classmethod
     def can_open(cls, path: Path) -> float:
@@ -436,15 +386,31 @@ class VideoStandardLoader(VideoSource):
         sidecar_value = config.get("frame_timestamps")
         if not sidecar_value:
             return
-        sidecar = Path(sidecar_value)
-        if config.get("frame_timestamps_format") == "aol_relative_ms":
-            evidence = read_aol_relative_times(sidecar)
+        from avialsync.loaders.camera_timing import (
+            align_frames_to_source,
+            read_aol_frame_timing,
+            read_camera_frame_timing,
+        )
+
+        sidecar = Path(str(sidecar_value))
+        unit = str(config.get("frame_timestamps_unit") or "auto")
+        single_col = bool(config.get("frame_timestamps_single_column", False))
+        if config.get("frame_timestamps_format") == "aol_relative_ms" or unit == "aol_relative_ms":
+            timing = read_aol_frame_timing(sidecar)
         else:
-            evidence = read_frame_timestamps(sidecar)
-        if evidence is None:
+            timing = read_camera_frame_timing(
+                sidecar,
+                unit=unit,
+                nominal_fps=self._fps,
+                explicit=True,
+                allow_single_column=single_col,
+            )
+        if timing is None:
+            logger.warning("Cannot parse frame timestamp sidecar %s", sidecar)
             return
-        recorded = evidence.times
-        self._dropped_frames = evidence.dropped
+        self._dropped_frames = timing.dropped_frames
+        self._timing_file = str(sidecar)
+        self._timing_start_epoch = timing.start_epoch
         source = self._frame_times
         if source is None or len(source) < 2:
             logger.warning(
@@ -453,33 +419,43 @@ class VideoStandardLoader(VideoSource):
             )
             return
 
-        paired = min(len(source), len(recorded))
-        if len(source) != len(recorded):
-            # Pairing runs from frame zero, so a common prefix is correct for
-            # every frame it covers.  Worth saying out loud: a large mismatch
-            # usually means the sidecar belongs to a different take.
+        if len(source) != timing.frame_count:
             logger.warning(
-                "%s has %d frames but %s lists %d; timing the first %d.",
+                "%s has %d frames while %s lists %d frame rows.",
                 Path(str(self._path)).name,
                 len(source),
                 sidecar.name,
-                len(recorded),
-                paired,
+                timing.frame_count,
             )
-
-        self._exact_source = np.asarray(source[:paired], dtype=np.float64)
-        self._exact_master = recorded[:paired] + float(config.get("start_time", 0.0))
+        aligned = align_frames_to_source(
+            timing, source, start_time=float(config.get("start_time", 0.0))
+        )
+        if aligned is None:
+            return
+        self._exact_master, self._exact_source = aligned
         logger.info(
             "%s timed from %s: %d frames over %.3f s (container claimed %.3f s at %.3f fps); "
             "%d exposure(s) dropped.",
             Path(str(self._path)).name,
             sidecar.name,
-            paired,
+            len(self._exact_master),
             float(self._exact_master[-1] - self._exact_master[0]),
             self._duration,
             self._fps,
             self._dropped_frames,
         )
+
+    def timing_file(self) -> str:
+        """Path to the frame-timing sidecar bound on open, or ``""``."""
+        return self._timing_file
+
+    def timing_start_epoch(self) -> float | None:
+        """Wall-clock UTC epoch of the first timed frame when recorded, else ``None``."""
+        return self._timing_start_epoch
+
+    def import_config(self) -> dict[str, Any]:
+        """Persisted loader configuration for session save and restore."""
+        return {k: v for k, v in self._config.items() if not str(k).startswith("_")}
 
     def exact_time_mapping(self) -> tuple[np.ndarray, np.ndarray] | None:
         """Return per-frame ``(master_time, source_time)`` evidence, if recorded."""

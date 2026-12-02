@@ -1,4 +1,4 @@
-"""The drift field: milliseconds gained per hour, held and shown.
+"""The clock drift field: milliseconds of clock drift per hour, held and shown.
 
 The value is the drift the mapping uses, in the same unit the session stores,
 so what a person types is what is applied. Two decimals: 0.01 ms per hour is
@@ -47,7 +47,7 @@ class DriftSpinBox(QDoubleSpinBox):
     def _refresh_tip(self, *_args: object) -> None:
         drift = describe_drift(self.value(), sample_rate_hz=self._rate_hz, samples=self._samples)
         # Clock specifications are quoted in ppm; 1 ppm is 3.6 ms per hour.
-        tip = tr("Current drift: {drift} ({ppm} ppm)").format(
+        tip = tr("Current clock drift: {drift} ({ppm} ppm)").format(
             drift=drift, ppm=f"{self.value() / 3.6:+.3g}"
         )
         self.setToolTip(f"{self._base_tip}\n{tip}" if self._base_tip else tip)

@@ -337,6 +337,7 @@ def _view_navigation(window: MainWindow, view_menu: QMenu, _reg: Register) -> No
         tr("There are no videos to fit until one is loaded."),
     )
     window.view_toolbar.install_fit_videos_action(window._act_fit_videos)
+    _view_video_tools(window, view_menu, _reg)
 
     window._act_collapse_gaps = view_menu.addAction(tr("Collapse Gaps Without Data"))
     window._act_collapse_gaps.setCheckable(True)
@@ -362,6 +363,44 @@ def _view_navigation(window: MainWindow, view_menu: QMenu, _reg: Register) -> No
         tr("Load a video — fullscreen applies to a camera pane."),
     )
     _install_plot_context_actions(window)
+
+
+def _view_video_tools(window: MainWindow, view_menu: QMenu, _reg: Register) -> None:
+    """Install Grid View and Pan Videos as live View actions and toolbar buttons."""
+    grid_act = view_menu.addAction(tr("Grid View"))
+    grid_act.setCheckable(True)
+    grid_act.setChecked(window.video_grid.grid_mode)
+    grid_act.setToolTip(tr("Arrange camera videos in an NxN grid instead of a horizontal strip"))
+    grid_act.toggled.connect(window.video_grid.set_grid_mode)
+    _reg(grid_act, "View")
+    window.__dict__["_act_grid_view"] = grid_act
+    window.view_toolbar.install_grid_view_action(grid_act)
+
+    pan_act = view_menu.addAction(tr("Pan Videos"))
+    pan_act.setCheckable(True)
+    pan_act.setToolTip(
+        tr("Drag magnified camera views to pan (Ctrl+left-drag and middle-drag also pan)")
+    )
+    pan_act.toggled.connect(lambda checked: _set_video_pan_mode(window, checked))
+    window.video_grid.pan_mode_changed.connect(pan_act.setChecked)
+    _reg(pan_act, "View")
+    window.__dict__["_act_pan_videos"] = pan_act
+    window._require(
+        pan_act,
+        lambda: pan_act.isChecked() or bool(window.video_grid.pane_paths()),
+        tr("Load a video before panning camera views."),
+    )
+    window.view_toolbar.install_pan_action(pan_act)
+
+
+def _set_video_pan_mode(window: MainWindow, checked: bool) -> None:
+    """Apply Pan mode across camera panes, clearing conflicting click/drag modes."""
+    if checked:
+        if window._act_fix_tracker.isChecked():
+            window._act_fix_tracker.setChecked(False)
+        if window._act_add_marker.isChecked():
+            window._act_add_marker.setChecked(False)
+    window.video_grid.set_pan_mode(checked)
 
 
 def _install_plot_context_actions(window: MainWindow) -> None:

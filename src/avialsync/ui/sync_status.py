@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtWidgets import QVBoxLayout, QWidget
@@ -15,12 +16,16 @@ if TYPE_CHECKING:
     from avialsync.ui.main_window import MainWindow
 
 
-def short_status(entry: SyncProvenance | None, adjusted: bool = False) -> str:
+def short_status(
+    entry: SyncProvenance | None, adjusted: bool = False, timing_file: str = ""
+) -> str:
     """Separate placement, explicit manual choices, precision and stale evidence."""
     if entry is None:
-        return (
-            tr("Manual timing · unverified") if adjusted else tr("Recorded timestamps · unverified")
-        )
+        if adjusted:
+            return tr("Manual timing · unverified")
+        if timing_file:
+            return tr("Frame timing file · {name}").format(name=Path(timing_file).name)
+        return tr("Recorded timestamps · unverified")
     if entry.superseded_by:
         return tr("Alignment needs review")
     if entry.method == AlignmentMethod.MANUAL:
@@ -56,7 +61,13 @@ def refresh_cards(window: MainWindow) -> None:
             if isinstance(layout, QVBoxLayout):
                 layout.insertWidget(1, label)
         adjusted = window._recorded_mappings.get(path, (0.0, 0.0)) != (0.0, 0.0)
-        label.setText(short_status(records.get(path), adjusted))
+        inspection = window._inspections.get(path)
+        timing_file = (
+            str((inspection.import_config or {}).get("frame_timestamps") or "")
+            if inspection
+            else ""
+        )
+        label.setText(short_status(records.get(path), adjusted, timing_file=timing_file))
         label.setToolTip(window.alignment_confidence(path))
         label.setAccessibleDescription(window.alignment_confidence(path))
 

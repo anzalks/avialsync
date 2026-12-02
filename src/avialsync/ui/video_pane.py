@@ -331,6 +331,8 @@ class VideoSurface(QWidget):
         self._zoom = 1.0
         self._pan = QPointF()
         self._pan_origin: QPointF | None = None
+        self._pan_button: Qt.MouseButton | None = None
+        self._pan_mode = False
         self._pending_view: tuple[float, float, float] | None = None
         #: Off while a snapshot renders the picture: the readout is screen
         #: chrome, and a figure states the zoom in its caption instead.
@@ -514,17 +516,58 @@ class VideoSurface(QWidget):
             return
         super().wheelEvent(event)
 
+    def set_pan_mode(self, enabled: bool) -> None:
+        """Enable or disable left-button drag panning on this surface."""
+        enabled = bool(enabled)
+        if enabled == self._pan_mode:
+            return
+        self._pan_mode = enabled
+        self._pan_origin = None
+        self._pan_button = None
+        if enabled:
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+        else:
+            self.unsetCursor()
+
+    @property
+    def pan_mode(self) -> bool:
+        """Whether left-button dragging pans the magnified picture."""
+        return self._pan_mode
+
+    @property
+    def is_panning(self) -> bool:
+        """Whether a mouse pan drag is currently active."""
+        return self._pan_origin is not None and self._pan_button is not None
+
+    def _starts_pan(self, event: QMouseEvent) -> bool:
+        """Return whether *event* begins a pan gesture on a magnified view."""
+        if self._zoom <= 1.0:
+            return False
+        button = event.button()
+        if button == Qt.MouseButton.MiddleButton:
+            return True
+        if button == Qt.MouseButton.LeftButton:
+            ctrl_held = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
+            return ctrl_held or self._pan_mode
+        return False
+
     def mousePressEvent(self, event: QMouseEvent) -> None:
-        """Start a middle-button pan when the view is magnified."""
-        if event.button() == Qt.MouseButton.MiddleButton and self._zoom > 1.0:
+        """Start panning with middle-drag, Ctrl+left-drag, or Pan mode."""
+        if self._starts_pan(event):
             self._pan_origin = event.position()
+            self._pan_button = event.button()
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
             event.accept()
             return
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
-        """Pan the magnified frame with the held middle button, or inspect hovered pixel."""
-        if self._pan_origin is None or not event.buttons() & Qt.MouseButton.MiddleButton:
+        """Pan the magnified frame while the pan button is held, or inspect hovered pixel."""
+        if (
+            self._pan_origin is None
+            or self._pan_button is None
+            or not bool(event.buttons() & self._pan_button)
+        ):
             self._hover_pixel = self.pixel_at(event.position())
             self.pixel_hovered.emit(self._hover_pixel)
             super().mouseMoveEvent(event)
@@ -559,9 +602,14 @@ class VideoSurface(QWidget):
         return ix, iy, (col.red(), col.green(), col.blue())
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
-        """Finish a middle-button pan gesture."""
-        if event.button() == Qt.MouseButton.MiddleButton and self._pan_origin is not None:
+        """Finish an active pan gesture."""
+        if self._pan_origin is not None and event.button() == self._pan_button:
             self._pan_origin = None
+            self._pan_button = None
+            if self._pan_mode:
+                self.setCursor(Qt.CursorShape.OpenHandCursor)
+            else:
+                self.unsetCursor()
             event.accept()
             return
         super().mouseReleaseEvent(event)
@@ -1042,6 +1090,15 @@ class VideoPane(VideoTimingMixin, QWidget):
     def set_point_edit_mode(self, enabled: bool) -> None:
         """Turn "Fix Tracker" on or off for this pane."""
         self.paint_canvas.set_edit_mode(enabled)
+
+    def set_pan_mode(self, enabled: bool) -> None:
+        """Turn left-drag panning on or off for this pane."""
+        self.surface.set_pan_mode(enabled)
+
+    @property
+    def pan_mode(self) -> bool:
+        """Whether this pane currently pans on plain left-drag."""
+        return self.surface.pan_mode
 
     @property
     def point_edit_mode(self) -> bool:

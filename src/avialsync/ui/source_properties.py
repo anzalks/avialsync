@@ -8,6 +8,7 @@ Both implement as_plain_text() for the Copy-as-text button.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtGui import QPalette
@@ -188,6 +189,11 @@ class VideoPropertiesPanel(_PropertiesBase):
         depth = bit_depth_of(metadata.pixel_format)
         self._add_row("Bit depth", f"{depth}-bit" if depth is not None else "—")
         self._add_row("Timing", "VFR" if metadata.is_vfr else "CFR")
+        timing_src = getattr(lo, "timing_file", lambda: "")()
+        self._add_row(
+            "Frame timing",
+            Path(str(timing_src)).name if timing_src else "Video container",
+        )
         self._add_row("Nominal CFR", f"{format_rate(metadata.nominal_fps)} fps")
         if metadata.is_vfr:
             measured = (
@@ -238,6 +244,12 @@ class VideoPropertiesPanel(_PropertiesBase):
 
     def set_drift(self, drift_ms_per_hour: float) -> None:
         self._update_row("Clock drift", describe_drift(drift_ms_per_hour))
+
+    def set_timing_source(self, timing_file: str) -> None:
+        self._update_row(
+            "Frame timing",
+            Path(timing_file).name if timing_file else "Video container",
+        )
 
 
 class SensorPropertiesPanel(_PropertiesBase):

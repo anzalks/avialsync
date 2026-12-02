@@ -20,7 +20,7 @@ their own source names, timing, and fit results.
 
 ## 1. A fixed offset, when one recording is simply early or late
 
-Every source carries its own **Offset** and **Drift** in the left panel, behind the card's
+Every source carries its own **Offset** and **Clock drift** in the left panel, behind the card's
 **Timing** row, which shows both values while it is closed. Click it to edit them.
 
 ![The per-source offset and drift fields in the left panel](../_static/screenshots/guide_offset_fields.png)
@@ -28,9 +28,9 @@ Every source carries its own **Offset** and **Drift** in the left panel, behind 
 1. **Offset** adds seconds to the source time read at a given master time. Positive moves the
    recording **earlier**; negative moves it later. The alignment popup describes the actual
    direction of movement before acceptance. Use this when a camera started before or after the others.
-2. **Drift** corrects a clock that runs fast or slow, as milliseconds gained per hour of
-   recording (ms/h). A clock that gains 54 ms every hour has a drift of +54 ms/h; hovering the
-   field also gives it in frames per hour for a camera. Use it when the
+2. **Clock drift** corrects a clock that runs fast or slow relative to master time, in milliseconds
+   per hour of recording (ms/h). A clock drifting +54 ms every hour has a clock drift of +54 ms/h;
+   hovering the field also gives it in frames per hour for a camera. Use it when the
    recordings agree at the start and separate towards the end — a fixed offset cannot fix that,
    because the error grows with time. Cameras have this field too, so a camera that slips against
    the sensor is corrected where the problem is, rather than by drifting the sensor and moving it
@@ -88,6 +88,20 @@ Choose **Align using → Recorded sync signals** for the following steps. **Corr
 A video's presentation timestamps describe its own frames, but cannot establish when another
 camera or the DAQ started. Two equal-rate videos can have identical timestamps and unrelated
 physical starts. Record a shared event or camera exposure strobe to align them.
+
+### Per-camera frame-timing text or CSV files
+
+When a camera writes an associated text or CSV timing file beside its video (such as
+`<Camera>-relative times.txt` or `<Camera>_timestamps.csv` listing integer frame numbers and
+exposure timestamps), AvialSync detects it automatically on video load, aligns the recorded frame
+numbers to the video's decoded frames, and shows **Frame timing file · \<filename\>** on the camera
+card (and under **Properties → Frame timing**). DeepLabCut and pose CSVs are never mistaken for
+timing files.
+
+Use **Align → Align Camera Frame Timings…** at any time to inspect the detected frame numbers and
+dropped exposures, browse to a different `.txt`/`.csv` timing file (with automatic or explicit
+`s` / `ms` / `µs` / `ns` units), or switch back to **Video container timestamps only**. Every change
+is undoable with `Ctrl+Z` and saved in `.avv` sessions.
 
 ### Tell it how to read the reference
 
@@ -171,7 +185,7 @@ The result area keeps **Coverage** visible to show where the recordings sit; evi
 **Fit details** are hidden in this mode.
 
 1. **Manual offset**, in seconds.
-2. **Adjust clock drift** reveals the rate correction, in milliseconds gained per hour (ms/h).
+2. **Adjust clock drift** reveals the rate correction, as clock drift in milliseconds per hour (ms/h).
    Its existing value is always stated; collapsing the control preserves it.
 3. **Preview alignment** creates a proposal, which you still apply explicitly.
 

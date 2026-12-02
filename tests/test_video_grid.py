@@ -97,6 +97,7 @@ class _RecordingPane(QWidget):
         self.point_edits: object | None = None
         self.identity_resolver: object | None = None
         self.point_edit_mode = False
+        self.pan_mode = False
         self.prop_source: object | None = None
 
     def open(self, _path: str) -> None:
@@ -119,6 +120,9 @@ class _RecordingPane(QWidget):
 
     def set_point_edit_mode(self, enabled: bool) -> None:
         self.point_edit_mode = enabled
+
+    def set_pan_mode(self, enabled: bool) -> None:
+        self.pan_mode = enabled
 
     def set_custom_markers(self, _markers: dict) -> None:
         return

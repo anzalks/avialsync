@@ -133,6 +133,8 @@ class PlotInteractionController:
         return [ch for ch in self._pane.channels if isinstance(ch, ChannelPlot)]
 
     def _mode_plots(self) -> list[pg.PlotItem]:
+        if getattr(self._pane, "_view_mode", "stacked") == "stacked":
+            return []
         mode_view = getattr(self._pane, "_mode_view", None)
         if mode_view is None or getattr(mode_view, "plot_item", None) is None:
             return []

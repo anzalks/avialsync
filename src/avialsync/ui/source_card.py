@@ -125,12 +125,14 @@ class TimingDisclosure(QWidget):
         self.toggle.setCheckable(True)
         self.toggle.setFlat(True)
         self.toggle.setAccessibleName(tr("Timing"))
-        self.toggle.setAccessibleDescription(tr("Show or hide this source's offset and drift"))
+        self.toggle.setAccessibleDescription(
+            tr("Show or hide this source's offset and clock drift")
+        )
         self.toggle.setText(tr("Timing"))
         self.toggle.toggled.connect(self._set_open)
         # The values elide rather than widen the sidebar past its minimum.
         self.summary_label = ElidedLabel("", self, Qt.TextElideMode.ElideRight)
-        self.summary_label.setAccessibleName(tr("Offset and drift"))
+        self.summary_label.setAccessibleName(tr("Offset and clock drift"))
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
         header.addWidget(self.toggle)
@@ -167,7 +169,7 @@ class TimingDisclosure(QWidget):
 
     def _refresh(self, *_args: object) -> None:
         self.summary_label.setText(self.summary())
-        self.toggle.setToolTip(tr("Offset and drift: {values}").format(values=self.summary()))
+        self.toggle.setToolTip(tr("Offset and clock drift: {values}").format(values=self.summary()))
 
 
 def copy_to_clipboard(text: str) -> None:

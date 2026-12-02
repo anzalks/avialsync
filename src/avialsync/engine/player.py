@@ -490,7 +490,8 @@ class Player(QObject):
         # stale cursor would be a lie rather than a deferred repaint.
         self.plot_pane.set_cursor(t_master, immediate=force)
         self.transport.set_time(t_master)
-        set_grid_master = getattr(self.video_grid, "set_master_time", None)
+        video_grid = getattr(self, "video_grid", None)
+        set_grid_master = getattr(video_grid, "set_master_time", None)
         if callable(set_grid_master):
             set_grid_master(t_master)
         imaging_pane = getattr(self, "imaging_pane", None)

@@ -95,9 +95,9 @@ Three routes, in the order to try them — all covered field by field, with anno
 - **Offset** (left panel, per source) shifts a recording along the shared timeline in seconds.
   **Align → Nudge selected source earlier / later** (`Ctrl+Shift+Left` / `Right`) does the same by
   one step without leaving the keyboard, on whichever source is selected.
-- **Drift** (left panel, per source) corrects a clock running fast or slow, as the time it gains
-  per hour of recording, in ms/h: a camera whose clock gains 54 ms every hour has a drift of
-  +54 ms/h. Hover the field to see the same drift in frames per hour. Reach for it when recordings
+- **Clock drift** (left panel, per source) corrects a clock running fast or slow relative to master
+  time, in milliseconds per hour (ms/h): a camera with a clock drift of +54 ms every hour is set to
+  +54 ms/h. Hover the field to see the same clock drift in frames per hour. Reach for it when recordings
   agree at the start and separate by the end — a fixed offset cannot express that.
 - **Tracking sources** take an offset and drift like any other source, and the overlay and 3D view
   move with them as you type. A 2D overlay whose frame numbers fit its camera is timed by that

@@ -255,6 +255,7 @@ class SensorInfoWidget(QFrame):
         sync_form = QFormLayout()
         sync_form.setContentsMargins(0, 0, 0, 0)
         sync_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        sync_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         sync_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
 
         self.offset_spin = QDoubleSpinBox()
@@ -290,18 +291,18 @@ class SensorInfoWidget(QFrame):
         self.offset_spin.valueChanged.connect(self._on_mapping_changed)
         sync_form.addRow(tr("Offset:"), self.offset_spin)
 
-        # Milliseconds gained per hour, the unit the mapping uses.
+        # Clock drift in milliseconds per hour, the unit the mapping uses.
         self.drift_spin = DriftSpinBox()
         self.drift_spin.setMinimumWidth(90)
         self.drift_spin.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.drift_spin.setAccessibleName(tr("Clock drift for {name}").format(name=Path(path).name))
         self._drift_tip = tr(
-            "How much this source's clock gains on master time per hour of recording."
+            "Clock drift of this source relative to master time, in milliseconds per hour."
         )
         self.drift_spin.set_base_tooltip(self._drift_tip)
         commit_on_edit(self.drift_spin)
         self.drift_spin.valueChanged.connect(self._on_mapping_changed)
-        sync_form.addRow(tr("Drift:"), self.drift_spin)
+        sync_form.addRow(tr("Clock drift:"), self.drift_spin)
         # Behind a disclosure that shows the values inline: the
         # same spin boxes, so an offset drag is still one undo command.
         timing_body = QWidget(self)
@@ -409,7 +410,7 @@ class SensorInfoWidget(QFrame):
         n_ch = len(self._channels)
         copy_to_clipboard(
             f"{Path(self.path).name}\n{self.path}\n{n_ch} channels\n"
-            f"{tr('Offset and drift')}: {self.timing.summary()}"
+            f"{tr('Offset and clock drift')}: {self.timing.summary()}"
         )
 
     def set_identity_count(self, count: int) -> None:
@@ -966,6 +967,7 @@ class VideoInfoWidget(QFrame):
         sync_form = QFormLayout()
         sync_form.setContentsMargins(0, 0, 0, 0)
         sync_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        sync_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         sync_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         self.offset_spin = QDoubleSpinBox()
         self.offset_spin.setRange(-_OFFSET_LIMIT_S, _OFFSET_LIMIT_S)
@@ -997,19 +999,19 @@ class VideoInfoWidget(QFrame):
         # reach it through an accepted fit. A user watching a camera slip
         # against the sensor had to drift the *sensor* instead, which moves it
         # relative to every other camera at the same time.
-        # Milliseconds gained per hour, the unit the mapping uses.
+        # Clock drift in milliseconds per hour, the unit the mapping uses.
         self.drift_spin = DriftSpinBox()
         self.drift_spin.setMinimumWidth(90)
         self.drift_spin.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.drift_spin.setAccessibleName(tr("Clock drift for {name}").format(name=Path(path).name))
         self.drift_spin.set_base_tooltip(
-            tr("How much this camera's clock gains on master time per hour of recording.")
+            tr("Clock drift of this camera relative to master time, in milliseconds per hour.")
         )
         if fps:
             self.drift_spin.set_sample_rate(float(fps), tr("frames"))
         commit_on_edit(self.drift_spin)
         self.drift_spin.valueChanged.connect(self._on_mapping_changed)
-        sync_form.addRow(tr("Drift:"), self.drift_spin)
+        sync_form.addRow(tr("Clock drift:"), self.drift_spin)
         # Behind a disclosure that shows the values inline: the
         # same spin boxes, so an offset drag is still one undo command.
         timing_body = QWidget(self)
@@ -1039,7 +1041,7 @@ class VideoInfoWidget(QFrame):
     def _copy_details(self) -> None:
         copy_to_clipboard(
             f"{Path(self.path).name}\n{self.path}\n{self._meta_text}\n"
-            f"{tr('Offset and drift')}: {self.timing.summary()}\n\n"
+            f"{tr('Offset and clock drift')}: {self.timing.summary()}\n\n"
             f"{self._props_panel.as_plain_text()}"
         )
 
@@ -1274,23 +1276,12 @@ class SidebarPane(QWidget):
         self._source_filter.textChanged.connect(self._apply_source_filter)
         self.content_layout.addWidget(self._source_filter)
 
-        # Row 2: Videos — header has an inline "Grid" checkbox
-        self.videos_group = QGroupBox()
-        videos_top = QHBoxLayout()
-        videos_top.setContentsMargins(0, 0, 0, 0)
-        videos_title = QLabel(tr("Videos"))
-        set_bold(videos_title)
-        self._grid_chk = QCheckBox(tr("⊞ Grid"))
-        self._grid_chk.setToolTip(tr("Arrange videos in an NxN grid instead of a horizontal strip"))
-        self._grid_chk.toggled.connect(self.grid_mode_changed)
-        videos_top.addWidget(videos_title)
-        videos_top.addStretch()
-        videos_top.addWidget(self._grid_chk)
+        # Row 2: Videos (Grid View toggle lives in ViewToolbar below the videos)
+        self.videos_group = QGroupBox(tr("Videos"))
         self.videos_layout = QVBoxLayout(self.videos_group)
         self.videos_layout.setContentsMargins(
             spacing("s"), spacing("s"), spacing("s"), spacing("s")
         )
-        self.videos_layout.addLayout(videos_top)
         self.content_layout.addWidget(self.videos_group)
         self._video_widgets: dict[str, VideoInfoWidget] = {}
 

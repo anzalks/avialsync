@@ -181,9 +181,12 @@ def test_video_pane_zoom_controls_and_overlay_share_the_surface_transform(qtbot)
         assert reset_scale == pytest.approx(fitted_scale)
         assert reset_x == pytest.approx((pane.surface.width() - 640.0 * fitted_scale) / 2.0)
         assert reset_y == pytest.approx((pane.surface.height() - 360.0 * fitted_scale) / 2.0)
-        assert pane.zoom_in_button.toolTip() == "Zoom in"
-        assert pane.zoom_out_button.toolTip() == "Zoom out"
-        assert pane.reset_zoom_button.toolTip() == "Reset zoom"
+        assert pane.zoom_in_button.accessibleName() == "Zoom in"
+        assert pane.zoom_out_button.accessibleName() == "Zoom out"
+        assert pane.reset_zoom_button.accessibleName() == "Reset zoom"
+        assert pane.zoom_in_button.toolTip().startswith("Zoom in")
+        assert pane.zoom_out_button.toolTip().startswith("Zoom out")
+        assert pane.reset_zoom_button.toolTip().startswith("Reset zoom")
         assert isinstance(pane.zoom_in_button, QPushButton)
         assert isinstance(pane.zoom_out_button, QPushButton)
         assert isinstance(pane.reset_zoom_button, QPushButton)

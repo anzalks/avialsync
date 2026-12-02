@@ -1,8 +1,8 @@
-"""Clock drift as time gained per hour of recording.
+"""Clock drift in milliseconds per hour of recording.
 
-Drift is a rate: how far one clock runs ahead of another as time passes. It is
-held, stored, fitted and shown in one unit everywhere -- milliseconds gained
-per hour (``ms/h``) -- so a camera whose clock gains 54 ms every hour of
+Drift is a rate: how far one clock drifts relative to another as time passes. It
+is held, stored, fitted and shown in one unit everywhere -- milliseconds per
+hour (``ms/h``) -- so a camera with a clock drift of +54 ms every hour of
 recording has ``drift_ms_per_hour == 54.0``, and the number a person types is
 the number the mapping uses. Where a source's sample rate is known, the same
 drift is also told in frames or samples per hour.
@@ -25,8 +25,8 @@ __all__ = [
     "drift_from_rate",
 ]
 
-#: Milliseconds in an hour: a drift in ms/h divided by this is the seconds a
-#: clock gains per second, the factor the time mapping multiplies by.
+#: Milliseconds in an hour: a clock drift in ms/h divided by this is the
+#: fractional clock-drift rate per second that the time mapping multiplies by.
 MS_PER_HOUR = 3_600_000.0
 
 #: The key and scale pre-schema-12 sessions used: a rate times one million.
@@ -35,12 +35,12 @@ _LEGACY_TO_MS_PER_HOUR = MS_PER_HOUR / 1_000_000.0
 
 
 def rate_from_drift(drift_ms_per_hour: float) -> float:
-    """Seconds gained per second for a clock that gains *drift_ms_per_hour*."""
+    """Fractional drift rate (s/s) for a clock drift of *drift_ms_per_hour*."""
     return drift_ms_per_hour / MS_PER_HOUR
 
 
 def drift_from_rate(rate: float) -> float:
-    """The drift, in ms/h, of a clock gaining *rate* seconds per second."""
+    """The clock drift, in ms/h, for a fractional drift *rate* (s/s)."""
     return rate * MS_PER_HOUR
 
 
@@ -67,16 +67,16 @@ def describe_drift(
     Two decimals below 1 ms/h so a small drift does not read as none; seconds
     per hour past 1000 ms/h, which only an implausible fit reaches.
     """
-    gain = float(drift_ms_per_hour)
-    if gain == 0.0:
+    drift = float(drift_ms_per_hour)
+    if drift == 0.0:
         text = "0 ms/h"
-    elif abs(gain) >= 1000.0:
-        text = f"{gain / 1000.0:+.1f} s/h"
-    elif abs(gain) < 1.0:
-        text = f"{gain:+.2f} ms/h"
+    elif abs(drift) >= 1000.0:
+        text = f"{drift / 1000.0:+.1f} s/h"
+    elif abs(drift) < 1.0:
+        text = f"{drift:+.2f} ms/h"
     else:
-        text = f"{gain:+.1f} ms/h"
-    if sample_rate_hz > 0.0 and gain != 0.0:
-        per_hour = abs(gain) / 1000.0 * sample_rate_hz
+        text = f"{drift:+.1f} ms/h"
+    if sample_rate_hz > 0.0 and drift != 0.0:
+        per_hour = abs(drift) / 1000.0 * sample_rate_hz
         text += f" (≈{per_hour:.2g} {samples}/h)"
     return text

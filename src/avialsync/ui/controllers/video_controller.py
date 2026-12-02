@@ -139,7 +139,7 @@ def set_video_coverage(
     # moved 1.77e9 s to reach master zero: the pane's own TimeMap never heard,
     # and the first hand nudge overwrote the whole mapping with the nudge.
     base = window.declare_base_offset(path, source_bounds[0])
-    if offset == 0.0 and drift_ms_per_hour == 0.0 and exact_master is None:
+    if offset == 0.0 and drift_ms_per_hour == 0.0:
         offset = base
 
     if exact_master is not None and exact_source is not None and len(exact_master) >= 2:
@@ -229,6 +229,46 @@ def _declared_exact_mapping(loader: VideoSource, path: str) -> tuple[np.ndarray,
     return prepared.master, prepared.source
 
 
+def _adopt_declared_timing_epoch(
+    window: MainWindow, original_path: str, loader: VideoSource
+) -> None:
+    """Register wall-clock start epoch from an auto-discovered camera timing sidecar."""
+    if original_path in window.timebase.declared_epochs:
+        return
+    timing_epoch = getattr(loader, "timing_start_epoch", lambda: None)()
+    if isinstance(timing_epoch, (int, float)) and float(timing_epoch) > 0.0:
+        window.timebase.declared_epochs[original_path] = float(timing_epoch)
+
+
+def _record_video_inspection(
+    window: MainWindow,
+    original_path: str,
+    loader: VideoSource,
+    *,
+    is_vfr: bool,
+    drift_ms_per_hour: float,
+    dropped_frames: int,
+) -> None:
+    """Persist video inspection flags and loader config for badges and .avv save."""
+    from avialsync.core.inspection import IntegrityFlags
+
+    cfg_fn = getattr(loader, "import_config", None)
+    import_cfg = dict(cfg_fn()) if callable(cfg_fn) else {}
+    inspection = SourceInspection(
+        path=original_path,
+        loader_id=type(loader).__name__,
+        integrity_flags=IntegrityFlags(
+            is_vfr=is_vfr,
+            drift_nonzero=bool(drift_ms_per_hour),
+            frames_dropped=dropped_frames > 0,
+        ),
+        import_config=import_cfg,
+    )
+    window._inspections[original_path] = inspection
+    window.sidebar.set_video_inspection(original_path, inspection)
+    window.refresh_alignment_badges()
+
+
 def create_video_pane(
     window: MainWindow, original_path: str, loader: object, media_path: str
 ) -> None:
@@ -236,17 +276,23 @@ def create_video_pane(
     offset = window.video_load_state.offsets.pop(original_path, 0.0)
     drift_ms_per_hour = window.video_load_state.drifts.pop(original_path, 0.0)
     exact_mapping = window._pending_exact_mappings.pop(original_path, None)
+    had_pending_exact = exact_mapping is not None
     if not isinstance(loader, VideoSource):
         window._on_video_open_error(original_path, "Selected loader is not a VideoSource.")
         return
+    _adopt_declared_timing_epoch(window, original_path, loader)
     if exact_mapping is None:
         # A restored or accepted proposal outranks the loader's own evidence: the
         # user agreed to that mapping, and silently replacing it with what the
         # container's sidecar claims would undo an explicit decision.
         exact_mapping = _declared_exact_mapping(loader, original_path)
+    bounds = loader.time_bounds()
+    base_place = window.declare_base_offset(original_path, bounds[0])
+    if exact_mapping is not None and not had_pending_exact and base_place != 0.0 and offset == 0.0:
+        shifted = PreparedExactMapping.prepare(exact_mapping[0] - base_place, exact_mapping[1])
+        exact_mapping = (shifted.master, shifted.source)
     exact_master = exact_mapping[0] if exact_mapping is not None else None
     exact_source = exact_mapping[1] if exact_mapping is not None else None
-    bounds = loader.time_bounds()
     window._set_video_coverage(
         original_path,
         bounds,
@@ -302,6 +348,10 @@ def create_video_pane(
             exact_master,
             exact_source,
         )
+        pane_tm = window.video_grid.time_map_for(original_path)
+        if pane_tm is not None and exact_mapping is not None and not had_pending_exact:
+            pane_tm._exact_offset_anchor = effective
+            pane_tm._exact_drift_anchor = effective_drift
     # The spin box carries the hand correction alone. Showing the placement in
     # it would clamp at a day and then save the clamp; showing zero
     # while a restored session carried a real correction would lose it on the
@@ -327,22 +377,14 @@ def create_video_pane(
     # may already have run. Synchronize it now so paused media decodes its
     # first visible frame and availability reflects the active timeline.
     window.player.seek(window.clock.state.t, exact=True)
-    from avialsync.core.inspection import IntegrityFlags
-
-    inspection = SourceInspection(
-        path=original_path,
-        loader_id=type(loader).__name__,
-        integrity_flags=IntegrityFlags(
-            is_vfr=is_vfr,
-            drift_nonzero=bool(drift_ms_per_hour),
-            frames_dropped=video_metadata.dropped_frames > 0,
-        ),
+    _record_video_inspection(
+        window,
+        original_path,
+        loader,
+        is_vfr=is_vfr,
+        drift_ms_per_hour=drift_ms_per_hour,
+        dropped_frames=video_metadata.dropped_frames,
     )
-    window._inspections[original_path] = inspection
-    window.sidebar.set_video_inspection(original_path, inspection)
-    # A camera that has just appeared has no alignment yet, and the badge has
-    # to say so rather than stay blank until something else happens.
-    window.refresh_alignment_badges()
     if frame_times is not None:
         window._video_frame_times[original_path] = frame_times
         from avialsync.ui.controllers import import_controller

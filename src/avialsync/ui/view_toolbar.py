@@ -27,7 +27,7 @@ __all__ = ["ViewToolbar"]
 
 
 class ViewToolbar(QWidget):
-    """Flag Frame, Fix Tracker, Add 3D Marker | Snapshot, Fit All Videos, Fullscreen."""
+    """Grid View, Flag Frame, Pan, Fix Tracker, Add 3D Marker | Snapshot, Fit All, Fullscreen."""
 
     flag_requested = Signal()
 
@@ -35,13 +35,19 @@ class ViewToolbar(QWidget):
         super().__init__(parent)
         self.setAccessibleName(tr("Video tools"))
         self.setAccessibleDescription(
-            tr("Flag frames, correct tracking, place markers, and change how the videos are shown")
+            tr(
+                "Arrange cameras, flag frames, pan, correct tracking, place markers, "
+                "and change how the videos are shown"
+            )
         )
         row = QHBoxLayout(self)
         row.setContentsMargins(spacing("xs"), spacing("xs"), spacing("xs"), spacing("xs"))
         row.setSpacing(spacing("s"))
-        # Flag Frame marks the frame on screen: a video gesture, like the rest.
         self._labels_shown = False
+        # Grid View sits leftmost so layout arrangement starts the video tools row.
+        self.grid_view_button = ActionButton(self)
+        row.addWidget(self.grid_view_button)
+        # Flag Frame marks the frame on screen: a video gesture, beside Grid View.
         self._flag_short_label = tr("Flag")
         self.flag_button = QPushButton(tr("Flag Frame"), self)
         self.flag_button.setToolTip(
@@ -62,6 +68,7 @@ class ViewToolbar(QWidget):
         row.addWidget(self.flag_button)
         # Filled by the install_* methods once the window has built the
         # QActions; in the layout from the start so they do not shuffle the row.
+        self.pan_button = ActionButton(self)
         self.fix_tracker_button = ActionButton(self)
         self.add_marker_button = ActionButton(self)
         # Ticked, the panes draw what the model predicted instead of what the
@@ -69,6 +76,7 @@ class ViewToolbar(QWidget):
         # it changes what the video shows.
         self.original_tracker_box = ActionCheckBox(self)
         for button in (
+            self.pan_button,
             self.fix_tracker_button,
             self.add_marker_button,
             self.original_tracker_box,
@@ -89,6 +97,8 @@ class ViewToolbar(QWidget):
         self._labels_shown = bool(shown)
         self.flag_button.setText(self._flag_short_label if self._labels_shown else "")
         for button in (
+            self.grid_view_button,
+            self.pan_button,
             self.fix_tracker_button,
             self.add_marker_button,
             self.snapshot_button,
@@ -96,6 +106,33 @@ class ViewToolbar(QWidget):
             self.fullscreen_button,
         ):
             button.set_label_shown(self._labels_shown)
+
+    def install_grid_view_action(self, action: QAction) -> None:
+        """Show Grid View at the start of the toolbar, driven by View → Grid View."""
+        self.grid_view_button.set_action(action)
+        self.grid_view_button.set_icon_only("grid", tr("Grid"))
+        self.grid_view_button.set_label_shown(self._labels_shown)
+        self.grid_view_button.setAccessibleDescription(
+            tr("Arrange camera videos in an NxN grid instead of a horizontal strip")
+        )
+        self.grid_view_button.setStatusTip(
+            tr("Arrange camera videos in an NxN grid instead of a horizontal strip")
+        )
+
+    def install_pan_action(self, action: QAction) -> None:
+        """Show the Pan toggle beside the video edit tools, driven by View → Pan Videos."""
+        self.pan_button.set_action(action)
+        self.pan_button.set_icon_only("pan", tr("Pan"))
+        self.pan_button.set_label_shown(self._labels_shown)
+        self.pan_button.setAccessibleDescription(
+            tr(
+                "Toggle left-drag panning on magnified camera views "
+                "(Ctrl+left-drag and middle-drag also pan)"
+            )
+        )
+        self.pan_button.setStatusTip(
+            tr("Drag magnified camera views to pan (Ctrl+left-drag and middle-drag always pan)")
+        )
 
     def reload_preferences(self) -> None:
         """Apply the ``interface/toolbar_labels`` preference."""

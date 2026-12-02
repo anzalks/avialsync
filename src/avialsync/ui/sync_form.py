@@ -192,7 +192,7 @@ def _accessibility(wizard: SyncWizard) -> None:
         (
             wizard._manual_drift,
             tr("Manual clock drift"),
-            tr("Milliseconds the source clock gains per hour."),
+            tr("Clock drift of the source relative to master time, in milliseconds per hour."),
         ),
     ):
         describe(widget, name, explanation)

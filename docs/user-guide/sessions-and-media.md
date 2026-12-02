@@ -148,9 +148,11 @@ trials, experiments and their cameras load is described under
   uses the frames that exist. Type a value and press Enter, or step with the arrows.
 - **Offset** and **Drift** place the stack on the session clock, like any other source.
 - **Zoom** with the strip in the picture's bottom-left corner (zoom in, zoom out, reset), the
-  same buttons the video and 3D panes carry, or with the scroll wheel around the cursor. Drag
-  with the middle button to pan a magnified picture; double-click to fit it again. Each pane
-  keeps its own zoom.
+  same buttons the video and 3D panes carry, or with the scroll wheel around the cursor. On camera
+  panes, drag with the middle mouse button, hold `Ctrl` and left-drag, or toggle **Pan Videos** in
+  the toolbar below the videos (where **Grid View** sits leftmost ahead of **Flag Frame**) to pan a
+  magnified picture; on the imaging viewer, drag with the middle button to pan; double-click to fit
+  it again. Each pane keeps its own zoom.
 
 An NWB file opens each of its image series here. In NWB a `TwoPhotonSeries` or `OnePhotonSeries`
 with a third frame axis holds depth planes, not channels, so AvialSync asks which plane to show;

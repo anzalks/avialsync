@@ -53,7 +53,6 @@ def connect_sources(window: MainWindow) -> None:
     )
     window.sidebar.tracking_visibility_changed.connect(window._on_tracking_visibility_changed)
     window.plot_pane.channel_close_requested.connect(window._on_plot_channel_close_requested)
-    window.sidebar.grid_mode_changed.connect(window.video_grid.set_grid_mode)
     window.sidebar.video_badge_clicked.connect(window._show_video_properties)
     window.sidebar.sensor_badge_clicked.connect(window._show_sensor_properties)
     window.sidebar.sensor_report_requested.connect(window._show_import_report)

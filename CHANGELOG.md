@@ -7,6 +7,16 @@ full history is in git. Versions follow the tags in the repository.
 ## Unreleased
 
 ### Added
+- `Align → Align Camera Frame Timings…` dialog (`ui/camera_timing_dialog.py`) and automatic camera
+  frame-timing sidecar detection (`loaders/camera_timing.py`) when opening or dropping camera videos:
+  detects associated `*-relative times.txt` and frame-number/timestamp `.txt`/`.csv` files (ignoring
+  pose/DLC CSVs), aligns frame numbers and hardware exposure drops onto the master timeline, shows the
+  active timing file (`Frame timing file · <name>`) on camera cards and in `Properties`, persists choices
+  across `.avv` sessions, and supports switching timing files or reverting to video container timestamps
+  with full `Undo` / `Redo` (D-258).
+- Checkable `Pan Videos` tool button (`View → Pan Videos`) in the lower video toolbar plus `Ctrl`+left-drag
+  panning on magnified camera views (alongside middle-mouse drag, including while `Fix Tracker` or `Add 3D
+  Marker` is active) (D-258).
 - Registered `Stimulus blinker` video overlay (`camera.stimulus_blinker`) drawing a publication-style
   blinking circle in the exact plotted trace colour of selected stimulus/TTL channels at the top-left of
   each camera view below the file name while the signal is high (selectable from plot right-click `Show
@@ -19,6 +29,10 @@ full history is in git. Versions follow the tags in the repository.
   per-label annotations and flags (D-257).
 
 ### Changed
+- Unified per-source drift labels and tooltips from `Drift:` / `clock gains` to `Clock drift:` across
+  video, sensor, and imaging cards, `Timing` disclosures, spinboxes, and the alignment wizard (D-258).
+- Moved `Grid View` out of the sidebar `Videos` header into the leftmost slot of the lower video toolbar
+  (ahead of `Flag Frame` and `Pan Videos`), driven by `View → Grid View` (D-258).
 - Renamed the `Messages` inspector page to `Log` and `Changes` to `Edits` across the inspector rail,
   headers, `Data Streams`, `View → Inspector`, `Preferences`, and event-source pickers while keeping the
   main menu bar's `Edit` distinct (D-257).

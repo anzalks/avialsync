@@ -273,17 +273,26 @@ def redraw_measure_callouts(
     shade.setAlpha(28)
     border_pen = pg.mkPen(accent, width=1)
     new_items: list[tuple[pg.PlotItem, object]] = []
-    has_visible = False
-    for ch in channels:
-        if ch.visible:
-            has_visible = True
-            new_items.extend(_add_channel_callout(ch, span, t_lo, t_hi, shade, bg, fg, border_pen))
-    if has_visible:
-        for idx, p_item in enumerate(mode_plots):
-            if p_item is not None:
-                new_items.extend(
-                    _add_mode_callout(
-                        p_item, span, t_lo, t_hi, shade, bg, fg, border_pen, show_badge=idx == 0
+    has_visible = any(ch.visible for ch in channels)
+    if mode_plots:
+        if has_visible:
+            for idx, p_item in enumerate(mode_plots):
+                if p_item is not None:
+                    new_items.extend(
+                        _add_mode_callout(
+                            p_item,
+                            span,
+                            t_lo,
+                            t_hi,
+                            shade,
+                            bg,
+                            fg,
+                            border_pen,
+                            show_badge=idx == 0,
+                        )
                     )
-                )
+        return new_items
+    for ch in channels:
+        if ch.visible and not ch.culled:
+            new_items.extend(_add_channel_callout(ch, span, t_lo, t_hi, shade, bg, fg, border_pen))
     return new_items

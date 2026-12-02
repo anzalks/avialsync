@@ -137,6 +137,7 @@ class ImagingInfoWidget(QFrame):
         form = QFormLayout()
         form.setContentsMargins(0, 0, 0, 0)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         self.offset_spin = QDoubleSpinBox()
         self.offset_spin.setRange(-_OFFSET_LIMIT_S, _OFFSET_LIMIT_S)
@@ -156,13 +157,13 @@ class ImagingInfoWidget(QFrame):
         self.drift_spin.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.drift_spin.setAccessibleName(tr("Clock drift for {name}").format(name=name))
         self.drift_spin.set_base_tooltip(
-            tr("How much this stack's clock gains on master time per hour of recording.")
+            tr("Clock drift of this stack relative to master time, in milliseconds per hour.")
         )
         rate = frame_rate(info)
         if rate:
             self.drift_spin.set_sample_rate(rate, tr("frames"))
         commit_on_edit(self.drift_spin)
-        form.addRow(tr("Drift:"), self.drift_spin)
+        form.addRow(tr("Clock drift:"), self.drift_spin)
         body = QWidget(self)
         body.setLayout(form)
         self.timing = TimingDisclosure(body, self.offset_spin, self.drift_spin, self)
@@ -203,5 +204,5 @@ class ImagingInfoWidget(QFrame):
     def _copy_details(self) -> None:
         copy_to_clipboard(
             f"{Path(self.path).name}\n{self.properties_text()}\n"
-            f"{tr('Offset and drift')}: {self.timing.summary()}"
+            f"{tr('Offset and clock drift')}: {self.timing.summary()}"
         )

@@ -347,6 +347,11 @@ class PointEditMixin(QWidget):
         QApplication.sendEvent(surface, event)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and bool(
+            event.modifiers() & Qt.KeyboardModifier.ControlModifier
+        ):
+            self._forward(event)
+            return
         if self._place_mode and event.button() == Qt.MouseButton.LeftButton:
             position = event.position()
             placed = self._to_video(position.x(), position.y())
@@ -377,6 +382,10 @@ class PointEditMixin(QWidget):
         self.update()
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        surface = getattr(self.parent(), "surface", None)
+        if surface is not None and getattr(surface, "is_panning", False):
+            self._forward(event)
+            return
         if self._place_mode and not self._edit_mode:
             self._loupe_video_xy = self._to_video(event.position().x(), event.position().y())
             self.update()
@@ -405,6 +414,10 @@ class PointEditMixin(QWidget):
         event.accept()
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        surface = getattr(self.parent(), "surface", None)
+        if surface is not None and getattr(surface, "is_panning", False):
+            self._forward(event)
+            return
         if not self._edit_mode or self._drag is None:
             self._forward(event)
             return

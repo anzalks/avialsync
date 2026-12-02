@@ -60,6 +60,8 @@ class VideoGrid(GridOverlayMixin, QWidget):
     custom_point_moved = Signal(str, str, int, float, float)
     #: ``(before, after)``: camera panes were reordered by drag or menu.
     panes_reordered = Signal(tuple, tuple)
+    #: Emitted when the grid's left-drag pan mode changes.
+    pan_mode_changed = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -72,6 +74,7 @@ class VideoGrid(GridOverlayMixin, QWidget):
         self._drag_source_path: str | None = None
         self._drag_origin_global: QPoint | None = None
         self._grid_mode: bool = False
+        self._pan_mode: bool = False
         self._batch_depth: int = 0
         self._init_grid_overlays()
 
@@ -302,12 +305,51 @@ class VideoGrid(GridOverlayMixin, QWidget):
             )
         return records
 
+    @property
+    def grid_mode(self) -> bool:
+        """Whether camera panes are arranged in an NxN grid."""
+        return self._grid_mode
+
     def set_grid_mode(self, enabled: bool) -> None:
         """Switch between horizontal-strip and NxN grid layout."""
+        enabled = bool(enabled)
         if enabled == self._grid_mode:
             return
         self._grid_mode = enabled
         self._relayout()
+
+    @property
+    def pan_mode(self) -> bool:
+        """Whether camera panes pan on plain left-button drag when magnified."""
+        return self._pan_mode
+
+    def set_pan_mode(self, enabled: bool) -> None:
+        """Turn left-drag panning on or off across every camera pane."""
+        enabled = bool(enabled)
+        if enabled == self._pan_mode:
+            return
+        self._pan_mode = enabled
+        if enabled:
+            if self._point_edit_mode:
+                super().set_point_edit_mode(False)
+            if self._marker_place_mode:
+                super().set_marker_place_mode(False)
+        for pane in self.panes:
+            if hasattr(pane, "set_pan_mode"):
+                pane.set_pan_mode(enabled)
+        self.pan_mode_changed.emit(enabled)
+
+    def set_point_edit_mode(self, enabled: bool) -> None:
+        """Turn Fix Tracker on or off, exiting Pan mode when enabled."""
+        if enabled and self._pan_mode:
+            self.set_pan_mode(False)
+        super().set_point_edit_mode(enabled)
+
+    def set_marker_place_mode(self, enabled: bool) -> None:
+        """Turn 3D-marker/prop click placement on or off, exiting Pan mode when enabled."""
+        if enabled and self._pan_mode:
+            self.set_pan_mode(False)
+        super().set_marker_place_mode(enabled)
 
     def add_pane(
         self,
@@ -356,6 +398,8 @@ class VideoGrid(GridOverlayMixin, QWidget):
         self._paths.append(path)
         self._pane_enabled.append(True)
         self._apply_held_overlays(pane, path)
+        if self._pan_mode:
+            pane.set_pan_mode(True)
         pane.open(media_path or path)
         if self._batch_depth == 0:
             self._relayout()
@@ -721,7 +765,11 @@ class VideoGrid(GridOverlayMixin, QWidget):
                             pane.mapFromGlobal(event.globalPosition().toPoint())
                         )
                     )
-                    if event.modifiers() & Qt.KeyboardModifier.AltModifier or in_header:
+                    ctrl_held = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
+                    pan_gesture = ctrl_held or self._pan_mode
+                    if event.modifiers() & Qt.KeyboardModifier.AltModifier or (
+                        in_header and not pan_gesture
+                    ):
                         self._drag_source_path = path
                         self._drag_origin_global = event.globalPosition().toPoint()
                         return True

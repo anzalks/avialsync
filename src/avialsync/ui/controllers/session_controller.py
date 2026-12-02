@@ -28,6 +28,7 @@ from avialsync.core.session import (
 from avialsync.core.settings_schema import setting_for
 from avialsync.core.source import source_exists
 from avialsync.engine.drop_worker import DropScanWorker
+from avialsync.loaders.camera_timing import relinked_video_config
 from avialsync.ui import imaging_integration, recovery, video_levels
 from avialsync.ui.app_settings import app_settings
 from avialsync.ui.controllers import (
@@ -593,7 +594,12 @@ def restore_session(window: MainWindow, state: SessionState) -> None:
     for ve in state.videos:
         p = Path(relink_map.get(ve.path, ve.path))
         if source_exists(p):
-            window._load_video(p, offset=ve.offset, drift_ms_per_hour=ve.drift_ms_per_hour)
+            window._load_video(
+                p,
+                offset=ve.offset,
+                drift_ms_per_hour=ve.drift_ms_per_hour,
+                config=relinked_video_config(ve.metadata, relink_map),
+            )
             if ve.integrity_flags or ve.metadata:
                 from avialsync.core.inspection import IntegrityFlags
 

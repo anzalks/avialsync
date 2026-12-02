@@ -64,36 +64,63 @@ def build_align_menu(window: MainWindow, menu: QMenuBar, _reg: Register) -> QMen
     act.triggered.connect(window._open_trigger_evidence)
     _reg(act, "Align")
 
+    _add_camera_timing_action(window, window._align_menu, _reg)
     _add_report_action(window, window._align_menu, _reg)
 
     window._align_menu.addSeparator()
-    act = window._align_menu.addAction(tr("Nudge selected source earlier"))
+    _add_nudge_actions(window, window._align_menu, _reg)
+    return window._align_menu
+
+
+def _add_nudge_actions(window: MainWindow, menu: QMenu, register: Register) -> None:
+    """Add keyboard-shortcutted alignment nudge actions."""
+    act = menu.addAction(tr("Nudge selected source earlier"))
     act.setShortcut(QKeySequence("Ctrl+Shift+Left"))
     act.setToolTip(
         tr("Shift the selected camera's alignment earlier on the master timeline (Ctrl+Shift+←)")
     )
     act.triggered.connect(lambda: window._nudge_alignment(+1))
-    _reg(act, "Align")
+    register(act, "Align")
     window._require(
         act,
         lambda: bool(window.video_grid._paths),
         tr("Load a video before nudging its alignment."),
     )
 
-    act = window._align_menu.addAction(tr("Nudge selected source later"))
+    act = menu.addAction(tr("Nudge selected source later"))
     act.setShortcut(QKeySequence("Ctrl+Shift+Right"))
     act.setToolTip(
         tr("Shift the selected camera's alignment later on the master timeline (Ctrl+Shift+→)")
     )
     act.triggered.connect(lambda: window._nudge_alignment(-1))
-    _reg(act, "Align")
+    register(act, "Align")
     window._require(
         act,
         lambda: bool(window.video_grid._paths),
         tr("Load a video before nudging its alignment."),
     )
 
-    return window._align_menu
+
+def _add_camera_timing_action(window: MainWindow, menu: QMenu, register: Register) -> QAction:
+    """Add Align → Align Camera Frame Timings… for per-camera text/CSV timing files."""
+    from avialsync.ui.camera_timing_dialog import open_camera_timing_dialog
+
+    action = menu.addAction(tr("Align Camera Frame Timings…"))
+    action.setToolTip(
+        tr(
+            "Align a camera's frames with an associated text or CSV frame-timing file "
+            "(or revert to video container timestamps)"
+        )
+    )
+    action.triggered.connect(lambda: open_camera_timing_dialog(window))
+    register(action, "Align")
+    window.__dict__["_act_camera_frame_timings"] = action
+    window._require(
+        action,
+        lambda: bool(window.video_grid.pane_paths()),
+        tr("Load a camera video before aligning its frame timings."),
+    )
+    return action
 
 
 def _add_report_action(window: MainWindow, menu: QMenu, register: Register) -> None:

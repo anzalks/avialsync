@@ -447,6 +447,9 @@ class WindowMutationTarget:
             ]
             if evidence is not None:
                 window._sync_provenance.append(evidence)
+            from avialsync.ui.camera_timing_apply import sync_camera_timing_from_evidence
+
+            sync_camera_timing_from_evidence(window, source_id, evidence)
             window.refresh_alignment_badges()
 
     # ── whole workspace (Reset Session only) ─────────────────────────

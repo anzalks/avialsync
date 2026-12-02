@@ -18,7 +18,13 @@ from PySide6.QtCore import QObject, Signal, Slot
 from avialsync.core.prop_tracking_export import is_prop_tracking_csv_path
 from avialsync.core.registry import LoaderRegistry, is_own_sidecar
 from avialsync.core.reprojected_pose_export import is_reprojected_pose_path
-from avialsync.core.source import SessionItem, SessionLayout, SessionSource, TimeSeriesSource
+from avialsync.core.source import (
+    SessionItem,
+    SessionLayout,
+    SessionSource,
+    TimeSeriesSource,
+    VideoSource,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +55,40 @@ def loader_is_frame_indexed(loader_class: type | None) -> bool:
         result = False
     _FRAME_INDEXED_MEMO[loader_class] = (method, result)
     return result
+
+
+def _pair_dropped_camera_timings(
+    candidates: list[tuple[Path, type | None, dict | None]],
+) -> list[tuple[Path, type | None, dict | None]]:
+    """Attach co-dropped camera frame-timing files onto their video candidates."""
+    from avialsync.loaders.camera_timing import candidate_timing_paths, read_camera_frame_timing
+
+    by_path = {path: idx for idx, (path, _, _) in enumerate(candidates)}
+    consumed: set[Path] = set()
+    updated = list(candidates)
+    for idx, (path, loader_cls, cfg) in enumerate(candidates):
+        if (
+            loader_cls is None
+            or not isinstance(loader_cls, type)
+            or not issubclass(loader_cls, VideoSource)
+            or (cfg and "frame_timestamps" in cfg)
+        ):
+            continue
+        for sidecar in candidate_timing_paths(path):
+            if sidecar not in by_path or sidecar in consumed:
+                continue
+            timing = read_camera_frame_timing(sidecar, explicit=False)
+            if timing is None:
+                continue
+            merged = dict(cfg or {})
+            merged["frame_timestamps"] = str(sidecar)
+            merged["frame_timestamps_unit"] = timing.unit
+            if timing.unit == "aol_relative_ms":
+                merged["frame_timestamps_format"] = "aol_relative_ms"
+            updated[idx] = (path, loader_cls, merged)
+            consumed.add(sidecar)
+            break
+    return [item for item in updated if item[0] not in consumed]
 
 
 class DropScanWorker(QObject):
@@ -87,7 +127,7 @@ class DropScanWorker(QObject):
                 all_candidates.extend(self._collect_drop_candidates(path))
 
             if not self._is_cancelled:
-                self.finished.emit(all_candidates, self._layout)
+                self.finished.emit(_pair_dropped_camera_timings(all_candidates), self._layout)
 
         except Exception as e:
             logger.exception("Error scanning drop candidates")

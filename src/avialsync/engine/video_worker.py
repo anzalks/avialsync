@@ -49,7 +49,17 @@ class VideoOpenWorker(QObject):
                 return
 
             loader = loader_class()
-            loader.open(self._path, self._config)
+            open_config = dict(self._config)
+            if "frame_timestamps" not in open_config:
+                from avialsync.loaders.camera_timing import discover_camera_timing_file
+
+                discovered = discover_camera_timing_file(self._path)
+                if discovered is not None:
+                    open_config["frame_timestamps"] = str(discovered.path)
+                    open_config["frame_timestamps_unit"] = discovered.unit
+                    if discovered.unit == "aol_relative_ms":
+                        open_config["frame_timestamps_format"] = "aol_relative_ms"
+            loader.open(self._path, open_config)
             if self._cancelled:
                 self.cancelled.emit()
                 return

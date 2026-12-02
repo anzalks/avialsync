@@ -221,10 +221,12 @@ def test_the_imaging_picture_zooms_like_the_video(window, qtbot, tmp_path):
     view = window.imaging_pane.frame_label
     strip = view.zoom_controls
     assert strip.isVisible()
-    assert [b.toolTip() for b in (strip.zoom_in_button, strip.zoom_out_button)] == [
+    assert [b.accessibleName() for b in (strip.zoom_in_button, strip.zoom_out_button)] == [
         "Zoom in",
         "Zoom out",
     ]
+    assert strip.zoom_in_button.toolTip().startswith("Zoom in")
+    assert strip.zoom_out_button.toolTip().startswith("Zoom out")
     strip.zoom_in_button.click()
     assert view.zoom() == pytest.approx(1.25)
     strip.zoom_out_button.click()

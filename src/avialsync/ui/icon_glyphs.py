@@ -38,6 +38,13 @@ GLYPHS: dict[str, str] = {
     "loop-clear": '<path d="M6 4H3v16h3"/><path d="M18 4h3v16h-3"/>'
     '<path d="M9 9l6 6"/><path d="M15 9l-6 6"/>',
     # Viewing
+    "grid": '<rect x="3" y="3" width="7.5" height="7.5" rx="1"/>'
+    '<rect x="13.5" y="3" width="7.5" height="7.5" rx="1"/>'
+    '<rect x="3" y="13.5" width="7.5" height="7.5" rx="1"/>'
+    '<rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1"/>',
+    "pan": '<path d="M12 3v18"/><path d="M3 12h18"/><path d="M9.5 5.5L12 3l2.5 2.5"/>'
+    '<path d="M9.5 18.5L12 21l2.5-2.5"/><path d="M5.5 9.5L3 12l2.5 2.5"/>'
+    '<path d="M18.5 9.5L21 12l-2.5 2.5"/>',
     "zoom-in": '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20"/>'
     '<path d="M10.5 7.5v6"/><path d="M7.5 10.5h6"/>',
     "zoom-out": '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20"/>'
