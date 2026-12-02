@@ -378,6 +378,7 @@ class TimelineOverview(QWidget):
         self._viewport_duration = 0.0
         self._viewport_phase = 0.0
         self._hover_time: float | None = None
+        self._ab_pins: tuple[float | None, float | None] = (None, None)
         self._dragging_viewport = False
         self._viewport_drag_offset = 0.0
         self._dragging_marker: tuple[int, str, float, float | None] | None = None
@@ -425,6 +426,16 @@ class TimelineOverview(QWidget):
         if t == self._hover_time:
             return
         self._hover_time = t
+        self.update()
+
+    def set_ab_pins(self, t_in: float | None, t_out: float | None) -> None:
+        """Mirror the active A/B loop and measurement pins across all Data Streams lanes."""
+        if t_in is not None and t_out is not None and t_in > t_out:
+            t_in, t_out = t_out, t_in
+        pins = (t_in, t_out)
+        if self._ab_pins == pins:
+            return
+        self._ab_pins = pins
         self.update()
 
     def set_viewport(self, start: float, duration: float, phase: float) -> None:
@@ -840,7 +851,7 @@ class TimelineOverview(QWidget):
         if self._identity_events or self._identity_candidates:
             lanes.append(("Identity", "identity", _EventLane(self._identity_events)))
         if self._message_events:
-            lanes.append(("Messages", "message", _EventLane(self._message_events)))
+            lanes.append((tr("Log"), "message", _EventLane(self._message_events)))
         if self._markers:
             lanes.append(("Annotations", "annotation", _AnnotationLane(self._markers)))
         if self._segments:
@@ -1273,6 +1284,20 @@ class TimelineOverview(QWidget):
             painter.drawRect(left, 1, max(1, right - left), max(1, self.height() - 3))
 
         self._paint_breaks(painter)
+        ab_in, ab_out = self._ab_pins
+        if ab_in is not None and ab_out is not None:
+            ab_span = self._visible_span_x(min(ab_in, ab_out), max(ab_in, ab_out))
+            if ab_span is not None:
+                ab_shade = QColor(loop_pin_color(palette, "in"))
+                ab_shade.setAlpha(30)
+                painter.fillRect(
+                    ab_span[0], 0, max(1, ab_span[1] - ab_span[0]), self.height(), ab_shade
+                )
+        for pin_t, which in ((ab_in, "in"), (ab_out, "out")):
+            if pin_t is not None and t0 <= pin_t <= t1:
+                px = min(self.width() - 1, max(self._LABEL_WIDTH, self._content_x(pin_t)))
+                painter.setPen(QPen(loop_pin_color(palette, which), 1.4, Qt.PenStyle.DashLine))
+                painter.drawLine(px, 0, px, self.height() - 1)
         if self._hover_time is not None and t0 <= self._hover_time <= t1:
             hover_color = QColor(palette.color(palette.ColorRole.BrightText))
             hover_color.setAlpha(110)
@@ -1359,10 +1384,10 @@ class TimelineOverview(QWidget):
             nearest = self._nearest_event(kind, time, tolerance)
             if nearest is not None:
                 event_name = {
-                    "ttl": "Accepted sync / TTL event",
-                    "gap": "Imported data gap",
-                    "message": "Recorded message",
-                    "identity": "Accepted identity swap",
+                    "ttl": tr("Accepted sync / TTL event"),
+                    "gap": tr("Imported data gap"),
+                    "message": tr("Recorded log"),
+                    "identity": tr("Accepted identity swap"),
                 }[kind]
                 extra = f"\n{nearest[1]}" if nearest[1] else ""
                 return f"{event_name}\nMaster time: {nearest[0]:.3f} s{extra}"
@@ -1645,20 +1670,20 @@ class Transport(QWidget):
         self._ab_in_btn = QPushButton(tr("Set In"))
         self._ab_in_btn.setCheckable(True)
         self._ab_in_btn.setAccessibleName(tr("Set loop in-point"))
-        self._ab_in_btn.setToolTip(tr("Set the loop start here (I)"))
+        self._ab_in_btn.setToolTip(tr("Set the A/B loop and plot measurement start here (I or [)"))
         apply_role(self._ab_in_btn, ControlRole.TOOL, "loop-in")
         self._ab_in_btn.clicked.connect(self._on_ab_in_clicked)
 
         self._ab_out_btn = QPushButton(tr("Set Out"))
         self._ab_out_btn.setCheckable(True)
         self._ab_out_btn.setAccessibleName(tr("Set loop out-point"))
-        self._ab_out_btn.setToolTip(tr("Set the loop end here (O)"))
+        self._ab_out_btn.setToolTip(tr("Set the A/B loop and plot measurement end here (O or ])"))
         apply_role(self._ab_out_btn, ControlRole.TOOL, "loop-out")
         self._ab_out_btn.clicked.connect(self._on_ab_out_clicked)
 
         self._ab_clear_btn = QPushButton(tr("Clear Loop"))
         self._ab_clear_btn.setAccessibleName(tr("Clear loop points"))
-        self._ab_clear_btn.setToolTip(tr("Clear A/B loop"))
+        self._ab_clear_btn.setToolTip(tr("Clear the A/B loop and plot measurement pins"))
         apply_role(self._ab_clear_btn, ControlRole.TOOL, "loop-clear")
         self._ab_clear_btn.clicked.connect(self._on_ab_clear)
 
@@ -1794,14 +1819,36 @@ class Transport(QWidget):
     def set_ab_region(self, start: float, end: float) -> None:
         """Show a review span using the same A/B pins as the transport buttons."""
         low, high = self._bounds
-        self._ab_in_t = max(low, min(high, float(start)))
-        self._ab_out_t = max(self._ab_in_t, min(high, float(end)))
-        self._ab_in_btn.setChecked(True)
-        self._ab_out_btn.setChecked(True)
-        self._pin_in.pin_to_slider(self.slider, self._time_to_frac(self._ab_in_t))
-        self._pin_out.pin_to_slider(self.slider, self._time_to_frac(self._ab_out_t))
+        s, e = min(float(start), float(end)), max(float(start), float(end))
+        self.set_ab_points(max(low, min(high, s)), max(low, min(high, e)), emit=True)
+
+    def set_ab_points(
+        self,
+        t_in: float | None,
+        t_out: float | None,
+        *,
+        emit: bool = True,
+    ) -> None:
+        """Set or clear individual A/B pins, keeping linear past-to-future order when both exist."""
+        if t_in is not None and t_out is not None and t_in > t_out:
+            t_in, t_out = t_out, t_in
+        if self._ab_in_t == t_in and self._ab_out_t == t_out:
+            return
+        self._ab_in_t = t_in
+        self._ab_out_t = t_out
+        self._ab_in_btn.setChecked(t_in is not None)
+        self._ab_out_btn.setChecked(t_out is not None)
+        if t_in is not None:
+            self._pin_in.pin_to_slider(self.slider, self._time_to_frac(t_in))
+        else:
+            self._pin_in.hide()
+        if t_out is not None:
+            self._pin_out.pin_to_slider(self.slider, self._time_to_frac(t_out))
+        else:
+            self._pin_out.hide()
         self._sync_scrub_track()
-        self.ab_loop_changed.emit(self._ab_in_t, self._ab_out_t)
+        if emit:
+            self.ab_loop_changed.emit(self._ab_in_t, self._ab_out_t)
 
     @property
     def bounds(self) -> tuple[float, float]:
@@ -1857,6 +1904,7 @@ class Transport(QWidget):
                 for start, end, label in raw_markers
             )
         loop = tuple(None if t is None else view(t) for t in (self._ab_in_t, self._ab_out_t))
+        self.overview.set_ab_pins(self._ab_in_t, self._ab_out_t)
         self.slider.set_track_data(
             (view(self._bounds[0]), view(self._bounds[1])),
             coverage,
@@ -2136,13 +2184,12 @@ class Transport(QWidget):
 
     def _on_ab_in(self) -> None:
         """Set A/B in-point at the exact playhead time (or slider position if unset)."""
-        self._ab_in_t = (
-            self._last_t if self._last_t is not None else self._t_from_slider(self.slider.value())
-        )
-        self._ab_in_btn.setChecked(True)
-        self._pin_in.pin_to_slider(self.slider, self._time_to_frac(self._ab_in_t))
-        self._sync_scrub_track()
-        self.ab_loop_changed.emit(self._ab_in_t, self._ab_out_t)
+        t = self._last_t if self._last_t is not None else self._t_from_slider(self.slider.value())
+        t_in, t_out = t, self._ab_out_t
+        if t_out is not None and t_in > t_out:
+            t_in, t_out = t_out, t_in
+        self._ab_in_t = None
+        self.set_ab_points(t_in, t_out, emit=True)
 
     def _on_ab_in_clicked(self, _checked: bool = False) -> None:
         """Button click — set A/B in-point (button state managed here)."""
@@ -2150,13 +2197,12 @@ class Transport(QWidget):
 
     def _on_ab_out(self) -> None:
         """Set A/B out-point at the exact playhead time (or slider position if unset)."""
-        self._ab_out_t = (
-            self._last_t if self._last_t is not None else self._t_from_slider(self.slider.value())
-        )
-        self._ab_out_btn.setChecked(True)
-        self._pin_out.pin_to_slider(self.slider, self._time_to_frac(self._ab_out_t))
-        self._sync_scrub_track()
-        self.ab_loop_changed.emit(self._ab_in_t, self._ab_out_t)
+        t = self._last_t if self._last_t is not None else self._t_from_slider(self.slider.value())
+        t_in, t_out = self._ab_in_t, t
+        if t_in is not None and t_in > t_out:
+            t_in, t_out = t_out, t_in
+        self._ab_out_t = None
+        self.set_ab_points(t_in, t_out, emit=True)
 
     def _on_ab_out_clicked(self, _checked: bool = False) -> None:
         """Button click — set A/B out-point (button state managed here)."""

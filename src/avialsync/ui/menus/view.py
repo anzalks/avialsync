@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QMenu, QMenuBar
 
 from avialsync.core.commands import SetOverlayVisibleCommand
 from avialsync.core.settings_schema import setting_for
+from avialsync.ui import stimulus_blinker
 from avialsync.ui.controllers import calibration_controller, gap_view
 from avialsync.ui.i18n import tr
 from avialsync.ui.overlay_registry import OVERLAY_LAYERS, layer_for
@@ -63,10 +64,21 @@ def build_overlays_menu(window: MainWindow, register: Register) -> None:
         window._overlay_actions[layer.overlay_id] = action
 
     window._overlays_menu.addSeparator()
+    blinker_menu = _attach_menu(
+        window,
+        window._overlays_menu,
+        QMenu(tr("Stimulus Blinker Channels"), window._overlays_menu),
+    )
+    blinker_menu.aboutToShow.connect(
+        lambda m=blinker_menu: stimulus_blinker.populate_blinker_menu(window, m)
+    )
+    window._overlays_menu.addSeparator()
     show_all = window._overlays_menu.addAction(tr("Show All"))
+    show_all.setToolTip(tr("Turn on every switchable video and 3D overlay layer"))
     show_all.triggered.connect(lambda: window._set_all_overlays(True))
     register(show_all, "View")
     hide_all = window._overlays_menu.addAction(tr("Hide All"))
+    hide_all.setToolTip(tr("Turn off every switchable video and 3D overlay layer"))
     hide_all.triggered.connect(lambda: window._set_all_overlays(False))
     register(hide_all, "View")
 
@@ -112,6 +124,7 @@ def set_all_overlays(window: MainWindow, visible: bool) -> None:
 
 def _attach_menu(window: MainWindow, parent: QMenuBar | QMenu, sub: QMenu) -> QMenu:
     """Add *sub* to *parent* and retain a Python reference on *window*."""
+    sub.setToolTipsVisible(True)
     parent.addMenu(sub)
     window.__dict__.setdefault("_menus", []).append(sub)
     return sub
@@ -132,10 +145,16 @@ def _view_modes(window: MainWindow, view_menu: QMenu, _reg: Register) -> None:
     """Offer appearance and time display modes."""
     theme_menu = _attach_menu(window, view_menu, QMenu(tr("Theme"), view_menu))
     window._theme_group = QActionGroup(window)
-    for label, key in [("System", "system"), ("Dark", "dark"), ("Light", "light")]:
+    theme_tips = {
+        "system": tr("Follow the operating system's light or dark appearance and accent colour"),
+        "dark": tr("Use AvialSync's dark surface palette while keeping the system accent colour"),
+        "light": tr("Use AvialSync's light surface palette while keeping the system accent colour"),
+    }
+    for label, key in [(tr("System"), "system"), (tr("Dark"), "dark"), (tr("Light"), "light")]:
         ta = theme_menu.addAction(label)
         ta.setCheckable(True)
         ta.setData(key)
+        ta.setToolTip(theme_tips[key])
         window._theme_group.addAction(ta)
     window._theme_group.triggered.connect(window._on_theme_selected)
     window._sync_theme_menu()
@@ -149,20 +168,27 @@ def _view_modes(window: MainWindow, view_menu: QMenu, _reg: Register) -> None:
         fa = font_menu.addAction(tr(label))
         fa.setCheckable(True)
         fa.setData(key)
+        fa.setToolTip(tr("Scale interface text to {size}").format(size=tr(label)))
         window._font_size_group.addAction(fa)
     window._font_size_group.triggered.connect(window._on_font_size_selected)
     window._sync_font_size_menu()
 
     time_menu = _attach_menu(window, view_menu, QMenu(tr("Time Display"), view_menu))
     window._time_mode_group = QActionGroup(window)
+    time_tips = {
+        TimeDisplayMode.RELATIVE: tr("Show elapsed time since master-clock zero (HH:MM:SS.fff)"),
+        TimeDisplayMode.UTC: tr("Show UTC wall-clock time when session epoch is known"),
+        TimeDisplayMode.LOCAL_TOD: tr("Show timestamps in local wall-clock time of day"),
+    }
     for label, mode in [
-        ("Relative (HH:MM:SS)", TimeDisplayMode.RELATIVE),
-        ("UTC", TimeDisplayMode.UTC),
-        ("Local time of day", TimeDisplayMode.LOCAL_TOD),
+        (tr("Relative (HH:MM:SS)"), TimeDisplayMode.RELATIVE),
+        (tr("UTC"), TimeDisplayMode.UTC),
+        (tr("Local time of day"), TimeDisplayMode.LOCAL_TOD),
     ]:
         ta = time_menu.addAction(label)
         ta.setCheckable(True)
         ta.setData(mode)
+        ta.setToolTip(time_tips[mode])
         ta.setChecked(mode == TimeDisplayMode.RELATIVE)
         window._time_mode_group.addAction(ta)
     window._time_mode_group.triggered.connect(lambda a: window._set_time_mode(a.data()))

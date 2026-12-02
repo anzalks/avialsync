@@ -281,6 +281,8 @@ class PlotModeCanvas(QWidget):
                 self.graphics_layout.setMinimumHeight(0)
                 _configure_mode_plot_item(self.plot_item, show_bottom=True)
                 self._render_overlay(visible, palette, reveal=reveal, phase=phase)
+            self.graphics_layout.resizeEvent(None)
+            self.graphics_layout.ci.layout.activate()
         finally:
             self.graphics_layout.setUpdatesEnabled(True)
 
@@ -594,9 +596,9 @@ def rebuild_rows_across_stacks(pane: PlotPane) -> None:
             else:
                 scroll_row += 1
             rebuilt = _rebuild_one_channel(pane, ch, row_idx, curve_state)
-            if pane._master_plot is None:
+            if rebuilt.visible and pane._master_plot is None:
                 pane._master_plot = rebuilt.plot_item
-            else:
+            elif rebuilt.visible and pane._master_plot is not None:
                 if pane.window_duration > 0:
                     rebuilt.plot_item.setXRange(0.0, pane.window_duration, padding=0)
                 rebuilt.plot_item.setXLink(pane._master_plot)
@@ -605,8 +607,8 @@ def rebuild_rows_across_stacks(pane: PlotPane) -> None:
             pane.channels.append(rebuilt)
 
         pane._index_cache = None
-        pane._link_x_axes()
         pane._relayout_rows()
+        pane._link_x_axes()
     finally:
         pane._pinned_layout.setUpdatesEnabled(True)
         pane.graphics_layout.setUpdatesEnabled(True)

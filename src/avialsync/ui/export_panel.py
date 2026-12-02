@@ -29,7 +29,14 @@ class ExportPanel(QWidget):
         description.setWordWrap(True)
         layout.addWidget(description)
         self._buttons: dict[str, ActionButton] = {}
-        for key in ("changes", "snapshot", "clip", "stimulus-grid", "data-slice"):
+        for key in (
+            "changes",
+            "annotation-grid",
+            "snapshot",
+            "clip",
+            "stimulus-grid",
+            "data-slice",
+        ):
             button = ActionButton(content)
             button.setAccessibleDescription(tr("Open the export options for this output"))
             layout.addWidget(button)

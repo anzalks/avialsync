@@ -1188,6 +1188,7 @@ def load_saved_font_size(app: QApplication) -> str:
 
 def load_saved_theme(app: QApplication) -> str:
     """Apply the saved preference and return its normalized value."""
+    install_accent_tick_style(app)
     raw = app_settings().value("theme/preference", THEME_SYSTEM)
     if isinstance(raw, bool):
         pref = THEME_DARK if raw else THEME_LIGHT
@@ -1219,3 +1220,21 @@ def is_dark() -> bool:
     if app is not None:
         return bool(app.property("avialsync_theme_dark"))
     return current_preference() == THEME_DARK
+
+
+def accent_tick_color(
+    palette: QPalette,
+    *,
+    surface_role: QPalette.ColorRole = QPalette.ColorRole.Base,
+) -> QColor:
+    """Return the shared accent colour used for check ticks on *surface_role*."""
+    from avialsync.ui.tick_style import accent_tick_color as _resolve
+
+    return _resolve(palette, surface_role=surface_role)
+
+
+def install_accent_tick_style(app: QApplication) -> None:
+    """Install the metric-preserving accent checkmark style on *app* once."""
+    from avialsync.ui.tick_style import install_accent_tick_style as _install
+
+    _install(app)

@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 def show_pane_menu(window: MainWindow, path: str, pos: Any) -> None:
     """Show a per-pane context menu on video right-click."""
     menu = QMenu(window)
+    menu.setToolTipsVisible(True)
 
     # Delete a hand-placed 3D marker under the pointer. Only outside Fix
     # Tracker, which owns the gesture on points, and only for markers the
@@ -35,13 +36,17 @@ def show_pane_menu(window: MainWindow, path: str, pos: Any) -> None:
         menu.addSeparator()
 
     act_fs = menu.addAction(tr("Fullscreen this camera"))
+    act_fs.setToolTip(tr("Expand this camera across the video grid, or return to all cameras"))
     act_snap = menu.addAction(tr("Snapshot this camera"))
+    act_snap.setToolTip(tr("Export an image snapshot of this camera's current frame and overlays"))
     layout_actions = _add_layout_actions(window, menu, path)
     menu.addSeparator()
     camera_actions, act_follow = _add_camera_overlays(window, menu, path)
     menu.addSeparator()
     act_props = menu.addAction(tr("Properties…"))
+    act_props.setToolTip(tr("Inspect codec, frame rate, bit depth, and timing details"))
     act_copy = menu.addAction(tr("Copy frame info"))
+    act_copy.setToolTip(tr("Copy this camera's path, frame index, and media timestamp"))
 
     chosen = menu.exec(pos)
     if act_delete_marker is not None and chosen == act_delete_marker and marker_hit:
@@ -116,6 +121,7 @@ def _add_camera_overlays(
     The View menu sets the default for every camera; this overrides one.
     """
     overlays_menu = QMenu(tr("Overlays on this camera"), menu)
+    overlays_menu.setToolTipsVisible(True)
     menu.addMenu(overlays_menu)
     menu.__dict__["_overlays_menu"] = overlays_menu
     camera_actions: dict[QAction, str] = {}
@@ -125,9 +131,14 @@ def _add_camera_overlays(
         act = overlays_menu.addAction(tr(layer.label))
         act.setCheckable(True)
         act.setChecked(window.overlay_state.is_visible(layer.overlay_id, path))
+        act.setToolTip(tr(layer.description))
         camera_actions[act] = layer.overlay_id
     overlays_menu.addSeparator()
-    return camera_actions, overlays_menu.addAction(tr("Follow the View menu"))
+    act_follow = overlays_menu.addAction(tr("Follow the View menu"))
+    act_follow.setToolTip(
+        tr("Clear per-camera overlay overrides and inherit global View → Overlays")
+    )
+    return camera_actions, act_follow
 
 
 def _copy_frame_info(window: MainWindow, path: str) -> None:

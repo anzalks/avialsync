@@ -60,6 +60,7 @@ class PlotHeader(QWidget):
 
         self.page_label = ElidedLabel("", self)
         self.page_label.setAccessibleName(tr("Visible plot page"))
+        self.page_label.setToolTip(tr("Start and end time of the currently displayed plot page"))
         self.page_label.setMaximumWidth(125)
         self._primary_row.addWidget(self.page_label)
 

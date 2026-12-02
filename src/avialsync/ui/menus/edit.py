@@ -26,6 +26,7 @@ Register = Callable[[QAction, str], QAction]
 def build_edit_menu(window: MainWindow, menu: QMenuBar, _reg: Register) -> QMenu:
     """Create undo and editing actions from live commands."""
     window._edit_menu = QMenu(tr("Edit"), menu)
+    window._edit_menu.setToolTipsVisible(True)
     menu.addMenu(window._edit_menu)
     window.__dict__.setdefault("_menus", []).append(window._edit_menu)
     window._undo_actions = install_edit_menu(window, window._edit_menu)

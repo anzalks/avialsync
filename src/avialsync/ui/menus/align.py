@@ -41,6 +41,7 @@ def build_align_menu(window: MainWindow, menu: QMenuBar, _reg: Register) -> QMen
     # reason this application exists, and it sat between Open Sensor Data
     # and Save Session.
     window._align_menu = QMenu(tr("Align"), menu)
+    window._align_menu.setToolTipsVisible(True)
     menu.addMenu(window._align_menu)
     window.__dict__.setdefault("_menus", []).append(window._align_menu)
 
@@ -68,6 +69,9 @@ def build_align_menu(window: MainWindow, menu: QMenuBar, _reg: Register) -> QMen
     window._align_menu.addSeparator()
     act = window._align_menu.addAction(tr("Nudge selected source earlier"))
     act.setShortcut(QKeySequence("Ctrl+Shift+Left"))
+    act.setToolTip(
+        tr("Shift the selected camera's alignment earlier on the master timeline (Ctrl+Shift+←)")
+    )
     act.triggered.connect(lambda: window._nudge_alignment(+1))
     _reg(act, "Align")
     window._require(
@@ -78,6 +82,9 @@ def build_align_menu(window: MainWindow, menu: QMenuBar, _reg: Register) -> QMen
 
     act = window._align_menu.addAction(tr("Nudge selected source later"))
     act.setShortcut(QKeySequence("Ctrl+Shift+Right"))
+    act.setToolTip(
+        tr("Shift the selected camera's alignment later on the master timeline (Ctrl+Shift+→)")
+    )
     act.triggered.connect(lambda: window._nudge_alignment(-1))
     _reg(act, "Align")
     window._require(

@@ -378,7 +378,9 @@ class Player(QObject):
         return None
 
     def set_ab_loop(self, t_in: float | None, t_out: float | None) -> None:
-        """Set or clear the A/B loop region on the master clock."""
+        """Set or clear the A/B loop region on the master clock, always past-to-future."""
+        if t_in is not None and t_out is not None and t_in > t_out:
+            t_in, t_out = t_out, t_in
         self._ab_in = t_in
         self._ab_out = t_out
 
@@ -488,6 +490,9 @@ class Player(QObject):
         # stale cursor would be a lie rather than a deferred repaint.
         self.plot_pane.set_cursor(t_master, immediate=force)
         self.transport.set_time(t_master)
+        set_grid_master = getattr(self.video_grid, "set_master_time", None)
+        if callable(set_grid_master):
+            set_grid_master(t_master)
         imaging_pane = getattr(self, "imaging_pane", None)
         if imaging_pane is not None and imaging_pane.isVisible():
             imaging_pane.set_cursor(t_master)

@@ -45,6 +45,7 @@ EXPECTED_INVENTORY = {
     "tracking.edit_handles",
     "camera.name",
     "camera.osd",
+    "camera.stimulus_blinker",
     "camera.loupe",
     "camera.no_footage",
     "export.frame_number",
@@ -292,6 +293,7 @@ def test_the_canvas_starts_at_the_registry_default_not_its_own(qapp: QApplicatio
     assert canvas._reprojection_skeleton_visible is default_visible_for(
         "tracking.reprojection_skeleton"
     )
+    assert canvas._stimulus_blinker_visible is default_visible_for("camera.stimulus_blinker")
     assert canvas._point_labels_visible is False
 
 

@@ -107,6 +107,9 @@ class MarkerOverlayMixin(PointEditMixin):
         self._props_visible = default_visible_for("tracking.props")
         self._epipolar: Callable[[float], list[tuple[str, object]]] | None = None
         self._epipolar_visible = default_visible_for("tracking.epipolar")
+        self._blinker: Callable[[float], list[tuple[int, int, int]]] | None = None
+        self._blinker_master_t: float | None = None
+        self._last_blinker_colors: tuple[tuple[int, int, int], ...] = ()
 
     def set_epipolar_source(
         self, source: Callable[[float], list[tuple[str, object]]] | None
@@ -118,6 +121,13 @@ class MarkerOverlayMixin(PointEditMixin):
     def set_epipolar_visible(self, visible: bool) -> None:
         """Apply the registered epipolar guide overlay switch."""
         self._epipolar_visible = bool(visible)
+        self.update()
+
+    def set_blinker_source(
+        self, source: Callable[[float], list[tuple[int, int, int]]] | None
+    ) -> None:
+        """Supply active stimulus TTL blinker RGB colours at master time."""
+        self._blinker = source
         self.update()
 
     def set_prop_source(self, source: Callable[[float], list[PropDrawing]] | None) -> None:

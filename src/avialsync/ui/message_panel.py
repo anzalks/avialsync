@@ -198,15 +198,15 @@ class MessageStore(QObject):
         return untimed + timed
 
 
-#: What an empty Messages page says fills it.
+#: What an empty Log page says fills it.
 _NO_MESSAGES = tr(
-    "No messages yet. Messages appear here when an opened recording carries them, "
+    "No log entries yet. Log entries appear here when an opened recording carries them, "
     "such as an acquisition system's event log."
 )
 
 
 class MessagePanel(QGroupBox):
-    """Chronological list of recorded messages; a row seeks the timeline.
+    """Chronological list of recorded log entries; a row seeks the timeline.
 
     Read-only by construction.  The table never accepts an edit trigger, because
     the text belongs to the source file and an editable cell would invite a user
@@ -220,7 +220,7 @@ class MessagePanel(QGroupBox):
     _TEXT_COLUMN = 2
 
     def __init__(self, store: MessageStore, parent: QWidget | None = None) -> None:
-        super().__init__("Recorded Messages", parent)
+        super().__init__(tr("Log"), parent)
         self._store = store
         self._store.changed.connect(self._refresh)
         self._filter = ""
@@ -234,9 +234,10 @@ class MessagePanel(QGroupBox):
         layout.setContentsMargins(spacing("s"), spacing("s"), spacing("s"), spacing("s"))
 
         self._search = QLineEdit(self)
-        self._search.setPlaceholderText(tr("Filter messages…"))
+        self._search.setPlaceholderText(tr("Filter log…"))
         self._search.setClearButtonEnabled(True)
-        self._search.setAccessibleName(tr("Filter recorded messages"))
+        self._search.setAccessibleName(tr("Filter recorded log"))
+        self._search.setToolTip(tr("Filter recorded log entries by text, source, or channel"))
         self._search.textChanged.connect(self._on_filter_changed)
         layout.addWidget(self._search)
 
@@ -251,7 +252,7 @@ class MessagePanel(QGroupBox):
         layout.addWidget(self._notes)
 
         self._table = ThemedTable(0, 3, self)
-        self._table.setHorizontalHeaderLabels(["Time", "Source", "Message"])
+        self._table.setHorizontalHeaderLabels([tr("Time"), tr("Source"), tr("Log")])
         header = self._table.horizontalHeader()
         header.setSectionResizeMode(self._TIME_COLUMN, QHeaderView.ResizeMode.Interactive)
         header.setSectionResizeMode(self._SOURCE_COLUMN, QHeaderView.ResizeMode.Interactive)
@@ -266,7 +267,8 @@ class MessagePanel(QGroupBox):
         )
         self._table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._table.setAccessibleName(tr("Recorded messages"))
+        self._table.setAccessibleName(tr("Recorded log"))
+        self._table.setToolTip(tr("Click a recorded log entry to seek the master timeline to it"))
         self._table.itemSelectionChanged.connect(self._on_row_activated)
         layout.addWidget(self._table)
 

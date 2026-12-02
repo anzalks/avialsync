@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import numpy as np
 from PySide6.QtCore import QThread
@@ -216,15 +216,6 @@ def build_session_state(window: MainWindow) -> SessionState:
     # The fixed sweep always displays 0..window_duration.
     plot_x0 = 0.0 if window.plot_pane.channels else None
     plot_x1 = window.plot_pane.window_duration if window.plot_pane.channels else None
-    extra: dict[str, Any] = {}
-    if "plot_view_mode" in SessionState.__dataclass_fields__:
-        extra["plot_view_mode"] = window.plot_pane.view_mode
-    if "pinned_channels" in SessionState.__dataclass_fields__:
-        extra["pinned_channels"] = _pinned_channel_entries(window)
-    if "reprojection_markers" in SessionState.__dataclass_fields__:
-        extra["reprojection_markers"] = window.reprojection_selection.to_dict()
-    if "prop_tracking" in SessionState.__dataclass_fields__:
-        extra["prop_tracking"] = window.prop_tracking_selection.to_dict()
 
     return SessionState(
         videos=videos,
@@ -244,7 +235,11 @@ def build_session_state(window: MainWindow) -> SessionState:
         identity_swaps=identity_controller.build_manifest(window),
         show_original_tracker=window._show_original_tracker,
         view_3d=window.tracking_3d_pane.view_orientation(),
-        **extra,
+        plot_view_mode=window.plot_pane.view_mode,
+        pinned_channels=_pinned_channel_entries(window),
+        reprojection_markers=window.reprojection_selection.to_dict(),
+        prop_tracking=window.prop_tracking_selection.to_dict(),
+        stimulus_blinkers=window.stimulus_blinkers.to_list(),
     )
 
 
@@ -531,12 +526,14 @@ def on_session_load_error(window: MainWindow, error: str) -> None:
 def _restore_tracking_selections(
     window: MainWindow, state: SessionState, relink_map: dict[str, str]
 ) -> None:
-    """Restore per-camera reprojection subsets and prop-tracking feature choices."""
+    """Restore per-camera reprojection subsets, prop features, and stimulus blinkers."""
     normalized_relink = {k: str(Path(v)) for k, v in relink_map.items()}
     window.reprojection_selection.load(getattr(state, "reprojection_markers", None))
     window.reprojection_selection.relink(normalized_relink)
     window.prop_tracking_selection.load(getattr(state, "prop_tracking", None))
     window.prop_tracking_selection.relink(normalized_relink)
+    window.stimulus_blinkers.load(getattr(state, "stimulus_blinkers", None))
+    window.stimulus_blinkers.relink(normalized_relink)
 
 
 def restore_session(window: MainWindow, state: SessionState) -> None:

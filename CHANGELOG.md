@@ -6,6 +6,37 @@ full history is in git. Versions follow the tags in the repository.
 
 ## Unreleased
 
+### Added
+- Registered `Stimulus blinker` video overlay (`camera.stimulus_blinker`) drawing a publication-style
+  blinking circle in the exact plotted trace colour of selected stimulus/TTL channels at the top-left of
+  each camera view below the file name while the signal is high (selectable from plot right-click `Show
+  Stimulus Blinker on Video` or `View → Overlays → Stimulus Blinker Channels`, undoable, persisted in
+  `.avv` sessions, with threshold and active-low preferences in `Edit → Preferences → Overlays`), rendered
+  identically across live playback, `Export Snapshot` (`Ctrl+E`), `Export Stimulus Grid…`, and `Export
+  Annotation Grid…` (D-257).
+- `File → Export Annotation Grid…` (also in `Edits` and `Exports`), offering annotation-aligned `.mp4`
+  comparison grids, per-annotation video clips, and `Aligned frame images (.png)` exports across all or
+  per-label annotations and flags (D-257).
+
+### Changed
+- Renamed the `Messages` inspector page to `Log` and `Changes` to `Edits` across the inspector rail,
+  headers, `Data Streams`, `View → Inspector`, `Preferences`, and event-source pickers while keeping the
+  main menu bar's `Edit` distinct (D-257).
+- Expanded descriptive tooltips across menus, inspector rail tabs, transport controls, plot headers, zoom
+  strips, and video toolbars, including a `Flag Frame` tooltip pointing to segment labelling and `1`–`9`
+  behaviour keys in `Edits` (D-257).
+
+### Fixed
+- Hiding or clearing all plotted channels and re-enabling them now restores full-width plot geometry
+  immediately instead of leaving rows compressed in a corner (D-257).
+- Menu, checkbox, tree, and table checkmarks now share one crisp accent-coloured tick (`system_accent`,
+  matching the seek bar) across `System`, `Dark`, and `Light` themes instead of rendering low-contrast
+  black-on-dark or white-on-light marks (D-257).
+- Plot `Set Measure A` / `Set Measure B` now spans every visible channel and mode band, stays
+  bidirectionally synchronized with the transport `A–B` markers (including `Clear Loop`), and normalizes
+  `t-` to `t+` in linear past-to-future order regardless of click order across measure pins, `A–B`
+  ranges, and `1`–`9` behaviour bouts (D-257).
+
 ## 0.1.15 — 2026-12-01
 
 ### Added

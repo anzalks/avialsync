@@ -284,11 +284,14 @@ class EthogramBar(QWidget):
                 label=slot.label, time=t_master, digit=digit
             )
 
-        self._annotations.add_range(
-            active.t_start, t_master, active.label, video_frames=active.video_frames
-        )
+        if t_master < active.t_start:
+            t0, t1 = t_master, active.t_start
+            start_frames = frames
+        else:
+            t0, t1 = active.t_start, t_master
+            start_frames = active.video_frames
+        self._annotations.add_range(t0, t1, active.label, video_frames=start_frames)
         self._sync_bout_ui()
-        t0, t1 = sorted((active.t_start, t_master))
         return tr("Recorded {label} ({start:.3f}–{end:.3f}s)").format(
             label=active.label, start=t0, end=t1
         )

@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QLineEdit, QWidget
 
 from avialsync.core.timeline import MasterClock
 from avialsync.engine.player import Player
+from avialsync.ui.i18n import tr
 from avialsync.ui.plot_pane import PlotPane
 from avialsync.ui.transport import Transport
 
@@ -134,7 +135,13 @@ class KeyboardActions:
         ctx = self.context
         self.add("Set A/B in-point", "Marking", ctx.transport.ab_in, Qt.Key.Key_BracketLeft, "I")
         self.add("Set A/B out-point", "Marking", ctx.transport.ab_out, Qt.Key.Key_BracketRight, "O")
-        self.add("Add marker at playhead", "Marking", ctx.annotate, "M")
+        act_flag = self.add("Add marker at playhead", "Marking", ctx.annotate, "M")
+        act_flag.setToolTip(
+            tr(
+                "Flag the current frame across all cameras (M). "
+                "Add labels or mark behavior segments (keys 1–9) in the Edits side menu."
+            )
+        )
         if ctx.ethogram_trigger is not None:
             for digit in range(1, 10):
                 self.add(

@@ -56,6 +56,7 @@ class GridOverlayMixin:
         self._wheel: Callable[[str, float], object] | None = None
         self._props: Callable[[str, float], list] | None = None
         self._epipolar: Callable[[str, float], list] | None = None
+        self._blinker: Callable[[float], list[tuple[int, int, int]]] | None = None
         self._skeleton_2d: list[tuple[str, str]] = []
         self._skeleton_edges_source: Callable[[], Sequence[tuple[str, str]]] | None = None
 
@@ -86,6 +87,8 @@ class GridOverlayMixin:
             pane.set_prop_source(self._props_for(path))
         if self._epipolar is not None and hasattr(pane, "set_epipolar_source"):
             pane.set_epipolar_source(self._epipolar_for(path))
+        if self._blinker is not None and hasattr(pane, "set_blinker_source"):
+            pane.set_blinker_source(self._blinker)
         if self._skeleton_edges_source is not None and hasattr(pane, "set_skeleton_edges_source"):
             pane.set_skeleton_edges_source(self._skeleton_edges_source)
         canvas = getattr(pane, "paint_canvas", None)
@@ -219,6 +222,22 @@ class GridOverlayMixin:
         for path, pane in zip(self._paths, self.panes, strict=False):
             if hasattr(pane, "set_epipolar_source"):
                 pane.set_epipolar_source(self._epipolar_for(path))
+
+    def set_blinker_source(
+        self, source: Callable[[float], list[tuple[int, int, int]]] | None
+    ) -> None:
+        """Give current and future camera panes their stimulus TTL blinker source."""
+        self._blinker = source
+        for pane in self.panes:
+            if hasattr(pane, "set_blinker_source"):
+                pane.set_blinker_source(source)
+
+    def set_master_time(self, t_master: float) -> None:
+        """Advance stimulus TTL blinker evaluation on every pane at master time *t_master*."""
+        for pane in self.panes:
+            canvas = getattr(pane, "paint_canvas", None)
+            if canvas is not None and hasattr(canvas, "set_master_time"):
+                canvas.set_master_time(t_master)
 
     def set_skeleton_2d(self, edges: list[tuple[str, str]]) -> None:
         """Share the session's declared anatomical skeleton with all 2D camera overlays."""

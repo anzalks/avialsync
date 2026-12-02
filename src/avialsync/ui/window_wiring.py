@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from avialsync.ui import ethogram_bar, imaging_integration
+from avialsync.ui import ethogram_bar, imaging_integration, stimulus_blinker
 
 if TYPE_CHECKING:
     from avialsync.ui.main_window import MainWindow
@@ -61,7 +61,31 @@ def connect_sources(window: MainWindow) -> None:
 
 def connect_transport_and_panes(window: MainWindow) -> None:
     """Route transport, toolbar, camera-pane and plot gestures to the window."""
-    window.transport.ab_loop_changed.connect(window._on_ab_loop_changed)
+    syncing_ab = False
+
+    def _from_transport(t_in: float | None, t_out: float | None) -> None:
+        nonlocal syncing_ab
+        window._on_ab_loop_changed(t_in, t_out)
+        if syncing_ab:
+            return
+        syncing_ab = True
+        try:
+            window.plot_pane.set_measure_pins(t_in, t_out, emit_pins=False)
+        finally:
+            syncing_ab = False
+
+    def _from_plot(t_a: float | None, t_b: float | None) -> None:
+        nonlocal syncing_ab
+        if syncing_ab:
+            return
+        syncing_ab = True
+        try:
+            window.transport.set_ab_points(t_a, t_b, emit=True)
+        finally:
+            syncing_ab = False
+
+    window.transport.ab_loop_changed.connect(_from_transport)
+    window.plot_pane.measure_pins_changed.connect(_from_plot)
     window.view_toolbar.flag_requested.connect(window._on_annotate_requested)
     window.transport.jump_requested.connect(window._on_jump_requested)
 
@@ -70,6 +94,11 @@ def connect_transport_and_panes(window: MainWindow) -> None:
     window.video_grid.pane_right_clicked.connect(window._on_pane_right_clicked)
 
     # Plot annotate-at, visible readout sync, and timeline marker dragging
+    window.video_grid.set_blinker_source(lambda t: stimulus_blinker.active_blinkers_at(window, t))
+    window.plot_pane.set_blinker_predicate(window.stimulus_blinkers.is_selected)
+    window.plot_pane.blinker_toggle_requested.connect(
+        lambda key: stimulus_blinker.toggle_channel_blinker(window, key)
+    )
     window.plot_pane.annotate_at_requested.connect(window._on_annotate_at_requested)
     window.plot_pane.measure_cleared.connect(window.readout_panel.clear_delta)
     window.plot_pane.visible_sources_changed.connect(

@@ -124,9 +124,15 @@ class AnnotationStore(QObject):
         label: str = "",
         video_frames: list[VideoFrame] | None = None,
     ) -> Marker:
-        """Add a range marker from *t_start* to *t_end*."""
-        if t_start > t_end:
+        """Add a range marker normalized linearly from past to future (*t_start* <= *t_end*)."""
+        swapped = t_start > t_end
+        if swapped:
             t_start, t_end = t_end, t_start
+        frames = list(video_frames or [])
+        if swapped and self.frame_resolver is not None:
+            resolved = self.frame_resolver(t_start)
+            if resolved is not None:
+                frames = resolved
         index = self._color_idx
         self._color_idx += 1
         m = Marker(
@@ -134,7 +140,7 @@ class AnnotationStore(QObject):
             t_end=t_end,
             label=label,
             color_index=index,
-            video_frames=video_frames or [],
+            video_frames=frames,
         )
         self._markers.append(m)
         self.marker_added.emit(len(self._markers) - 1)
@@ -233,14 +239,18 @@ class AnnotationStore(QObject):
 
 
 def marker_rows(markers: list[Marker]) -> list[list[Any]]:
-    """Return one row per ``(marker, video)``, in export order.
+    """Return one row per ``(marker, video)``, ordered linearly from past to future.
 
     A marker with no video frames produces a single row with the video columns
     empty, rather than being dropped: a flag placed on the timeline before any
     footage loaded is still something the user made.
     """
     rows: list[list[Any]] = []
-    for marker in markers:
+    ordered = sorted(
+        markers,
+        key=lambda m: (m.t_start, m.t_start if m.t_end is None else m.t_end),
+    )
+    for marker in ordered:
         if marker.video_frames:
             for frame in marker.video_frames:
                 rows.append(

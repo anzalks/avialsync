@@ -194,7 +194,9 @@ def test_flag_button_emits_annotation_request(qtbot) -> None:
 
     # D-181: a glyph, named by its accessible name and tooltip.
     assert toolbar.flag_button.accessibleName() == "Flag Frame"
-    assert toolbar.flag_button.toolTip() == "Flag the current frame (M)"
+    assert "Flag the current frame" in toolbar.flag_button.toolTip()
+    assert "Edits" in toolbar.flag_button.toolTip()
+    assert "1–9" in toolbar.flag_button.toolTip()
     assert requests == [True]
 
 
@@ -440,11 +442,11 @@ def test_messages_get_their_own_named_lane_with_readable_text(qtbot) -> None:
     transport.set_source_coverage("/data/board", 0.0, 100.0, "data")
     transport.set_message_events([(30.0, "board: stimulus on")])
 
-    assert transport.overview.lane_labels() == ["Data · board", "Messages"]
+    assert transport.overview.lane_labels() == ["Data · board", "Log"]
 
     lane_height = transport.overview.height() // len(transport.overview.lane_labels())
     detail = transport.overview._event_detail(transport.overview._content_x(30.0), lane_height + 5)
-    assert "Recorded message" in detail
+    assert "Recorded log" in detail
     assert "stimulus on" in detail
 
 

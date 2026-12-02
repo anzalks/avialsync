@@ -86,7 +86,9 @@ GLYPHS: dict[str, str] = {
     "values": '<path d="M4 5.25h3"/><path d="M11 5.25h9"/><path d="M4 11.25h3"/>'
     '<path d="M11 11.25h9"/><path d="M4 17.25h3"/><path d="M11 17.25h9"/>',
     "messages": '<path d="M4 5h16v11H9l-5 4z"/>',
+    "log": '<path d="M4 5h16v11H9l-5 4z"/>',
     "changes": '<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 8v4l3 2"/>',
+    "edits": '<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 8v4l3 2"/>',
     "props": '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5"/>'
     '<path d="M12 12v9"/><path d="M12 12L4 7.5"/>',
     "exports": '<path d="M12 3v12"/><path d="M8 11l4 4 4-4"/><path d="M4 17v4h16v-4"/>',

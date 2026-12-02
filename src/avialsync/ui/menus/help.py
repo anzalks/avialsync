@@ -24,6 +24,7 @@ def build_help_menu(window: MainWindow, menu: QMenuBar, _reg: Register) -> QMenu
     """Create this menu and connect its actions to the window."""
     # ── Help ──────────────────────────────────────────────────────
     help_menu = QMenu(tr("Help"), menu)
+    help_menu.setToolTipsVisible(True)
     menu.addMenu(help_menu)
     window.__dict__.setdefault("_menus", []).append(help_menu)
 
@@ -45,6 +46,7 @@ def build_help_menu(window: MainWindow, menu: QMenuBar, _reg: Register) -> QMenu
 
     window._act_shortcuts = help_menu.addAction(tr("Keyboard Shortcuts…"))
     window._act_shortcuts.setShortcut(QKeySequence(QKeySequence.StandardKey.HelpContents))
+    window._act_shortcuts.setToolTip(tr("View or customize keyboard shortcuts (F1 or ?)"))
     window._act_shortcuts.triggered.connect(window._show_shortcuts)
     _reg(window._act_shortcuts, "View")
 
@@ -56,11 +58,13 @@ def build_help_menu(window: MainWindow, menu: QMenuBar, _reg: Register) -> QMenu
 def _add_reference_and_about_actions(window: MainWindow, help_menu: QMenu, _reg: Register) -> None:
     """Add documentation, issue reporting, citation, diagnostics, and About commands."""
     act = help_menu.addAction(tr("Documentation"))
+    act.setToolTip(tr("Open the AvialSync user guide and reference documentation"))
     act.triggered.connect(
         lambda _checked=False: window._help_controller.open_project_url("Documentation")
     )
     _reg(act, "Help")
     act = help_menu.addAction(tr("Report a Problem…"))
+    act.setToolTip(tr("Prepare a diagnostic summary and open the issue tracker"))
     act.triggered.connect(window._help_controller.report_a_problem)
     _reg(act, "Help")
     act = help_menu.addAction(tr("Check for Updates"))
@@ -72,16 +76,19 @@ def _add_reference_and_about_actions(window: MainWindow, help_menu: QMenu, _reg:
     help_menu.addSeparator()
 
     act = help_menu.addAction(tr("Cite AvialSync…"))
+    act.setToolTip(tr("Show BibTeX and plain-text citation details for publications"))
     act.triggered.connect(window._help_controller.show_citation)
     _reg(act, "Help")
 
     act = help_menu.addAction(tr("Diagnostics…"))
+    act.setToolTip(tr("Inspect runtime environment, loaded plugins, FFmpeg, and cache status"))
     act.triggered.connect(window._help_controller.show_diagnostics)
     _reg(act, "Help")
 
     # About — macOS AboutRole moves this to the app menu
     act = help_menu.addAction(tr("About AvialSync"))
     act.setMenuRole(QAction.MenuRole.AboutRole)
+    act.setToolTip(tr("Show AvialSync version, license (AGPL-3.0-or-later), and authors"))
     act.triggered.connect(window._help_controller.show_about)
     _reg(act, "Help")
 

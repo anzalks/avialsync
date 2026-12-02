@@ -69,9 +69,11 @@ def relink_missing(window: MainWindow, state: SessionState) -> dict[str, str] | 
 
     window.reprojection_selection.load(getattr(state, "reprojection_markers", None))
     window.prop_tracking_selection.load(getattr(state, "prop_tracking", None))
+    window.stimulus_blinkers.load(getattr(state, "stimulus_blinkers", None))
     if relink_map:
         window.reprojection_selection.relink(relink_map)
         window.prop_tracking_selection.relink(relink_map)
+        window.stimulus_blinkers.relink(relink_map)
 
     for old_path, new_path in relink_map.items():
         # Corrections are keyed by the pose file's path; without this a session

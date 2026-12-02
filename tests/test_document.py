@@ -33,6 +33,7 @@ from avialsync.core.commands import (
     SetSourceMappingCommand,
     SetSourceMappingsCommand,
     SetSourceVisibleCommand,
+    SetStimulusBlinkersCommand,
     SetTrackingVisibleCommand,
     SetVideoLevelsCommand,
     SourceMappingChange,
@@ -73,6 +74,7 @@ class FakeTarget:
         self.video_order: tuple[str, ...] = ("cam1", "cam2")
         self.reprojection_markers: dict[str, tuple[str, ...]] = {}
         self.prop_tracking: dict[str, Any] = {}
+        self.stimulus_blinkers: tuple[tuple[str, str], ...] = ()
         self.cleared = 0
         self.captures = 0
 
@@ -196,6 +198,9 @@ class FakeTarget:
     def set_prop_tracking_selection(self, selection: dict[str, Any]) -> None:
         self.prop_tracking = dict(selection)
 
+    def set_stimulus_blinkers(self, channels: tuple[tuple[str, str], ...]) -> None:
+        self.stimulus_blinkers = tuple(channels)
+
     def apply_sync(
         self, source_id: str, offset: float, drift_ms_per_hour: float, evidence: Any
     ) -> None:
@@ -213,6 +218,7 @@ class FakeTarget:
             "video_order": self.video_order,
             "reprojection_markers": dict(self.reprojection_markers),
             "prop_tracking": dict(self.prop_tracking),
+            "stimulus_blinkers": self.stimulus_blinkers,
         }
 
     def restore_workspace(self, snapshot: Any) -> None:
@@ -224,6 +230,7 @@ class FakeTarget:
         self.video_order = snapshot["video_order"]
         self.reprojection_markers = dict(snapshot.get("reprojection_markers", {}))
         self.prop_tracking = dict(snapshot.get("prop_tracking", {}))
+        self.stimulus_blinkers = tuple(snapshot.get("stimulus_blinkers", ()))
 
     def clear_workspace(self) -> None:
         self.cleared += 1
@@ -235,6 +242,7 @@ class FakeTarget:
         self.video_order = ()
         self.reprojection_markers.clear()
         self.prop_tracking.clear()
+        self.stimulus_blinkers = ()
 
 
 @pytest.fixture()
@@ -267,6 +275,7 @@ def _all_commands() -> list[Any]:
         ReorderVideosCommand(before=("cam1", "cam2"), after=("cam2", "cam1")),
         SetReprojectionMarkersCommand(before={}, after={"cam1": ("nose",)}),
         SetPropTrackingSelectionCommand(before={}, after={"wheel": (("centre",), ("3d",), True)}),
+        SetStimulusBlinkersCommand(before=(), after=(("daq.csv", "ttl_0"),)),
         SetSourceVisibleCommand("cam1", visible=False),
         SetChannelVisibleCommand("ephys", "ch3", visible=False),
         SetOverlayVisibleCommand("tracking.legend", visible=False),

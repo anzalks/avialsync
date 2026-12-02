@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from time import perf_counter as _elapsed
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -44,6 +44,7 @@ class PlotInteractionController:
     def __init__(self, pane: PlotPane) -> None:
         self._pane_ref: ReferenceType[PlotPane] = ref(pane)
         self._extra_context_actions: list[QAction] = []
+        self._blinker_predicate: Callable[[ChannelKey], bool] | None = None
         self._measure_a: float | None = None
         self._measure_b: float | None = None
         self._measure_a_lines: list[pg.InfiniteLine] = []
@@ -89,44 +90,71 @@ class PlotInteractionController:
         """Register shared QActions for the plot context menu."""
         self._extra_context_actions = list(actions)
 
+    def set_blinker_predicate(self, predicate: Callable[[ChannelKey], bool] | None) -> None:
+        """Register a predicate checking whether a channel drives a video stimulus blinker."""
+        self._blinker_predicate = predicate
+
     def set_measure_a(self, time: float) -> None:
         """Place measurement pin A and publish a complete A/B interval."""
-        self._measure_a = time
-        self.redraw_measure_lines()
-        if self._measure_b is not None:
-            self._pane.measure_changed.emit(min(time, self._measure_b), max(time, self._measure_b))
+        self.set_measure_pins(time, self._measure_b)
 
     def set_measure_b(self, time: float) -> None:
         """Place measurement pin B and publish a complete A/B interval."""
-        self._measure_b = time
-        self.redraw_measure_lines()
-        if self._measure_a is not None:
-            self._pane.measure_changed.emit(min(self._measure_a, time), max(self._measure_a, time))
+        self.set_measure_pins(self._measure_a, time)
 
     def clear_measure(self) -> None:
         """Remove both measurement pins."""
+        self.set_measure_pins(None, None)
+
+    def set_measure_pins(
+        self,
+        t_a: float | None,
+        t_b: float | None,
+        *,
+        emit_pins: bool = True,
+    ) -> None:
+        """Synchronize Measure A/B pins, normalizing linear past-to-future order when both exist."""
+        if t_a is not None and t_b is not None and t_a > t_b:
+            t_a, t_b = t_b, t_a
         had_measure = self._measure_a is not None or self._measure_b is not None
-        self._measure_a = None
-        self._measure_b = None
+        if self._measure_a == t_a and self._measure_b == t_b:
+            return
+        self._measure_a = t_a
+        self._measure_b = t_b
         self.redraw_measure_lines()
-        if had_measure:
+        if t_a is not None and t_b is not None:
+            self._pane.measure_changed.emit(t_a, t_b)
+        elif had_measure:
             self._pane.measure_cleared.emit()
+        if emit_pins:
+            self._pane.measure_pins_changed.emit(self._measure_a, self._measure_b)
 
     def _real_channels(self) -> list[ChannelPlot]:
         return [ch for ch in self._pane.channels if isinstance(ch, ChannelPlot)]
 
+    def _mode_plots(self) -> list[pg.PlotItem]:
+        mode_view = getattr(self._pane, "_mode_view", None)
+        if mode_view is None or getattr(mode_view, "plot_item", None) is None:
+            return []
+        return [
+            p_item
+            for p_item in (mode_view.plot_item, *getattr(mode_view, "_extra_plots", ()))
+            if p_item is not None
+        ]
+
     def _overlay_targets(self) -> list[Any]:
-        """Return stacked rows plus the Overlaid/Heatmap canvas when channels exist."""
+        """Return stacked rows plus every Grouped / Overlaid / Heatmap band."""
         rows = self._real_channels()
         targets: list[Any] = list(rows)
-        mode_view = getattr(self._pane, "_mode_view", None)
-        if mode_view is not None and getattr(mode_view, "plot_item", None) is not None:
+        mode_plots = self._mode_plots()
+        if mode_plots:
             has_visible = any(ch.visible for ch in rows)
-            targets.append(SimpleNamespace(plot_item=mode_view.plot_item, visible=has_visible))
+            for p_item in mode_plots:
+                targets.append(SimpleNamespace(plot_item=p_item, visible=has_visible))
         return targets
 
     def redraw_measure_lines(self) -> None:
-        """Refresh measurement pins in the current shared page."""
+        """Refresh measurement pins in the current shared page across all channels and bands."""
         self._measure_a_lines, self._measure_b_lines = redraw_measure_lines(
             self._overlay_targets(),
             self._measure_a,
@@ -143,6 +171,7 @@ class PlotInteractionController:
             self._pane.x_range,
             self._measure_callout_items,
             self._pane.palette(),
+            mode_plots=self._mode_plots(),
         )
 
     def clear_hover(self) -> None:
@@ -386,8 +415,17 @@ class PlotInteractionController:
             return
         if event.button() != Qt.MouseButton.RightButton:
             return
+        is_blinker = (
+            bool(self._blinker_predicate(channel.reader.key))
+            if callable(self._blinker_predicate)
+            else False
+        )
         choice = show_context_menu(
-            event, channel, self._pane.master_at, self._extra_context_actions
+            event,
+            channel,
+            self._pane.master_at,
+            self._extra_context_actions,
+            is_blinker_selected=is_blinker,
         )
         if choice is not None:
             self._apply_context_choice(choice, channel)
@@ -413,6 +451,8 @@ class PlotInteractionController:
             self._pane.set_channel_y_mode(target, Y_MANUAL)
         elif choice.action == "pin":
             toggle_channel_pin(self._pane, target)
+        elif choice.action == "toggle_blinker" and isinstance(target, ChannelKey):
+            self._pane.blinker_toggle_requested.emit(target)
         elif choice.action == "export":
             show_plot_exporter(channel.plot_item)
         elif choice.action == "hide":
@@ -424,14 +464,17 @@ class PlotInteractionController:
             self._apply_mode_moved(scene_pos)
 
     def _apply_mode_moved(self, scene_pos: Any) -> None:
-        mode_view = getattr(self._pane, "_mode_view", None)
-        if mode_view is None or self._pane.sweep_start is None or self._pane.window_duration <= 0:
+        mode_plots = self._mode_plots()
+        if not mode_plots or self._pane.sweep_start is None or self._pane.window_duration <= 0:
             return
-        vb = mode_view.plot_item.vb
-        if not vb.sceneBoundingRect().contains(scene_pos):
+        hit = next(
+            (p_item for p_item in mode_plots if p_item.vb.sceneBoundingRect().contains(scene_pos)),
+            None,
+        )
+        if hit is None:
             self.clear_hover()
             return
-        x_page = float(vb.mapSceneToView(scene_pos).x())
+        x_page = float(hit.vb.mapSceneToView(scene_pos).x())
         x_clamped = min(self._pane.window_duration, max(0.0, x_page))
         t_master = self._pane.master_at(x_clamped)
         targets = self._overlay_targets()
@@ -439,12 +482,17 @@ class PlotInteractionController:
         self._pane.hover_time_changed.emit(t_master)
 
     def on_mode_context_menu(self, event: Any) -> None:
-        """Show time-axis context menu on Overlaid / Heatmap canvas."""
-        mode_view = getattr(self._pane, "_mode_view", None)
-        if mode_view is None or self._pane.sweep_start is None:
+        """Show time-axis context menu on Grouped / Overlaid / Heatmap canvas."""
+        mode_plots = self._mode_plots()
+        if not mode_plots or self._pane.sweep_start is None:
             return
+        scene_pos = event.scenePos()
+        target_plot = next(
+            (p_item for p_item in mode_plots if p_item.vb.sceneBoundingRect().contains(scene_pos)),
+            mode_plots[0],
+        )
         choice = show_mode_context_menu(
-            event, mode_view.plot_item, self._pane.master_at, self._extra_context_actions
+            event, target_plot, self._pane.master_at, self._extra_context_actions
         )
         if choice is None:
             return

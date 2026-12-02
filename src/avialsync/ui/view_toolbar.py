@@ -44,9 +44,17 @@ class ViewToolbar(QWidget):
         self._labels_shown = False
         self._flag_short_label = tr("Flag")
         self.flag_button = QPushButton(tr("Flag Frame"), self)
-        self.flag_button.setToolTip(tr("Flag the current frame (M)"))
+        self.flag_button.setToolTip(
+            tr(
+                "Flag the current frame across all cameras (M).\n"
+                "Add a label or mark behavior segments (keys 1–9) in the Edits side menu."
+            )
+        )
         self.flag_button.setStatusTip(
-            tr("Add a point marker at the current frame across all cameras (M)")
+            tr(
+                "Flag the current frame (M) — label flags or use 1–9 behavior keys "
+                "in the Edits side menu"
+            )
         )
         # One look for the whole row: every video tool is a glyph.
         apply_role(self.flag_button, ControlRole.TOOL, "flag")

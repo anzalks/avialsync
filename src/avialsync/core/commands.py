@@ -56,6 +56,7 @@ __all__ = [
     "ReorderVideosCommand",
     "SetReprojectionMarkersCommand",
     "SetPropTrackingSelectionCommand",
+    "SetStimulusBlinkersCommand",
     "ResetSessionCommand",
 ]
 
@@ -899,6 +900,22 @@ class SetPropTrackingSelectionCommand:
 
     def revert(self, target: MutationTarget) -> None:
         target.set_prop_tracking_selection(self.before)
+
+
+@dataclasses.dataclass
+class SetStimulusBlinkersCommand:
+    """Change which plotted channels drive stimulus blinker circles on video."""
+
+    before: tuple[tuple[str, str], ...]
+    after: tuple[tuple[str, str], ...]
+    command_id: str = "overlay.stimulus_blinkers"
+    label: str = "Select stimulus blinker channels"
+
+    def apply(self, target: MutationTarget) -> None:
+        target.set_stimulus_blinkers(self.after)
+
+    def revert(self, target: MutationTarget) -> None:
+        target.set_stimulus_blinkers(self.before)
 
 
 @dataclasses.dataclass

@@ -402,6 +402,10 @@ class WindowMutationTarget:
         with self.replaying():
             self._window.prop_tracking_selection.apply_snapshot(selection)
 
+    def set_stimulus_blinkers(self, channels: tuple[tuple[str, str], ...]) -> None:
+        with self.replaying():
+            self._window.stimulus_blinkers.apply_snapshot(channels)
+
     def apply_sync(
         self, source_id: str, offset: float, drift_ms_per_hour: float, evidence: Any
     ) -> None:

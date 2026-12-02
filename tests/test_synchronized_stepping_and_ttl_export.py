@@ -285,8 +285,8 @@ def test_session_event_sources_pending_channels_and_per_event_clip_export(
     labels = [opt.label for opt in ev_sources]
     assert any("TTL" in lbl for lbl in labels)
     assert any("Trials" in lbl for lbl in labels)
-    assert any("Recorded Messages" in lbl for lbl in labels)
-    assert any("Messages — Stimulus" in lbl for lbl in labels)
+    assert any("Recorded Log" in lbl for lbl in labels)
+    assert any("Log — Stimulus" in lbl for lbl in labels)
     assert any("Annotations" in lbl for lbl in labels)
 
     # Also verify a channel queued in plot_pane._pending_rows is surfaced by sensor_groups.

@@ -124,7 +124,15 @@ SETTINGS: tuple[Setting, ...] = (
             help_text="Folder last chosen for this kind of export.",
             visible=False,
         )
-        for kind in ("changes", "snapshot", "clip", "stimulus-grid", "data-slice", "proxy")
+        for kind in (
+            "changes",
+            "annotation-grid",
+            "snapshot",
+            "clip",
+            "stimulus-grid",
+            "data-slice",
+            "proxy",
+        )
     ),
     # ── Appearance ───────────────────────────────────────────────────
     Setting(
@@ -194,7 +202,7 @@ SETTINGS: tuple[Setting, ...] = (
         default="sources",
         kind=str,
         choices=("sources", "values", "messages", "changes", "props", "exports"),
-        choice_labels=("Sources", "Values", "Messages", "Changes", "Props", "Exports"),
+        choice_labels=("Sources", "Values", "Log", "Edits", "Props", "Exports"),
         help_text="The inspector page shown when AvialSync opens; the last one used is kept.",
     ),
     Setting(
@@ -318,6 +326,30 @@ SETTINGS: tuple[Setting, ...] = (
         help_text=(
             "Number of recent frames drawn behind each tracked point when Motion "
             "trails are enabled."
+        ),
+    ),
+    Setting(
+        key="overlays/stimulus_blinker_threshold",
+        label="Stimulus blinker threshold",
+        group="Overlays",
+        default=0.5,
+        kind=float,
+        minimum=-1_000_000_000.0,
+        maximum=1_000_000_000.0,
+        help_text=(
+            "Signal level at or above which a selected stimulus or TTL channel lights "
+            "its colour-matched blinker circle on video panes and exports."
+        ),
+    ),
+    Setting(
+        key="overlays/stimulus_blinker_active_low",
+        label="Stimulus blinker active-low (invert)",
+        group="Overlays",
+        default=False,
+        kind=bool,
+        help_text=(
+            "Light the stimulus blinker when the selected channel falls at or below "
+            "the threshold instead of rising above it."
         ),
     ),
     # ── Video Display ────────────────────────────────────────────────

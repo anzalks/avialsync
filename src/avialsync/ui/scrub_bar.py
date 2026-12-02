@@ -189,8 +189,9 @@ class ScrubBar(QSlider):
             painter.restore()
 
         loop_start, loop_end = self._loop
-        if loop_start is not None and loop_end is not None and loop_end > loop_start:
-            left, right = self._x(loop_start, track), self._x(loop_end, track)
+        if loop_start is not None and loop_end is not None and loop_start != loop_end:
+            lo, hi = min(loop_start, loop_end), max(loop_start, loop_end)
+            left, right = self._x(lo, track), self._x(hi, track)
             ink = loop_pin_color(self.palette(), "in")
             ink.setAlpha(190)
             painter.fillRect(QRect(left, track.top() - 3, max(1, right - left), 2), ink)

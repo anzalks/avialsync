@@ -8,11 +8,12 @@ from typing import TYPE_CHECKING
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import QMenu, QMenuBar
 
+from avialsync.ui import annotation_grid_export
 from avialsync.ui.feedback.cache_indicator import is_measuring
 from avialsync.ui.i18n import tr
 from avialsync.ui.prop_tracking_export import can_export_prop_tracking
 from avialsync.ui.reprojected_pose_export import can_export_reprojected_pose
-from avialsync.ui.stimulus_grid_sources import has_stimulus_inputs
+from avialsync.ui.stimulus_grid_sources import has_annotation_grid_inputs, has_stimulus_inputs
 
 if TYPE_CHECKING:
     from avialsync.ui.main_window import MainWindow
@@ -22,6 +23,7 @@ Register = Callable[[QAction, str], QAction]
 
 def _attach_menu(window: MainWindow, parent: QMenuBar | QMenu, sub: QMenu) -> QMenu:
     """Add *sub* to *parent* and retain a Python reference on *window*."""
+    sub.setToolTipsVisible(True)
     parent.addMenu(sub)
     window.__dict__.setdefault("_menus", []).append(sub)
     return sub
@@ -49,6 +51,7 @@ def _file_open(window: MainWindow, file_menu: QMenu, _reg: Register) -> None:
     # shortcut survives the rename.
     act.setProperty("av_id", "file_open_video_s")
     act.setShortcut(QKeySequence("Ctrl+Shift+V"))
+    act.setToolTip(tr("Open one or more camera video files on the master timeline (Ctrl+Shift+V)"))
     act.triggered.connect(window._open_video)
     _reg(act, "File")
 
@@ -61,14 +64,19 @@ def _file_open(window: MainWindow, file_menu: QMenu, _reg: Register) -> None:
     _reg(act, "File")
 
     _file_dandi(window, file_menu, _reg)
-
     _file_imaging(window, file_menu, _reg)
-
     file_menu.addSeparator()
+    _file_session(window, file_menu, _reg)
 
+
+def _file_session(window: MainWindow, file_menu: QMenu, _reg: Register) -> None:
+    """Save, open, or recover session snapshots."""
     window._act_save_session = file_menu.addAction(tr("Save Session…"))
     act = window._act_save_session
     act.setShortcut(QKeySequence(QKeySequence.StandardKey.Save))
+    act.setToolTip(
+        tr("Save loaded sources, alignment, overlays, and annotations to a .avv session file")
+    )
     act.triggered.connect(window._save_session)
     _reg(act, "File")
     window._require(
@@ -79,16 +87,13 @@ def _file_open(window: MainWindow, file_menu: QMenu, _reg: Register) -> None:
 
     act = file_menu.addAction(tr("Open Session…"))
     act.setShortcut(QKeySequence(QKeySequence.StandardKey.Open))
+    act.setToolTip(tr("Open a saved AvialSync session (.avv) file"))
     act.triggered.connect(window._open_session)
     _reg(act, "File")
     window.sidebar.install_open_session_action(act)
 
-    # The way to the recovery snapshot that does not depend on a launch-time
-    # notification. The snapshot is written on every quit whether or not the
-    # bar is offered, and it is not an `.avv` file, so Open Session cannot
-    # read it -- without this command, turning the offer off would put
-    # unsaved work out of reach.
     act = file_menu.addAction(tr("Recover Unsaved Work…"))
+    act.setToolTip(tr("Restore the automatic recovery snapshot from the previous session"))
     act.triggered.connect(window._recover_unsaved_work)
     _reg(act, "File")
     window._require(
@@ -149,6 +154,9 @@ def _file_changes(window: MainWindow, file_menu: QMenu, _reg: Register) -> None:
 
     window._act_export_changes = file_menu.addAction(tr("Export Changes…"))
     act = window._act_export_changes
+    act.setToolTip(
+        tr("Export annotations, point corrections, identity swaps, and reprojected tracking")
+    )
     act.triggered.connect(window._export_changes)
     window.changes_panel.set_export_action(act)
     window.export_panel.bind("changes", act)
@@ -175,10 +183,13 @@ def _file_changes(window: MainWindow, file_menu: QMenu, _reg: Register) -> None:
 
 
 def _file_exports(window: MainWindow, file_menu: QMenu, _reg: Register) -> None:
-    """Offer exports and proxy generation."""
+    """Offer media and data exports and proxy generation."""
     # Export Snapshot — Ctrl+E is the single authority; no duplicate QShortcut
     window._act_snapshot = file_menu.addAction(tr("Export Snapshot…"))
     window._act_snapshot.setShortcut(QKeySequence("Ctrl+E"))
+    window._act_snapshot.setToolTip(
+        tr("Export a publication figure of the current video frames and plots (Ctrl+E)")
+    )
     window._act_snapshot.triggered.connect(window._export_snapshot)
     window.export_panel.bind("snapshot", window._act_snapshot)
     _reg(window._act_snapshot, "File")
@@ -190,6 +201,7 @@ def _file_exports(window: MainWindow, file_menu: QMenu, _reg: Register) -> None:
     )
 
     act = file_menu.addAction(tr("Export Trimmed Video Clip…"))
+    act.setToolTip(tr("Export frame-accurate trimmed video clips between the A–B loop markers"))
     act.triggered.connect(window._export_video_clip)
     window.export_panel.bind("clip", act)
     _reg(act, "File")
@@ -199,17 +211,12 @@ def _file_exports(window: MainWindow, file_menu: QMenu, _reg: Register) -> None:
         tr("Load a video and mark an A/B loop — [ and ] set where a clip starts and ends."),
     )
 
-    act = file_menu.addAction(tr("Export Stimulus Grid…"))
-    act.triggered.connect(window._export_stimulus_grid)
-    window.export_panel.bind("stimulus-grid", act)
-    _reg(act, "File")
-    window._require(
-        act,
-        lambda: has_stimulus_inputs(window),
-        tr("Load a video or imaging stack and a sensor channel or TTL event source first."),
-    )
+    _file_grid_exports(window, file_menu, _reg)
 
     act = file_menu.addAction(tr("Export Data Slice…"))
+    act.setToolTip(
+        tr("Export plotted time-series channels over the full session or A–B range to CSV")
+    )
     act.triggered.connect(window._export_data_slice)
     window.export_panel.bind("data-slice", act)
     _reg(act, "File")
@@ -220,6 +227,7 @@ def _file_exports(window: MainWindow, file_menu: QMenu, _reg: Register) -> None:
     )
 
     act = file_menu.addAction(tr("Generate Proxy…"))
+    act.setToolTip(tr("Generate a lightweight playback proxy video for smoother scrubbing"))
     act.triggered.connect(window._generate_proxy)
     _reg(act, "File")
     window._require(
@@ -229,6 +237,37 @@ def _file_exports(window: MainWindow, file_menu: QMenu, _reg: Register) -> None:
     )
 
     file_menu.addSeparator()
+
+
+def _file_grid_exports(window: MainWindow, file_menu: QMenu, _reg: Register) -> None:
+    """Register Stimulus Grid and Annotation Grid actions."""
+    act = file_menu.addAction(tr("Export Stimulus Grid…"))
+    act.setToolTip(tr("Export synchronized multi-event comparison grids or per-event clips"))
+    act.triggered.connect(window._export_stimulus_grid)
+    window.export_panel.bind("stimulus-grid", act)
+    _reg(act, "File")
+    window._require(
+        act,
+        lambda: has_stimulus_inputs(window),
+        tr("Load a video or imaging stack and a sensor channel or TTL event source first."),
+    )
+
+    ann = file_menu.addAction(tr("Export Annotation Grid…"))
+    ann.setToolTip(
+        tr(
+            "Export flagged frames and annotated segments as a comparison grid, "
+            "per-event clips, or frame images"
+        )
+    )
+    ann.triggered.connect(lambda: annotation_grid_export.export_annotation_grid(window))
+    window.changes_panel.set_annotation_grid_action(ann)
+    window.export_panel.bind("annotation-grid", ann)
+    _reg(ann, "File")
+    window._require(
+        ann,
+        lambda: has_annotation_grid_inputs(window),
+        tr("Load a video or imaging stack and flag at least one frame or segment first."),
+    )
 
 
 def _file_cache(window: MainWindow, file_menu: QMenu, _reg: Register) -> None:
@@ -247,9 +286,11 @@ def _file_cache(window: MainWindow, file_menu: QMenu, _reg: Register) -> None:
     cache_menu.aboutToShow.connect(window._refresh_action_availability)
 
     act = cache_menu.addAction(tr("Delete Cache for This Trial"))
-    act.setStatusTip(
-        tr("Delete the cached imports of every file in this trial's folder, then re-import it.")
+    trial_cache_tip = tr(
+        "Delete the cached imports of every file in this trial's folder, then re-import it."
     )
+    act.setToolTip(trial_cache_tip)
+    act.setStatusTip(trial_cache_tip)
     act.triggered.connect(lambda: cache_controller.delete_trial_cache(window))
     _reg(act, "File")
     window._require(
@@ -259,9 +300,11 @@ def _file_cache(window: MainWindow, file_menu: QMenu, _reg: Register) -> None:
     )
 
     act = window._act_delete_all_cache = cache_menu.addAction(tr("Delete All Cache"))
-    act.setStatusTip(
-        tr("Delete every cached import. Recordings, corrections and sessions are not touched.")
+    all_cache_tip = tr(
+        "Delete every cached import. Recordings, corrections and sessions are not touched."
     )
+    act.setToolTip(all_cache_tip)
+    act.setStatusTip(all_cache_tip)
     act.triggered.connect(lambda: cache_controller.delete_all_cache(window))
     _reg(act, "File")
     window._require(
@@ -269,7 +312,9 @@ def _file_cache(window: MainWindow, file_menu: QMenu, _reg: Register) -> None:
     )
 
     act = cache_menu.addAction(tr("Trim Cache"))
-    act.setStatusTip(tr("Remove cached entries unused for 30 days or beyond 10 GB."))
+    trim_tip = tr("Remove cached entries unused for 30 days or beyond 10 GB.")
+    act.setToolTip(trim_tip)
+    act.setStatusTip(trim_tip)
     act.triggered.connect(lambda: cache_controller.trim_cache(window))
     _reg(act, "File")
     window._require(
@@ -277,6 +322,7 @@ def _file_cache(window: MainWindow, file_menu: QMenu, _reg: Register) -> None:
     )
 
     act = cache_menu.addAction(tr("Show Cache Folder"))
+    act.setToolTip(tr("Open the per-user binary cache folder in the system file manager"))
     act.triggered.connect(lambda: cache_controller.show_cache_folder(window))
     _reg(act, "File")
 
@@ -294,6 +340,7 @@ def _file_application(window: MainWindow, file_menu: QMenu, _reg: Register) -> N
     act = file_menu.addAction(tr("Preferences…"))
     act.setShortcut(QKeySequence(QKeySequence.StandardKey.Preferences))
     act.setMenuRole(QAction.MenuRole.NoRole)
+    act.setToolTip(tr("Configure appearance, overlays, caching, and session defaults"))
     act.triggered.connect(window._help_controller.show_preferences)
     _reg(act, "File")
 
@@ -311,5 +358,6 @@ def _file_application(window: MainWindow, file_menu: QMenu, _reg: Register) -> N
     act = file_menu.addAction(tr("Quit"))
     act.setShortcut(QKeySequence(QKeySequence.StandardKey.Quit))
     act.setMenuRole(QAction.MenuRole.QuitRole)
+    act.setToolTip(tr("Quit AvialSync (an automatic recovery snapshot is saved on exit)"))
     act.triggered.connect(window.close)
     _reg(act, "File")

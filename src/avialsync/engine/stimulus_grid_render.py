@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
 
 import numpy as np
-from PySide6.QtCore import QRect, Qt
+from PySide6.QtCore import QPointF, QRect, Qt
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QImage, QPainter, QPen
 
 from avialsync.core.timeline import TimeMap
 from avialsync.core.trials import FrameGaps
 from avialsync.core.video_timing import PTS_EPSILON_S
+from avialsync.engine.blinker_render import active_grid_blinker_colors, draw_blinker_circles
 from avialsync.engine.display_pipeline import to_display_array
 from avialsync.engine.pyav_reader import PyAVReader
 from avialsync.engine.stimulus_grid_bands import (
@@ -48,6 +51,7 @@ def _render_frame(
     *,
     bands: Sequence[GridBand] = (),
     background: QImage | None = None,
+    blinker_readers: Mapping[tuple[Path, str], Any] | None = None,
 ) -> QImage:
     """Compose every row's picture with the shared timing region."""
     static = background or _render_background(
@@ -66,7 +70,15 @@ def _render_frame(
                 if isinstance(reader, ImagingRow):
                     _draw_picture(painter, cell, reader.image_at(master_time), labels.no_imaging)
                 elif isinstance(row, GridVideo):
-                    _draw_camera_tile(painter, cell, row, *reader, master_time, labels)
+                    _draw_camera_tile(
+                        painter,
+                        cell,
+                        row,
+                        *reader,
+                        master_time,
+                        labels,
+                        blinker_readers=blinker_readers,
+                    )
 
         if bands:
             for number, area in enumerate(_band_areas(layout, bands)):
@@ -161,28 +173,29 @@ def _draw_grid_labels(
         )
 
 
-def _draw_picture(painter: QPainter, cell: QRect, image: QImage | None, missing: str) -> None:
+def _draw_picture(
+    painter: QPainter, cell: QRect, image: QImage | None, missing: str
+) -> QRect | None:
     """Fit *image* into its cell, or say there is none at this instant."""
     if image is None or image.isNull():
         painter.fillRect(cell, QColor("#20292b"))
         painter.setPen(QColor("#c3d1cd"))
         painter.drawText(cell, Qt.AlignmentFlag.AlignCenter, missing)
-        return
+        return None
     fitted = image.scaled(
         cell.width(),
         cell.height(),
         Qt.AspectRatioMode.KeepAspectRatio,
         Qt.TransformationMode.SmoothTransformation,
     )
-    painter.drawImage(
-        QRect(
-            cell.x() + (cell.width() - fitted.width()) // 2,
-            cell.y() + (cell.height() - fitted.height()) // 2,
-            fitted.width(),
-            fitted.height(),
-        ),
-        fitted,
+    dest = QRect(
+        cell.x() + (cell.width() - fitted.width()) // 2,
+        cell.y() + (cell.height() - fitted.height()) // 2,
+        fitted.width(),
+        fitted.height(),
     )
+    painter.drawImage(dest, fitted)
+    return dest
 
 
 def _in_camera_gap(reader: PyAVReader, source_time: float) -> bool:
@@ -207,8 +220,10 @@ def _draw_camera_tile(
     bounds: tuple[float, float],
     master_time: float,
     labels: GridLabels,
+    *,
+    blinker_readers: Mapping[tuple[Path, str], Any] | None = None,
 ) -> None:
-    """Draw one decoded camera frame inside its tile."""
+    """Draw one decoded camera frame inside its tile, with active stimulus blinkers."""
     if not time_map.contains_master_time(master_time) or not (
         bounds[0] - PTS_EPSILON_S <= master_time < bounds[1]
     ):
@@ -226,7 +241,17 @@ def _draw_camera_tile(
     tile = QImage(
         pixels.data, pixels.shape[1], pixels.shape[0], pixels.strides[0], image_format
     ).copy()
-    _draw_picture(painter, cell, tile, labels.no_footage)
+    fitted = _draw_picture(painter, cell, tile, labels.no_footage)
+    if fitted is not None and video.blinker_enabled and video.blinkers and blinker_readers:
+        colors = active_grid_blinker_colors(video.blinkers, blinker_readers, master_time)
+        if colors:
+            diameter = min(max(min(fitted.width(), fitted.height()) * 0.065, 10.0), 24.0)
+            draw_blinker_circles(
+                painter,
+                colors,
+                QPointF(fitted.left() + 8.0, fitted.top() + 8.0),
+                diameter,
+            )
 
 
 def _draw_ruler(

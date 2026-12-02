@@ -57,7 +57,7 @@ from avialsync.ui.time_format import TimeDisplayMode, format_time
 __all__ = ["ChangeRow", "ChangesPanel"]
 
 #: Column order. "When" first because a reviewer reads this in time order.
-_COLUMNS = ("When", "Change", "Where", "Detail")
+_COLUMNS = ("When", "Edit", "Where", "Detail")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -104,7 +104,7 @@ class ChangesPanel(QGroupBox):
         swaps: SwapStore,
         parent: QWidget | None = None,
     ) -> None:
-        super().__init__(tr("Changes"), parent)
+        super().__init__(tr("Edits"), parent)
         self._annotations = annotations
         self._corrections = corrections
         self._swaps = swaps
@@ -122,7 +122,7 @@ class ChangesPanel(QGroupBox):
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidgetResizable(True)
         scroll.setMinimumHeight(0)
-        scroll.setAccessibleName(tr("Changes list and controls"))
+        scroll.setAccessibleName(tr("Edits list and controls"))
         content = QWidget(scroll)
         layout = QVBoxLayout(content)
         layout.setContentsMargins(spacing("s"), spacing("s"), spacing("s"), spacing("s"))
@@ -136,8 +136,9 @@ class ChangesPanel(QGroupBox):
         # narrower than the sentence.
         self._empty = EmptyNote(
             tr(
-                "Nothing has been changed yet. Flag a frame (M or Flag Frame under the "
-                "videos), label a range, or correct a tracked point, and it is listed here."
+                "No edits yet. Flag a frame (M or Flag Frame under the videos), "
+                "mark a behavior segment (keys 1–9 above), or correct a tracked point, "
+                "and it is listed here."
             ),
             self,
         )
@@ -157,7 +158,7 @@ class ChangesPanel(QGroupBox):
         filter_row.setContentsMargins(0, 0, 0, 0)
         filter_row.setSpacing(spacing("xs"))
         self.kind_filter = QComboBox(self)
-        self.kind_filter.addItem(tr("All changes"), "")
+        self.kind_filter.addItem(tr("All edits"), "")
         self.kind_filter.addItem(tr("Flags"), "Flag")
         self.kind_filter.addItem(tr("Ranges"), "Range")
         self.kind_filter.addItem(tr("Corrections"), "Correction")
@@ -166,14 +167,18 @@ class ChangesPanel(QGroupBox):
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
         self.kind_filter.setMinimumContentsLength(6)
-        self.kind_filter.setAccessibleName(tr("Filter changes by kind"))
+        self.kind_filter.setAccessibleName(tr("Filter edits by kind"))
+        self.kind_filter.setToolTip(
+            tr("Filter session edits by flags, ranges, point corrections, or identity swaps")
+        )
         self.kind_filter.currentIndexChanged.connect(lambda _index: self._apply_search_filter())
         self.search_edit = QLineEdit(self)
         self.search_edit.setPlaceholderText(tr("Filter label or source…"))
         self.search_edit.setClearButtonEnabled(True)
         self.search_edit.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.search_edit.setMinimumWidth(50)
-        self.search_edit.setAccessibleName(tr("Filter changes by text"))
+        self.search_edit.setAccessibleName(tr("Filter edits by text"))
+        self.search_edit.setToolTip(tr("Filter session edits by label, source, or detail text"))
         self.search_edit.textChanged.connect(lambda _text: self._apply_search_filter())
         filter_row.addWidget(self.kind_filter)
         filter_row.addWidget(self.search_edit, 1)
@@ -198,7 +203,7 @@ class ChangesPanel(QGroupBox):
         )
         table.setColumnWidth(
             1,
-            max(metrics.horizontalAdvance(tr("Change")), metrics.horizontalAdvance(tr("Range")))
+            max(metrics.horizontalAdvance(tr("Edit")), metrics.horizontalAdvance(tr("Range")))
             + pad,
         )
         table.setColumnWidth(
@@ -208,9 +213,12 @@ class ChangesPanel(QGroupBox):
         )
         table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         table.setEditTriggers(QTableWidget.EditTrigger.DoubleClicked)
-        table.setAccessibleName(tr("Changes made in this session"))
+        table.setAccessibleName(tr("Edits made in this session"))
         table.setAccessibleDescription(
             tr("Flagged frames, labelled ranges, corrected points, and identity swaps")
+        )
+        table.setToolTip(
+            tr("Select a row to jump to that edit; double-click a flag or range detail to rename")
         )
         table.itemChanged.connect(self._on_item_changed)
         table.itemSelectionChanged.connect(self._on_selection_changed)
@@ -231,7 +239,9 @@ class ChangesPanel(QGroupBox):
         # command are never named independently. Set by the window once the
         # menu exists.
         self._export_button = ActionButton(self)
+        self._annotation_grid_button = ActionButton(self)
         buttons.addWidget(self._export_button)
+        buttons.addWidget(self._annotation_grid_button)
         buttons.addWidget(self._delete_button)
         return buttons
 
@@ -240,6 +250,10 @@ class ChangesPanel(QGroupBox):
     def set_export_action(self, action: QAction) -> None:
         """Adopt the File menu's own Export Changes action for the panel button."""
         self._export_button.set_action(action)
+
+    def set_annotation_grid_action(self, action: QAction) -> None:
+        """Adopt the File menu's own Export Annotation Grid action for the panel button."""
+        self._annotation_grid_button.set_action(action)
 
     def set_correction_resolver(self, resolver: Any) -> None:
         """Supply the callable that places a correction in time and on a camera.

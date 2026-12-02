@@ -20,6 +20,7 @@ from PySide6.QtWidgets import QWidget
 
 from avialsync.core.point_edits import PointKey
 from avialsync.core.pose import split_channel
+from avialsync.engine.blinker_render import draw_blinker_circles
 from avialsync.ui.i18n import tr
 from avialsync.ui.marker_overlay import (
     MarkerOverlayMixin,
@@ -129,6 +130,7 @@ class PaintCanvas(MarkerOverlayMixin):
         self._trails_visible = default_visible_for("tracking.trails")
         self._confidence_visible = default_visible_for("tracking.confidence")
         self._loupe_visible = default_visible_for("camera.loupe")
+        self._stimulus_blinker_visible = default_visible_for("camera.stimulus_blinker")
         self._init_point_editing()
         self._init_marker_overlay()
 
@@ -206,6 +208,31 @@ class PaintCanvas(MarkerOverlayMixin):
         """Show or hide the corner magnifier loupe during precision edits."""
         self._loupe_visible = bool(visible)
         self.update()
+
+    def set_stimulus_blinker_visible(self, visible: bool) -> None:
+        """Show or hide the top-left stimulus TTL blinker circle(s)."""
+        self._stimulus_blinker_visible = bool(visible)
+        self.update()
+
+    def _resolve_blinkers(self) -> list[tuple[int, int, int]]:
+        """Return active stimulus blinker colours at the current master instant."""
+        if self._blinker is None or not self._stimulus_blinker_visible:
+            return []
+        query_t = self._blinker_master_t if self._blinker_master_t is not None else self.t
+        return list(self._blinker(query_t))
+
+    def set_master_time(self, t_master: float) -> None:
+        """Track sub-frame master clock ticks and repaint when a TTL blinker flips state."""
+        self._blinker_master_t = float(t_master)
+        if self._blinker is None or not self._stimulus_blinker_visible:
+            if self._last_blinker_colors:
+                self._last_blinker_colors = ()
+                self.update()
+            return
+        now_colors = tuple(self._blinker(self._blinker_master_t))
+        if now_colors != self._last_blinker_colors:
+            self._last_blinker_colors = now_colors
+            self.update()
 
     def _video_scale(self) -> tuple[float, float, float] | None:
         """Return ``(scale, offset_x, offset_y)`` mapping video pixels to widget.
@@ -393,6 +420,8 @@ class PaintCanvas(MarkerOverlayMixin):
             self._epipolar(self.t) if self._epipolar is not None and self._epipolar_visible else []
         )
         loupe = self._loupe_visible and self._loupe_video_xy is not None
+        blinkers = self._resolve_blinkers()
+        self._last_blinker_colors = tuple(blinkers)
         if (
             not want_raw
             and not draw_custom
@@ -401,6 +430,7 @@ class PaintCanvas(MarkerOverlayMixin):
             and not props
             and not epipolar
             and not loupe
+            and not blinkers
         ):
             return
         geometry = self._video_scale()
@@ -420,6 +450,7 @@ class PaintCanvas(MarkerOverlayMixin):
                 wheel,
                 props,
                 epipolar,
+                blinkers,
                 scale,
                 offset_x,
                 offset_y,
@@ -440,12 +471,24 @@ class PaintCanvas(MarkerOverlayMixin):
         wheel: WheelDrawing | None,
         props: list[PropDrawing],
         epipolar: list[tuple[str, Any]],
+        blinkers: list[tuple[int, int, int]],
         scale: float,
         offset_x: float,
         offset_y: float,
     ) -> None:
         """Draw the registered video layers with an active painter."""
         bounds, base_chrome = self._label_area(scale, offset_x, offset_y)
+        blinker_top_left, blinker_diameter = self._blinker_placement(bounds)
+        if blinkers:
+            gap = max(4.0, round(blinker_diameter * 0.35))
+            total_w = len(blinkers) * blinker_diameter + max(0, len(blinkers) - 1) * gap
+            reserved = QRectF(
+                blinker_top_left.x() - 4.0,
+                blinker_top_left.y() - 4.0,
+                total_w + 8.0,
+                blinker_diameter + 8.0,
+            )
+            base_chrome = (*base_chrome, reserved)
         reproj_points = self._resolve_reprojection() if want_reproject else []
         ordered_tracks = (
             sorted(self.tracks, key=lambda track: track.is_ensemble) if want_raw else []
@@ -557,6 +600,8 @@ class PaintCanvas(MarkerOverlayMixin):
 
         if wheel is not None and (wheel.clicks or wheel.projections or wheel.prompt):
             draw_wheel_clicks(painter, wheel, scale, offset_x, offset_y, bounds, chrome)
+        if blinkers:
+            draw_blinker_circles(painter, blinkers, blinker_top_left, blinker_diameter)
         if self._loupe_visible and self._loupe_video_xy is not None:
             surface = getattr(self.parent(), "surface", None)
             image = getattr(surface, "_image", None) if surface is not None else None
@@ -571,6 +616,22 @@ class PaintCanvas(MarkerOverlayMixin):
                 offset_y,
                 chrome=chrome,
             )
+
+    def _blinker_placement(self, bounds: QRectF) -> tuple[QPointF, float]:
+        """Locate the stimulus blinker at the top-left of the picture below the camera name."""
+        diameter = min(max(min(bounds.width(), bounds.height()) * 0.055, 14.0), 26.0)
+        bx = bounds.left() + 10.0
+        by = bounds.top() + 10.0
+        parent = self.parent()
+        surface = getattr(parent, "surface", None)
+        snapshot_mode = surface is not None and not getattr(surface, "readout_shown", True)
+        if not snapshot_mode and isinstance(parent, QWidget):
+            lbl_name = getattr(parent, "lbl_name", None)
+            if isinstance(lbl_name, QWidget) and lbl_name.isVisible() and lbl_name.height() > 0:
+                corner = self.mapFrom(parent, lbl_name.geometry().bottomLeft())
+                bx = max(bounds.left() + 10.0, float(corner.x()) + 8.0)
+                by = max(bounds.top() + 8.0, float(corner.y()) + 6.0)
+        return QPointF(bx, by), diameter
 
     def _label_area(
         self, scale: float, offset_x: float, offset_y: float
@@ -778,6 +839,7 @@ class PaintCanvas(MarkerOverlayMixin):
             or self._custom
             or self._wheel is not None
             or (self._props is not None and self._props_visible)
+            or (self._blinker is not None and self._stimulus_blinker_visible)
             or (
                 self._reprojection is not None
                 and (self._reprojection_visible or self._reprojection_skeleton_visible)

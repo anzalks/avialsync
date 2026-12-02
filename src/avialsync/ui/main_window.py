@@ -65,6 +65,8 @@ from avialsync.ui import (
     prop_tracking_channels,
     recovery_worker,
     roi_linking,
+    stimulus_blinker,
+    theme,
     tracking_timing,
     video_levels,
     window_wiring,
@@ -265,6 +267,8 @@ class MainWindow(QMainWindow):
         self.reprojection_selection.observe(self._on_reprojection_selection_changed)
         self.prop_tracking_selection = PropTrackingSelectionStore()
         self.prop_tracking_selection.observe(self._on_reprojection_selection_changed)
+        self.stimulus_blinkers = stimulus_blinker.StimulusBlinkerStore()
+        self.stimulus_blinkers.observe(self._on_reprojection_selection_changed)
         apply_point_labels_default(self, repaint=False)
         self.point_edits = PointEditStore()
         self.point_edits.observe(self._on_point_edits_changed)
@@ -580,8 +584,8 @@ class MainWindow(QMainWindow):
         self._left_tabs.setAccessibleName(tr("Inspector"))
         self._left_tabs.addTab(self.sidebar, tr("Sources"), icon="sources")
         self._left_tabs.addTab(self.readout_panel, tr("Values"), icon="values")
-        self._left_tabs.addTab(self.message_panel, tr("Messages"), icon="messages")
-        self._left_tabs.addTab(self.changes_panel, tr("Changes"), icon="changes")
+        self._left_tabs.addTab(self.message_panel, tr("Log"), icon="log")
+        self._left_tabs.addTab(self.changes_panel, tr("Edits"), icon="edits")
         self._left_tabs.addTab(self.props_app.make_panel(self.wheel_tab), tr("Props"), icon="props")
         self.export_panel = ExportPanel(self)
         self._left_tabs.addTab(self.export_panel, tr("Exports"), icon="exports")
@@ -640,6 +644,7 @@ class MainWindow(QMainWindow):
         # window, so dialogs keep their own editing keys.
         app = QApplication.instance()
         if isinstance(app, QApplication):
+            theme.install_accent_tick_style(app)
             app.installEventFilter(self)
 
     def _init_menus_and_timers(self) -> None:
@@ -1177,6 +1182,7 @@ class MainWindow(QMainWindow):
         self._suspect_cache = None
         self.reprojection_selection.clear()
         self.prop_tracking_selection.clear()
+        self.stimulus_blinkers.clear()
         self.changes_panel.ethogram_bar.cancel_active_bouts()
         self.transport.reset_transport_state()
         self.plot_pane.set_view_mode("stacked")

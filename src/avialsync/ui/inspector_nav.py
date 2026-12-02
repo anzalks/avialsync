@@ -37,6 +37,17 @@ __all__ = ["INSPECTOR_PAGES", "InspectorNav"]
 #: index, so reordering or adding a page never restores the wrong one.
 INSPECTOR_PAGES = ("sources", "values", "messages", "changes", "props", "exports")
 
+_ICON_TOOLTIPS: dict[str, str] = {
+    "sources": "Sources — open recordings, toggle channels, and adjust timing offsets",
+    "values": "Values — inspect live signal readouts, camera frames, and A–B measurements",
+    "messages": "Log — browse recorded acquisition events and seek to their timestamps",
+    "log": "Log — browse recorded acquisition events and seek to their timestamps",
+    "changes": "Edits — use 1–9 behavior keys and review flags, segments, corrections, and swaps",
+    "edits": "Edits — use 1–9 behavior keys and review flags, segments, corrections, and swaps",
+    "props": "Props — configure physical props, wheels, ladders, and calibration geometry",
+    "exports": "Exports — export session edits, snapshots, clips, stimulus grids, and data slices",
+}
+
 
 class InspectorNav(QWidget):
     """A vertically scrolling page rail and the page it selects."""
@@ -87,7 +98,14 @@ class InspectorNav(QWidget):
 
     # ── QTabWidget-compatible surface ───────────────────────────────
 
-    def addTab(self, page: QWidget, label: str, icon: str | None = None) -> int:  # noqa: N802
+    def addTab(  # noqa: N802
+        self,
+        page: QWidget,
+        label: str,
+        icon: str | None = None,
+        *,
+        tooltip: str | None = None,
+    ) -> int:
         """Append *page* under *label*, shown with AvialSync glyph *icon*."""
         index = self._stack.addWidget(page)
         button = QToolButton(self._rail)
@@ -97,8 +115,10 @@ class InspectorNav(QWidget):
         button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
         button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         button.setAccessibleName(label)
-        button.setAccessibleDescription(tr("Show the {page} page").format(page=label))
-        button.setToolTip(label)
+        desc = tr("Show the {page} page").format(page=label)
+        button.setAccessibleDescription(desc)
+        default_tip = tr(_ICON_TOOLTIPS[icon]) if icon in _ICON_TOOLTIPS else desc
+        button.setToolTip(tooltip or default_tip)
         button.installEventFilter(self)
         if icon is not None:
             set_svg_icon(button, icon)
@@ -171,8 +191,10 @@ class InspectorNav(QWidget):
     def restore_page(self, settings: QSettings) -> None:
         """Show the saved page, reading an older ``inspector/tab`` index once."""
         page = settings.value("inspector/page", None)
-        if isinstance(page, str) and page in INSPECTOR_PAGES:
-            index = INSPECTOR_PAGES.index(page)
+        aliases = {"log": "messages", "edits": "changes"}
+        resolved = aliases.get(page, page) if isinstance(page, str) else None
+        if isinstance(resolved, str) and resolved in INSPECTOR_PAGES:
+            index = INSPECTOR_PAGES.index(resolved)
         else:
             raw = settings.value("inspector/tab", 0, type=int)
             index = raw if isinstance(raw, int) else 0

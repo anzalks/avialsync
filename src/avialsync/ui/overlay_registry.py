@@ -218,6 +218,16 @@ OVERLAY_LAYERS: tuple[OverlayLayer, ...] = (
         ),
     ),
     OverlayLayer(
+        overlay_id="camera.stimulus_blinker",
+        label="Stimulus blinker",
+        group="Camera chrome",
+        default_visible=True,
+        description=(
+            "Channel-coloured circle below the camera name that lights up while a "
+            "selected stimulus or TTL trace is high, on screen and in exports."
+        ),
+    ),
+    OverlayLayer(
         overlay_id="camera.loupe",
         label="Precision magnifier loupe",
         group="Camera chrome",

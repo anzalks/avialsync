@@ -8113,3 +8113,48 @@ columns alongside XYZ triplets (`BatchImportDialog` defaults `*_prop_3d.csv` to 
 `TrackingLoader` claims `*_prop_2d.csv` at `1.0` and `calibrate_overlay_timing` locks it to its camera's
 exact presentation times; `DropScanWorker` skips both suffixes during directory scans while leaving
 direct file opens/drops active in `LoaderRegistry`.
+
+## 2026-12-02 · D-257 · Inspector `Log`/`Edits` naming, shared accent checkmarks, unified Measure↔A–B pins, annotation grid export, and stimulus TTL blinker overlay
+
+**Context.** Ten day-to-day review rough edges surfaced together: (1) inspector `Messages` and `Changes`
+read ambiguously against acquisition logs and user-authored edits; (2) hiding or removing every plotted
+channel and restoring one left `PlotStackView`'s internal `QGraphicsGridLayout` compressed in a corner
+until a manual window resize; (3) Qt platform styles drew menu and checkbox ticks in low-contrast dark
+or white ink instead of the active accent colour; (4) plot `Set Measure A/B` and transport `A–B` loop
+markers kept separate state, while reverse-order (`t+` then `t-`) range/bout clicks were not normalized
+everywhere; (5) several toolbar, menu, plot, and transport controls lacked descriptive tooltips (and
+`Flag Frame` did not surface `Edits`'s `1`–`9` behaviour keys); (6) annotated flags/bouts had no visual
+comparison grid or aligned frame-snapshot export analogous to `Export Stimulus Grid…`; and (7) papers
+presenting optogenetic or sensory trials need an on-video stimulus blinker dot matched to the plotted
+TTL channel's colour that turns on as TTL rises, stays lit while high, turns off when TTL falls, and
+appears identically in snapshots and grid exports.
+
+**Decision.**
+- **Inspector naming:** the acquisition message page is named `Log` and the user-edits page is named
+  `Edits` across `InspectorNav`, panel headers, `Data Streams`, `View → Inspector`, `Preferences`, and
+  event-source labels, while the top-level menu bar keeps `Edit` so the two are never conflated; stored
+  QSettings keys (`"messages"`, `"changes"`) stay stable so existing user preferences survive.
+- **Plot relayout:** `PlotPane._relayout_rows` activates `ci.layout` and resizes `graphics_layout` /
+  `_pinned_layout` to the live `_plot_scroll.viewport()` width before `_link_x_axes`, which skips hidden
+  (`visible=False`) rows when picking `_master_plot`.
+- **Shared accent checkmarks:** `ui/tick_style.py` installs a palette-aware `QProxyStyle` over the active
+  application style (`load_saved_theme`), painting crisp checkmarks in `system_accent` — the same accent
+  role `ScrubBar` uses — across menus (`CE_MenuItem`), checkboxes (`PE_IndicatorCheckBox`), and item-view
+  check indicators (`PE_IndicatorItemViewItemCheck`) without application-level QSS.
+- **Unified Measure ↔ A–B & linear past-to-future spans:** `PlotInteractionController` draws Measure A/B
+  across every visible stacked row and `Grouped` / `Overlaid` / `Heatmap` band, syncs bidirectionally
+  with `Transport` A–B loop pins (including `Clear Loop`), and normalizes `min(t0, t1) .. max(t0, t1)` across
+  measure pins, `A–B` loop points, `1`–`9` ethogram bouts, `AnnotationStore.add_range` / `set_span`, and
+  `marker_rows()`.
+- **Annotation grid & frame PNG export:** `File → Export Annotation Grid…` (mirrored in `Edits` and
+  `Exports`, `ui/annotation_grid_export.py`) opens `StimulusGridDialog` pre-focused on annotations and
+  per-label event groups, adding an `Aligned frame images (.png)` mode (`AnnotatedFramesExportWorker`,
+  published via `_save_png`) alongside `.mp4` comparison grids and per-event trimmed clips.
+- **Registered stimulus TTL blinker (`camera.stimulus_blinker`):** registered in `ui/overlay_registry.py`
+  (rule 13, D-090) with undoable channel selection in `ui/stimulus_blinker.py::StimulusBlinkerStore`
+  (`SetStimulusBlinkersCommand`, persisted in `SessionState.stimulus_blinkers`, configurable threshold
+  and active-low inversion in `core/settings_schema.py` cached via `settings_revision()`). One shared
+  painter (`engine/blinker_render.py::draw_blinker_circles`) renders each active channel's exact
+  `trace_color` circle in the top-left corner below the camera name on live `VideoPane`s (`PaintCanvas`,
+  tracked at master time via `Player._update_timeline_views`), in `Export Snapshot` (`capture_video_tile`
+  and `_grid_cells`), and on camera tiles in `Export Stimulus Grid…` and `Export Annotation Grid…`.

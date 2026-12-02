@@ -20,6 +20,7 @@ import numpy as np
 
 from avialsync.core.errors import ExportError
 from avialsync.core.timeline import TimeMap
+from avialsync.engine.blinker_render import GridBlinker, open_blinker_readers
 from avialsync.engine.pyav_reader import PyAVReader
 from avialsync.engine.stimulus_grid_bands import GridBand, GridStream, read_band_traces
 from avialsync.engine.stimulus_grid_imaging import GridImaging, ImagingRow
@@ -50,6 +51,7 @@ logger = logging.getLogger(__name__)
 _OUTPUT_TICKS_PER_SECOND = 1_000_000
 __all__ = [
     "GridBand",
+    "GridBlinker",
     "GridImaging",
     "GridLabels",
     "GridLayout",
@@ -137,6 +139,7 @@ def export_stimulus_grid(
         background = _render_background(
             videos, events, layout, before, after, labels, bands, traces
         )
+        blinker_readers = open_blinker_readers(videos, stack)
 
         def frames() -> Iterator[tuple[np.ndarray, float]]:
             for output_time in _frame_schedule(readers, events, before, after, fps, playback_speed):
@@ -154,6 +157,7 @@ def export_stimulus_grid(
                     labels,
                     bands=bands,
                     background=background,
+                    blinker_readers=blinker_readers,
                 )
                 yield _image_to_rgb(image), output_time
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING
 
 import pyqtgraph as pg
@@ -213,6 +213,40 @@ def _add_channel_callout(
     return [(ch.plot_item, region), (ch.plot_item, badge)]
 
 
+def _add_mode_callout(
+    plot_item: pg.PlotItem,
+    span: tuple[float, float],
+    t_lo: float,
+    t_hi: float,
+    shade: QColor,
+    bg: QColor,
+    fg: QColor,
+    border_pen: object,
+    *,
+    show_badge: bool,
+) -> list[tuple[pg.PlotItem, object]]:
+    region = pg.LinearRegionItem(
+        values=list(span),
+        movable=False,
+        brush=pg.mkBrush(shade),
+        pen=pg.mkPen(None),
+    )
+    region.setZValue(-4)
+    plot_item.addItem(region, ignoreBounds=True)
+    items: list[tuple[pg.PlotItem, object]] = [(plot_item, region)]
+    if show_badge:
+        dt = t_hi - t_lo
+        hz_part = f" ({1.0 / dt:.2f} Hz)" if dt > 1e-6 else ""
+        badge = pg.TextItem(text=f"Δt {dt:.3f} s{hz_part}", color=fg, fill=bg, border=border_pen)
+        badge.setAnchor((0.5, 0.0))
+        y_lo, y_hi = plot_item.vb.viewRange()[1]
+        badge.setPos((span[0] + span[1]) * 0.5, y_hi - (y_hi - y_lo) * 0.06)
+        badge.setZValue(11)
+        plot_item.addItem(badge, ignoreBounds=True)
+        items.append((plot_item, badge))
+    return items
+
+
 def redraw_measure_callouts(
     channels: list[ChannelPlot],
     measure_a: float | None,
@@ -220,6 +254,8 @@ def redraw_measure_callouts(
     x_range: Callable[[float, float], tuple[float, float] | None],
     old_items: list[tuple[pg.PlotItem, object]],
     palette: QPalette,
+    *,
+    mode_plots: Sequence[pg.PlotItem] = (),
 ) -> list[tuple[pg.PlotItem, object]]:
     """Draw shaded span + ``Δt``/``Δy`` callout badges when both Measure A and B exist."""
     for plot_item, item in old_items:
@@ -237,7 +273,17 @@ def redraw_measure_callouts(
     shade.setAlpha(28)
     border_pen = pg.mkPen(accent, width=1)
     new_items: list[tuple[pg.PlotItem, object]] = []
+    has_visible = False
     for ch in channels:
-        if ch.visible and not getattr(ch, "culled", False):
+        if ch.visible:
+            has_visible = True
             new_items.extend(_add_channel_callout(ch, span, t_lo, t_hi, shade, bg, fg, border_pen))
+    if has_visible:
+        for idx, p_item in enumerate(mode_plots):
+            if p_item is not None:
+                new_items.extend(
+                    _add_mode_callout(
+                        p_item, span, t_lo, t_hi, shade, bg, fg, border_pen, show_badge=idx == 0
+                    )
+                )
     return new_items

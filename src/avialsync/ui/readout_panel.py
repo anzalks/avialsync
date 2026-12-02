@@ -86,6 +86,7 @@ class ReadoutPanel(QWidget):
         self._filter_edit.setPlaceholderText(tr("Filter signals…"))
         self._filter_edit.setClearButtonEnabled(True)
         self._filter_edit.setAccessibleName(tr("Filter displayed signal values"))
+        self._filter_edit.setToolTip(tr("Filter displayed channels and signal groups by name"))
         self._filter_edit.setVisible(False)
         self._filter_edit.textChanged.connect(self._apply_filter)
 

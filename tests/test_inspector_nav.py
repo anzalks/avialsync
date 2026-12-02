@@ -13,7 +13,7 @@ from avialsync.ui.controllers import session_controller
 from avialsync.ui.inspector_nav import InspectorNav
 from avialsync.ui.main_window import MainWindow
 
-PAGES = ("Sources", "Values", "Messages", "Changes", "Props", "Exports")
+PAGES = ("Sources", "Values", "Log", "Edits", "Props", "Exports")
 
 
 @pytest.fixture
@@ -103,7 +103,14 @@ def test_export_buttons_follow_the_live_file_actions(window: MainWindow) -> None
     file_menu = owner.menu()
     assert file_menu is not None
     menu_actions = {action.text(): action for action in file_menu.actions()}
-    for key in ("changes", "snapshot", "clip", "stimulus-grid", "data-slice"):
+    for key in (
+        "changes",
+        "annotation-grid",
+        "snapshot",
+        "clip",
+        "stimulus-grid",
+        "data-slice",
+    ):
         button = window.export_panel.button(key)
         action = button.action
         assert action is not None

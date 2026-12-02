@@ -236,6 +236,9 @@ class MutationTarget(Protocol):
     def set_prop_tracking_selection(self, selection: dict[str, Any]) -> None:
         """Apply per-prop 3D/2D tracking feature subsets, targets, and derived toggles."""
 
+    def set_stimulus_blinkers(self, channels: tuple[tuple[str, str], ...]) -> None:
+        """Apply the ``(source_id, channel)`` traces driving on-video stimulus blinkers."""
+
     def apply_sync(
         self, source_id: str, offset: float, drift_ms_per_hour: float, evidence: Any
     ) -> None:

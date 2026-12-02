@@ -200,10 +200,14 @@ class HelpController(QObject):
             "overlays/confidence_threshold",
             "overlays/trail_frames",
             "overlays/marker_radius",
+            "overlays/stimulus_blinker_threshold",
+            "overlays/stimulus_blinker_active_low",
         }:
             from avialsync.ui.pose_overlay_extras import invalidate_overlay_settings_cache
+            from avialsync.ui.stimulus_blinker import invalidate_blinker_settings_cache
 
             invalidate_overlay_settings_cache()
+            invalidate_blinker_settings_cache()
             self._window.video_grid.refresh_point_edits()
             self._window.tracking_3d_pane.canvas.update()
 

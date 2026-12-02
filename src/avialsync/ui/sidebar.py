@@ -47,7 +47,7 @@ from avialsync.ui.source_card import (
     show_value,
 )
 from avialsync.ui.source_properties import VideoPropertiesPanel
-from avialsync.ui.theme import follow_palette, separator_color, set_bold
+from avialsync.ui.theme import set_bold
 from avialsync.ui.time_format import format_rate
 from avialsync.ui.video_timing import human_file_size
 
@@ -326,14 +326,7 @@ class SensorInfoWidget(QFrame):
         self.tree.setIndentation(12)
         self.tree.setMinimumHeight(120)
         self.tree.setMaximumHeight(250)
-        follow_palette(
-            self.tree,
-            lambda palette: (
-                "QTreeWidget { border: 1px solid "
-                f"{separator_color(palette).name()}"
-                "; background: transparent; }"
-            ),
-        )
+        self.tree.setFrameShape(QFrame.Shape.StyledPanel)
         # Filter, above the tree. A seventy-channel source is a scrolling
         # column otherwise, and the spec targets 128.
         self._filter = QLineEdit()

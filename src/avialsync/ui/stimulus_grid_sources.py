@@ -19,6 +19,7 @@ from avialsync.core.pyramid import PyramidReader
 from avialsync.engine.export_worker import ReaderReference
 from avialsync.engine.stimulus_grid_imaging import GridImaging
 from avialsync.engine.stimulus_grid_layout import GridLabels, GridVideo
+from avialsync.ui import stimulus_blinker
 from avialsync.ui.cvd import palette_for_surface
 from avialsync.ui.i18n import tr
 from avialsync.ui.stimulus_grid_dialog import (
@@ -51,11 +52,20 @@ def camera_rows(window: MainWindow) -> list[PictureRowOption]:
     grid = window.video_grid
     shown = set(map(id, grid.visible_panes()))
     media = grid.media_path_for  # a proxy is what decodes
+    selected_blinkers = stimulus_blinker.grid_blinkers_for_window(window)
     rows = []
     for path, pane in zip(grid.pane_paths(), grid.panes, strict=False):
         size = pane.video_size
         aspect = size[0] / size[1] if size and size[1] else 16 / 9
-        video = GridVideo(Path(media(path)), Path(path).name, pane.time_map, pane.display_levels())
+        enabled = window.overlay_state.is_visible("camera.stimulus_blinker", path)
+        video = GridVideo(
+            Path(media(path)),
+            Path(path).name,
+            pane.time_map,
+            pane.display_levels(),
+            blinkers=selected_blinkers if enabled else (),
+            blinker_enabled=enabled,
+        )
         rows.append(PictureRowOption(path, video.label, video, aspect, id(pane) in shown))
     return rows
 
@@ -167,7 +177,7 @@ def event_sources(window: MainWindow) -> list[StimulusEventSourceOption]:
     if msg_times:
         found.append(
             StimulusEventSourceOption(
-                tr("Recorded Messages ({count})").format(count=len(msg_times)),
+                tr("Recorded Log ({count})").format(count=len(msg_times)),
                 msg_times,
             )
         )
@@ -181,21 +191,58 @@ def event_sources(window: MainWindow) -> list[StimulusEventSourceOption]:
                 if ch_times:
                     found.append(
                         StimulusEventSourceOption(
-                            tr("Messages — {channel} ({count})").format(
+                            tr("Log — {channel} ({count})").format(
                                 channel=ch_name, count=len(ch_times)
                             ),
                             ch_times,
                         )
                     )
-    marker_times = _sorted_unique_times(m.t_start for m in window.annotation_store.markers)
+    markers = window.annotation_store.markers
+    marker_times = _sorted_unique_times(m.t_start for m in markers)
     if marker_times:
+        durations = [
+            float(m.t_end - m.t_start)
+            for m in markers
+            if m.t_end is not None and m.t_end > m.t_start
+        ]
+        med_after = float(np.median(durations)) if durations else None
         found.append(
             StimulusEventSourceOption(
                 tr("Annotations / Flags ({count})").format(count=len(marker_times)),
                 marker_times,
+                default_after=med_after,
+                is_annotation=True,
             )
         )
+        by_label: dict[str, list[tuple[float, float | None]]] = {}
+        for m in markers:
+            clean_lbl = m.label.strip()
+            if clean_lbl:
+                by_label.setdefault(clean_lbl, []).append((m.t_start, m.t_end))
+        if by_label:
+            for lbl_name, spans in sorted(by_label.items()):
+                lbl_times = _sorted_unique_times(s[0] for s in spans)
+                if lbl_times:
+                    lbl_durs = [
+                        float(s[1] - s[0]) for s in spans if s[1] is not None and s[1] > s[0]
+                    ]
+                    found.append(
+                        StimulusEventSourceOption(
+                            tr("Annotation — {label} ({count})").format(
+                                label=lbl_name, count=len(lbl_times)
+                            ),
+                            lbl_times,
+                            default_after=float(np.median(lbl_durs)) if lbl_durs else None,
+                            is_annotation=True,
+                        )
+                    )
     return found
+
+
+def has_annotation_grid_inputs(window: MainWindow) -> bool:
+    """Whether the workspace has picture media plus at least one annotation or flag."""
+    has_media = bool(window.video_grid._paths or window.imaging_pane.source_paths())
+    return has_media and bool(window.annotation_store.markers)
 
 
 def has_stimulus_inputs(window: MainWindow) -> bool:
@@ -270,8 +317,20 @@ def remember(window: MainWindow, choices: RowChoices) -> None:
     window.session_runtime.stimulus_grid_rows = (window.session_runtime.generation, choices)
 
 
-def grid_labels() -> GridLabels:
+def grid_labels(*, annotation: bool = False) -> GridLabels:
     """Capture translated burn-in templates before the worker starts."""
+    if annotation:
+        return GridLabels(
+            title=tr("Annotation-aligned comparison"),
+            event=tr("Annotation {index}"),
+            no_footage=tr("No footage"),
+            ruler=tr("{before:.2f} s    Annotation    +{after:.2f} s"),
+            current=tr("Relative time: {time:+.3f} s"),
+            no_signal=tr("No signal samples in the selected windows"),
+            frame=tr("Frame {index}"),
+            no_imaging=tr("No imaging data"),
+            band=tr("{label} · mean of {count} events"),
+        )
     return GridLabels(
         title=tr("Stimulus-aligned comparison"),
         event=tr("Event {index}"),

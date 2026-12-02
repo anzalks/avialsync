@@ -50,10 +50,12 @@ class StimulusChannelOption:
 
 @dataclass(frozen=True)
 class StimulusEventSourceOption:
-    """Discrete session event times on the master clock (TTL, trials, messages, flags)."""
+    """Discrete session event times on the master clock (TTL, trials, log, flags)."""
 
     label: str
     times: tuple[float, ...]
+    default_after: float | None = None
+    is_annotation: bool = False
 
 
 class StimulusGridDialog(QDialog):
@@ -189,12 +191,13 @@ class StimulusGridDialog(QDialog):
         self.export_mode_combo.setAccessibleName(tr("Export format"))
         self.export_mode_combo.setAccessibleDescription(
             tr(
-                "Export one synchronized multi-event grid video "
-                "or individual trimmed clips per event"
+                "Export one synchronized multi-event grid video, individual trimmed clips, "
+                "or aligned frame images per event"
             )
         )
         self.export_mode_combo.addItem(tr("Comparison grid (.mp4)"), "grid")
         self.export_mode_combo.addItem(tr("Trimmed clips per event (folder)"), "clips")
+        self.export_mode_combo.addItem(tr("Annotated frame images (.png folder)"), "frames")
         self.before_spin = self._seconds_spin(0, 600, 0.5, tr("Time before stimulus"))
         self.after_spin = self._seconds_spin(0.001, 600, 1.5, tr("Time after stimulus"))
         self.fps_spin = QSpinBox(self)
@@ -332,11 +335,28 @@ class StimulusGridDialog(QDialog):
         return bool(self.polarity_combo.currentData())
 
     def export_mode(self) -> str:
-        """Return ``'grid'`` for a comparison movie or ``'clips'`` for per-event trimmed clips."""
+        """Return ``'grid'``, ``'clips'``, or ``'frames'``."""
         return str(self.export_mode_combo.currentData() or "grid")
 
+    def select_annotation_source(self) -> bool:
+        """Pre-select the first annotation/flag event source and adopt its segment duration."""
+        self.setWindowTitle(tr("Export Annotation Grid"))
+        for idx, src in enumerate(self._event_sources):
+            if src.is_annotation:
+                combo_idx = len(self._channels) + idx
+                if self.channel_combo.currentIndex() != combo_idx:
+                    self.channel_combo.setCurrentIndex(combo_idx)
+                else:
+                    self._apply_source_mode()
+                if src.default_after is not None and src.default_after > 0:
+                    self.after_spin.setValue(min(600.0, max(0.05, round(src.default_after, 3))))
+                return True
+        return False
+
     def _max_selectable_events(self) -> int:
-        return _MAX_DISPLAYED_EVENTS if self.export_mode() == "clips" else MAX_GRID_EVENTS
+        return (
+            _MAX_DISPLAYED_EVENTS if self.export_mode() in ("clips", "frames") else MAX_GRID_EVENTS
+        )
 
     def selected_events(self) -> tuple[float, ...]:
         """Return checked event times in chronological order."""
@@ -460,6 +480,8 @@ class StimulusGridDialog(QDialog):
         event_src = self.event_source_option()
         self._set_scanning(False)
         if event_src is not None:
+            if event_src.default_after is not None and event_src.default_after > 0:
+                self.after_spin.setValue(min(600.0, max(0.05, round(event_src.default_after, 3))))
             self.set_events(event_src.times)
 
     def _clear_events(self) -> None:
@@ -491,11 +513,15 @@ class StimulusGridDialog(QDialog):
 
     @Slot(int)
     def _export_mode_changed(self, _index: int) -> None:
-        grid_mode = self.export_mode() == "grid"
+        mode = self.export_mode()
+        grid_mode = mode == "grid"
+        frames_mode = mode == "frames"
         self.fps_spin.setEnabled(grid_mode)
         self.speed_combo.setEnabled(grid_mode)
         self.custom_speed_spin.setEnabled(grid_mode)
-        self.output_detail_combo.setEnabled(grid_mode)
+        self.output_detail_combo.setEnabled(grid_mode or frames_mode)
+        self.before_spin.setEnabled(not frames_mode)
+        self.after_spin.setEnabled(not frames_mode)
         limit = self._max_selectable_events()
         self.event_table.setAccessibleDescription(
             tr("Select up to {count} events to export").format(count=limit)
@@ -522,7 +548,8 @@ class StimulusGridDialog(QDialog):
         selected = self.selected_events()
         fits = True
         if self.rows_panel is not None:
-            if self.export_mode() == "clips":
+            mode = self.export_mode()
+            if mode == "clips":
                 has_cam = bool(self.rows_panel.camera_keys())
                 if not has_cam:
                     self.rows_panel.estimate.setText(
@@ -535,6 +562,19 @@ class StimulusGridDialog(QDialog):
                         )
                     )
                 fits = has_cam
+            elif mode == "frames":
+                has_pic = bool(self.rows_panel.picture_rows())
+                if not has_pic:
+                    self.rows_panel.estimate.setText(
+                        tr("Tick at least one camera or imaging row to export frame images.")
+                    )
+                else:
+                    self.rows_panel.estimate.setText(
+                        tr("Exporting {count} aligned frame image(s) (.png).").format(
+                            count=len(selected)
+                        )
+                    )
+                fits = has_pic
             else:
                 fits = self.rows_panel.update_estimate(len(selected), self.high_detail())
         self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(bool(selected) and fits)
@@ -589,6 +629,14 @@ class StimulusGridDialog(QDialog):
             return
         event_time = selected[0]
         start, end = event_time - self.before_spin.value(), event_time + self.after_spin.value()
+        if self.export_mode() == "frames":
+            self.event_details.setText(
+                tr(
+                    "First selected annotation/event: {time:.3f} s "
+                    "({count} frame snapshot(s) selected)."
+                ).format(time=event_time, count=len(selected))
+            )
+            return
         if self.export_mode() == "clips":
             self.event_details.setText(
                 tr(

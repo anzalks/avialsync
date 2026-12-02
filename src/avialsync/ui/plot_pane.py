@@ -3,7 +3,7 @@
 import logging
 import math
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from weakref import ref
@@ -118,6 +118,8 @@ class PlotPane(QWidget):
     measure_changed = Signal(float, float)
     # Emitted when measure points are cleared
     measure_cleared = Signal()
+    # Emitted whenever either measure pin changes (t_a | None, t_b | None) for A-B sync
+    measure_pins_changed = Signal(object, object)
     # Emitted when user picks "Add marker here" from the plot context menu
     annotate_at_requested = Signal(float)  # t in master-clock seconds
     # Emitted when a visible plot row is left-clicked at an absolute master time.
@@ -135,6 +137,8 @@ class PlotPane(QWidget):
     hover_time_changed = Signal(object)
     # ChannelKey | None as pointer moves between plot rows (used for 2P ROI linking).
     hovered_channel_changed = Signal(object)
+    # ChannelKey toggled via "Show Stimulus Blinker on Video" in the plot context menu.
+    blinker_toggle_requested = Signal(object)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -554,6 +558,7 @@ class PlotPane(QWidget):
             reveal=self.presentation != PlotPresentation.REVIEW,
             phase=phase,
         )
+        self._interactions.redraw_page_overlays()
 
     def load_channels(
         self,
@@ -964,16 +969,18 @@ class PlotPane(QWidget):
                 self.channels = [ch for ch in self.channels if id(ch) not in remove_ids]
                 self._index_cache = None
                 if any(self._master_plot == ch.plot_item for ch in to_remove):
-                    self._master_plot = self.channels[0].plot_item if self.channels else None
-                self._link_x_axes()
+                    self._master_plot = next(
+                        (c.plot_item for c in self.channels if c.visible), None
+                    )
                 self._relayout_rows()
+                self._link_x_axes()
             finally:
                 self._pinned_layout.setUpdatesEnabled(True)
                 if not self._pending_rows:
                     self.graphics_layout.setUpdatesEnabled(True)
         else:
-            self._link_x_axes()
             self._relayout_rows()
+            self._link_x_axes()
         self._refresh_mode_view()
 
         self.sources_changed.emit([ch.reader for ch in self.channels])
@@ -1062,11 +1069,11 @@ class PlotPane(QWidget):
             self.channels.remove(ch)
 
             if self._master_plot == ch.plot_item:
-                self._master_plot = self.channels[0].plot_item if self.channels else None
+                self._master_plot = next((c.plot_item for c in self.channels if c.visible), None)
         self._index_cache = None
 
-        self._link_x_axes()
         self._relayout_rows()
+        self._link_x_axes()
         self._refresh_mode_view()
 
         self.sources_changed.emit([ch.reader for ch in self.channels])
@@ -1404,33 +1411,22 @@ class PlotPane(QWidget):
 
     def set_channel_visible(self, channel: ChannelKey | str, visible: bool) -> None:
         """Show or hide the plot row(s) identified by *channel*."""
-        need_relink = False
-        for ch in self._matching(channel):
+        matched = self._matching(channel)
+        if not matched:
+            return
+        for ch in matched:
             ch.visible = visible
+            if not visible:
+                ch.plot_item.setXLink(None)
             apply_channel_visibility(ch)
-            if not visible and ch.plot_item == self._master_plot:
-                need_relink = True
-            elif visible and self._master_plot is None:
-                need_relink = True
-            elif (
-                visible
-                and self._master_plot is not None
-                and ch.plot_item != self._master_plot
-                and ch.plot_item.vb.linkedView(0) is not self._master_plot.vb
-            ):
-                ch.plot_item.layout.activate()
-                if self.window_duration > 0:
-                    ch.plot_item.setXRange(0.0, self.window_duration, padding=0)
-                ch.plot_item.setXLink(self._master_plot)
-        if need_relink:
-            self._link_x_axes()
+        self._relayout_rows()
+        self._link_x_axes()
         if visible and self.sweep_start is not None:
             # The shown row's page comes from the worker like any other.
             self.update_plots()
         else:
             self._refresh_mode_view()
         self._redraw_sweep_overlays()
-        self._relayout_rows()
         self._emit_visible_sources()
 
     def set_channels_visible(
@@ -1457,32 +1453,18 @@ class PlotPane(QWidget):
         if not to_apply:
             return
         if len(to_apply) <= 8:
-            need_relink = False
             for ch, visible in to_apply:
                 ch.visible = visible
+                if not visible:
+                    ch.plot_item.setXLink(None)
                 apply_channel_visibility(ch)
-                if not visible and ch.plot_item == self._master_plot:
-                    need_relink = True
-                elif visible and self._master_plot is None:
-                    need_relink = True
-                elif (
-                    visible
-                    and self._master_plot is not None
-                    and ch.plot_item != self._master_plot
-                    and ch.plot_item.vb.linkedView(0) is not self._master_plot.vb
-                ):
-                    ch.plot_item.layout.activate()
-                    if self.window_duration > 0:
-                        ch.plot_item.setXRange(0.0, self.window_duration, padding=0)
-                    ch.plot_item.setXLink(self._master_plot)
-            if need_relink:
-                self._link_x_axes()
+            self._relayout_rows()
+            self._link_x_axes()
             if any_shown and self.sweep_start is not None:
                 self.update_plots()
             else:
                 self._refresh_mode_view()
             self._redraw_sweep_overlays()
-            self._relayout_rows()
             self._emit_visible_sources()
             return
         self.graphics_layout.setUpdatesEnabled(False)
@@ -1494,11 +1476,6 @@ class PlotPane(QWidget):
                     ch.plot_item.setXLink(None)
                 apply_channel_visibility(ch)
             self._relayout_rows()
-            self.graphics_layout.resizeEvent(None)
-            self.graphics_layout.ci.layout.activate()
-            if self._pinned_layout.isVisible():
-                self._pinned_layout.resizeEvent(None)
-                self._pinned_layout.ci.layout.activate()
             self._cull_timer.stop()
             self._cull_offscreen_rows()
             self._link_x_axes()
@@ -1727,9 +1704,11 @@ class PlotPane(QWidget):
     def _link_x_axes(self) -> None:
         self._master_plot = next(
             (ch.plot_item for ch in self.channels if ch.visible),
-            self.channels[0].plot_item if self.channels else None,
+            None,
         )
         if self._master_plot is None:
+            for ch in self.channels:
+                ch.plot_item.setXLink(None)
             return
         self._master_plot.layout.activate()
         if self.window_duration > 0:
@@ -1755,8 +1734,18 @@ class PlotPane(QWidget):
         source removed, a row removed, a row hidden -- and both the shared axis
         and the stack height are wrong until it is re-read. Keeping them behind
         one call is what stops the next such place from remembering only one.
+
+        When every row was hidden or removed, ``ci`` collapsed inside the
+        scroll area while the ``GraphicsView`` kept the viewport's size, so no
+        ``QResizeEvent`` arrives when rows come back; pushing ``resizeEvent``
+        and ``activate`` here restores full viewport width and height at once.
         """
         self._apply_stack_height()
+        self.graphics_layout.resizeEvent(None)
+        self.graphics_layout.ci.layout.activate()
+        if self._pinned_layout.isVisible():
+            self._pinned_layout.resizeEvent(None)
+            self._pinned_layout.ci.layout.activate()
         self._update_axis_visibility()
         self._cull_timer.start()
 
@@ -2021,6 +2010,10 @@ class PlotPane(QWidget):
         """Register shared QActions, including the View menu's Reset Zoom action."""
         self._interactions.set_context_actions(actions)
 
+    def set_blinker_predicate(self, predicate: Callable[[ChannelKey], bool] | None) -> None:
+        """Register a predicate checking whether a channel drives a video stimulus blinker."""
+        self._interactions.set_blinker_predicate(predicate)
+
     def set_measure_a(self, t: float) -> None:
         """Place measure pin A at time *t* on all channels."""
         self._interactions.set_measure_a(t)
@@ -2032,6 +2025,16 @@ class PlotPane(QWidget):
     def clear_measure(self) -> None:
         """Remove both measure pins."""
         self._interactions.clear_measure()
+
+    def set_measure_pins(
+        self,
+        t_a: float | None,
+        t_b: float | None,
+        *,
+        emit_pins: bool = True,
+    ) -> None:
+        """Synchronize Measure A/B pins without re-entrancy loops."""
+        self._interactions.set_measure_pins(t_a, t_b, emit_pins=emit_pins)
 
     def set_segment_boundaries(self, times: list[float]) -> None:
         """Draw a dashed line on every row where one trial ends and the next begins."""

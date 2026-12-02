@@ -218,6 +218,8 @@ class SessionState:
     reprojection_markers: dict[str, list[str]] = dataclasses.field(default_factory=dict)
     #: Per-prop tracking feature subsets, targets, and derived-channel toggles.
     prop_tracking: dict[str, dict[str, Any]] = dataclasses.field(default_factory=dict)
+    #: Plotted channels whose TTL highs light a colour-matched blinker circle on video.
+    stimulus_blinkers: list[dict[str, str]] = dataclasses.field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialise to a JSON-compatible dict (always writes version 15)."""
@@ -257,6 +259,7 @@ class SessionState:
                 for video, names in self.reprojection_markers.items()
             },
             "prop_tracking": {str(name): dict(cfg) for name, cfg in self.prop_tracking.items()},
+            "stimulus_blinkers": [dict(item) for item in self.stimulus_blinkers],
         }
 
     def exact_pairs(self) -> list[tuple[NDArray[np.float64], NDArray[np.float64]]]:
@@ -283,11 +286,8 @@ class SessionState:
         mode = (
             str(raw_mode) if raw_mode in ("stacked", "grouped", "overlay", "heatmap") else "stacked"
         )
-        pinned = [
-            {"source_id": str(item.get("source_id", "")), "channel": str(item["channel"])}
-            for item in (data.get("pinned_channels") or [])
-            if isinstance(item, dict) and item.get("channel")
-        ]
+        pinned = _parse_channel_refs(data.get("pinned_channels"))
+        blinkers = _parse_channel_refs(data.get("stimulus_blinkers"))
         return cls(
             videos=parse_video_entries(data, VideoEntry),
             imaging=parse_imaging_entries(data, ImagingEntry),
@@ -310,6 +310,7 @@ class SessionState:
             pinned_channels=pinned,
             reprojection_markers=_parse_reprojection_markers(data.get("reprojection_markers")),
             prop_tracking=_parse_prop_tracking(data.get("prop_tracking")),
+            stimulus_blinkers=blinkers,
         )
 
     def save(self, path: Path) -> None:
@@ -330,6 +331,16 @@ class SessionState:
             state.sync_provenance[index].exact_master = prepared.master
             state.sync_provenance[index].exact_source = prepared.source
         return state
+
+
+def _parse_channel_refs(raw: object) -> list[dict[str, str]]:
+    if not isinstance(raw, list):
+        return []
+    return [
+        {"source_id": str(item.get("source_id", "")), "channel": str(item["channel"])}
+        for item in raw
+        if isinstance(item, dict) and item.get("channel")
+    ]
 
 
 def _parse_reprojection_markers(raw: object) -> dict[str, list[str]]:

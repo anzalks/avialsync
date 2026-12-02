@@ -372,6 +372,7 @@ def _run_stimulus_dialog_worker(
 
 def export_stimulus_grid(window: MainWindow) -> None:
     """Choose sensor or TTL events and export an aligned comparison grid or per-event clips."""
+    from avialsync.ui import annotation_grid_export
     from avialsync.ui import stimulus_grid_sources as sources
 
     dialog, rows = sources.build_stimulus_dialog(window)
@@ -380,56 +381,7 @@ def export_stimulus_grid(window: MainWindow) -> None:
     dialog.request_preview()
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return
-    sources.remember(window, rows.choices())
-    events = dialog.selected_events()
-    if not events:
-        return
-    before, after = dialog.before_spin.value(), dialog.after_spin.value()
-    if dialog.export_mode() == "clips":
-        out_dir = choose_folder(window, "clip", tr("Export Event Video Clips"), Path.home())
-        if out_dir:
-            clips = sources.event_clips(
-                window,
-                rows.camera_keys(),
-                events,
-                before,
-                after,
-                out_dir,
-                forbidden=loaded_sources(window),
-            )
-            if clips:
-                start_video_clip_export(window, clips)
-        return
-    videos = tuple(rows.picture_rows())
-    if not videos:
-        return
-    destination = choose_file(
-        window,
-        "stimulus-grid",
-        tr("Export Stimulus Grid"),
-        Path("stimulus_grid.mp4"),
-        tr("MP4 Video (*.mp4)"),
-    )
-    if not destination:
-        return
-    channel = dialog.channel_option()
-    bands = rows.bands(
-        channel.reference if channel is not None else None,
-        dialog.threshold_spin.value() if channel is not None else None,
-    )
-    start_stimulus_grid_export(
-        window,
-        videos,
-        events,
-        before,
-        after,
-        dialog.fps_spin.value(),
-        _mp4_output_path(str(destination)),
-        sources.grid_labels(),
-        bands=tuple(bands),
-        playback_speed=dialog.playback_speed(),
-        high_detail=dialog.high_detail(),
-    )
+    annotation_grid_export.run_selected_grid_export(window, dialog, rows)
 
 
 def start_stimulus_grid_export(

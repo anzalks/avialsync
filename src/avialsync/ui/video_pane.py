@@ -1082,6 +1082,12 @@ class VideoPane(VideoTimingMixin, QWidget):
         """Draw projected epipolar guide lines in this camera."""
         self.paint_canvas.set_epipolar_source(source)
 
+    def set_blinker_source(
+        self, source: Callable[[float], list[tuple[int, int, int]]] | None
+    ) -> None:
+        """Draw channel-coloured stimulus TTL blinker circles in this camera."""
+        self.paint_canvas.set_blinker_source(source)
+
     def set_marker_place_mode(self, enabled: bool) -> None:
         """Take the next left click as a new 3D marker's position in this camera."""
         self.paint_canvas.set_place_mode(enabled)
@@ -1199,6 +1205,9 @@ class VideoPane(VideoTimingMixin, QWidget):
         )
         self.paint_canvas.set_props_visible(visibility.get("tracking.props", True))
         self.paint_canvas.set_loupe_visible(visibility.get("camera.loupe", True))
+        self.paint_canvas.set_stimulus_blinker_visible(
+            visibility.get("camera.stimulus_blinker", True)
+        )
 
         self.lbl_osd.setVisible(visibility.get("camera.osd", True))
         # Through set_label so an empty name stays hidden either way: a pane

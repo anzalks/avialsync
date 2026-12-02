@@ -35,6 +35,7 @@ ContextAction = Literal[
     "auto_y",
     "hold_y",
     "pin",
+    "toggle_blinker",
     "export",
     "hide",
 ]
@@ -157,6 +158,8 @@ def show_context_menu(
     channel: ChannelPlot,
     master_at: Callable[[float], float],
     extra_actions: Iterable[QAction],
+    *,
+    is_blinker_selected: bool = False,
 ) -> ContextChoice | None:
     """Show plot actions for one row and return the selected semantic action.
 
@@ -182,6 +185,15 @@ def show_context_menu(
         else tr("Pin {name} to top").format(name=channel.name)
     )
     pin = menu.addAction(pin_label)
+    blinker = menu.addAction(tr("Show Stimulus Blinker on Video"))
+    blinker.setCheckable(True)
+    blinker.setChecked(is_blinker_selected)
+    blinker.setToolTip(
+        tr(
+            "Blink a circle in {name}'s trace colour at the top-left of videos "
+            "and exports while this signal is high"
+        ).format(name=channel.name)
+    )
     extras = tuple(extra_actions)
     if extras:
         menu.addSeparator()
@@ -201,6 +213,7 @@ def show_context_menu(
         auto_y: "auto_y",
         hold_y: "hold_y",
         pin: "pin",
+        blinker: "toggle_blinker",
         export: "export",
         hide: "hide",
     }
@@ -267,6 +280,8 @@ def redraw_measure_lines(
                 channel.plot_item.removeItem(line)
             except RuntimeError:
                 logger.debug("Plot item was already deleted", exc_info=True)
+    if measure_a is not None and measure_b is not None and measure_a > measure_b:
+        measure_a, measure_b = measure_b, measure_a
     xa = display_x(measure_a) if measure_a is not None else None
     xb = display_x(measure_b) if measure_b is not None else None
     if xa is None and xb is None:
@@ -276,7 +291,7 @@ def redraw_measure_lines(
     new_a: list[pg.InfiniteLine] = []
     new_b: list[pg.InfiniteLine] = []
     for channel in channels:
-        if not channel.visible or getattr(channel, "culled", False):
+        if not channel.visible:
             continue
         for x, pen, destination in ((xa, pen_a, new_a), (xb, pen_b, new_b)):
             if x is None:
@@ -284,7 +299,7 @@ def redraw_measure_lines(
             line = pg.InfiniteLine(pos=x, angle=90, movable=False, pen=pen)
             line.setZValue(5)
             line._owner_plot_item = channel.plot_item  # type: ignore[attr-defined]
-            channel.plot_item.addItem(line)
+            channel.plot_item.addItem(line, ignoreBounds=True)
             destination.append(line)
     return new_a, new_b
 

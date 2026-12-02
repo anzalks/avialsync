@@ -11,6 +11,7 @@ from PySide6.QtCore import QRect
 
 from avialsync.core.errors import ExportError
 from avialsync.core.timeline import TimeMap
+from avialsync.engine.blinker_render import GridBlinker
 from avialsync.engine.display_pipeline import DisplayLevels
 from avialsync.engine.stimulus_grid_bands import GridBand, GridStream, stack_height
 from avialsync.engine.stimulus_grid_imaging import GridImaging
@@ -34,12 +35,14 @@ _GAP = 1
 
 @dataclass(frozen=True)
 class GridVideo:
-    """A video and detached snapshots of its timing and display settings."""
+    """A video and detached snapshots of its timing, display, and blinker settings."""
 
     path: Path
     label: str
     time_map: TimeMap = field(default_factory=TimeMap)
     display_levels: DisplayLevels = field(default_factory=DisplayLevels)
+    blinkers: tuple[GridBlinker, ...] = ()
+    blinker_enabled: bool = True
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "time_map", self.time_map.copy())
