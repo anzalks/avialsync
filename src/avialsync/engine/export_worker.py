@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -211,12 +212,14 @@ class RegionStatsWorker(QObject):
         """Calculate region statistics and tag the result with its request id."""
         try:
             stats: list[dict[str, float | str]] = []
-            for reference in self._readers:
+            for idx, reference in enumerate(self._readers):
                 reader = reference.open()
                 try:
                     stats.extend(compute_region_stats([reader], self._t0, self._t1))
                 finally:
                     _close_reader(reader)
+                if idx % 8 == 7:
+                    time.sleep(0)
             self.finished.emit(self._request_id, stats)
         except (AvialSyncError, OSError, RuntimeError, ValueError) as error:
             self.error.emit(self._request_id, str(error))

@@ -13,7 +13,7 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QThread
+from PySide6.QtCore import QThread, QTimer
 from PySide6.QtWidgets import QDialog
 
 from avialsync.core.errors import ExportError
@@ -48,31 +48,73 @@ def reader_references(window: MainWindow) -> list[ReaderReference]:
 # ── A/B region statistics ────────────────────────────────────────────
 
 
-def start_region_stats(window: MainWindow, t0: float, t1: float) -> None:
-    """Calculate A/B statistics in a dedicated worker thread.
+#: Pin drags and transport/plot A–B mirroring deliver several edits per
+#: gesture; only the last one is measured, after the gesture settles.
+_REGION_STATS_COALESCE_MS = 45
 
-    Registered like every other job even though it reports into the readout
-    rather than to the user: registration is what gives it an owner, a stall
-    watchdog, and an orderly abandonment at shutdown.  Superseded requests are
-    filtered by id on arrival, so several may legitimately be in flight.
-    """
-    if t0 >= t1:
+
+class _RegionStatsTimer(QTimer):
+    """Single-shot window-owned timer carrying the newest pending A/B request."""
+
+    def __init__(self, window: MainWindow) -> None:
+        super().__init__(window)
+        self.setObjectName("region_stats_coalesce")
+        self.setSingleShot(True)
+        self.setInterval(_REGION_STATS_COALESCE_MS)
+        self.pending: tuple[int, float, float] | None = None
+
+
+def _region_stats_timer(window: MainWindow) -> _RegionStatsTimer:
+    timer = window.findChild(_RegionStatsTimer, "region_stats_coalesce")
+    if timer is None:
+        timer = _RegionStatsTimer(window)
+        timer.timeout.connect(lambda: _launch_region_stats(window, timer))
+    return timer
+
+
+def _launch_region_stats(window: MainWindow, timer: _RegionStatsTimer) -> None:
+    """Start one worker for the newest request, over the rows Values can show."""
+    pending, timer.pending = timer.pending, None
+    if pending is None:
+        return
+    request_id, t0, t1 = pending
+    from avialsync.engine.export_worker import RegionStatsWorker
+    from avialsync.ui.readout_panel import _MAX_WIDGET_ROWS
+
+    # Values mounts at most _MAX_WIDGET_ROWS stats rows, from visible channels.
+    # Reading every hidden ROI as well only contends with the UI thread.
+    shown = [ch.reader for ch in window.plot_pane.channels if ch.visible][:_MAX_WIDGET_ROWS]
+    if not shown:
         window.readout_panel.clear_region_stats()
         return
+    refs = [ReaderReference.from_reader(reader) for reader in shown]
+    worker = RegionStatsWorker(request_id, refs, t0, t1)
 
-    from avialsync.engine.export_worker import RegionStatsWorker
-
-    window._region_stats_request += 1
-    request_id = window._region_stats_request
-    worker = RegionStatsWorker(request_id, window._reader_references(), t0, t1)
-
-    def _wire(thread: QThread) -> None:
+    def _wire(_thread: QThread) -> None:
         worker.finished.connect(window._on_region_stats_finished)
         worker.error.connect(window._on_region_stats_error)
 
     window._run_job(
         worker, label=tr("Measuring the A/B region"), configure=_wire, announce_after_s=0.5
     )
+
+
+def start_region_stats(window: MainWindow, t0: float, t1: float) -> None:
+    """Calculate A/B statistics in a registered worker once the edit settles.
+
+    Registered like every other job even though it reports into the readout:
+    registration gives it an owner, a stall watchdog, and orderly abandonment
+    at shutdown. Superseded requests are filtered by id on arrival.
+    """
+    timer = _region_stats_timer(window)
+    window._region_stats_request += 1
+    if t0 >= t1:
+        timer.stop()
+        timer.pending = None
+        window.readout_panel.clear_region_stats()
+        return
+    timer.pending = (window._region_stats_request, t0, t1)
+    timer.start()
 
 
 def on_region_stats_finished(window: MainWindow, request_id: int, stats: object) -> None:
