@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
+import time
 import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -26,9 +27,12 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from shiboken6 import isValid
 
 from avialsync.core.errors import SourceOpenError
 from avialsync.engine.transcode import TranscodeCancelled, encode_video
+from avialsync.ui.demo_splash import DemoSplashDialog, show_demo_splash
+from avialsync.ui.demo_splash_layout import can_capture_demo_splash, demo_workspace_ready
 from avialsync.ui.i18n import tr
 
 if TYPE_CHECKING:
@@ -483,6 +487,11 @@ logger = logging.getLogger(__name__)
 #: Detached demo threads that exceeded close timeout so ~QThread never aborts.
 _ABANDONED_DEMO: list[tuple[QThread, QObject]] = []
 
+#: Bounded wait for decoded demo frames and initial plot pages before snapshot.
+_SPLASH_READY_DEADLINE_S = 12.0
+_SPLASH_POLL_INTERVAL_MS = 50
+_SPLASH_SETTLE_MS = 75
+
 
 class DemoProgressDialog(QDialog):
     """Show demo generation progress and an inspectable activity log."""
@@ -566,11 +575,20 @@ class DemoGenerationWorker(QObject):
 class DemoLaunch(QObject):
     """Coordinate visible demo preparation with a worker thread."""
 
-    def __init__(self, window: MainWindow) -> None:
+    def __init__(self, window: MainWindow, *, show_splash: bool = True) -> None:
         super().__init__(window)
         self._window = window
+        self._show_splash = show_splash
         self._cancelled = False
         self._shutting_down = False
+        self._splash_dialog: DemoSplashDialog | None = None
+        self._ready_started = 0.0
+        self._ready_timer = QTimer(self)
+        self._ready_timer.setInterval(_SPLASH_POLL_INTERVAL_MS)
+        self._ready_timer.timeout.connect(self._poll_splash_ready)
+        reset_action = getattr(window, "_act_reset_session", None)
+        if isinstance(reset_action, QObject) and hasattr(reset_action, "triggered"):
+            reset_action.triggered.connect(self._close_splash)
         self._dialog = DemoProgressDialog(window)
         self._thread = QThread(self)
         self._worker = DemoGenerationWorker()
@@ -609,6 +627,7 @@ class DemoLaunch(QObject):
     def shutdown(self, timeout_ms: int = 2000) -> None:
         """Stop demo preparation on window close without blocking teardown."""
         self._shutting_down = True
+        self._close_splash()
         self._dialog.close_from_owner()
         if not self._thread.isRunning():
             return
@@ -639,7 +658,48 @@ class DemoLaunch(QObject):
         if self._cancelled or self._shutting_down:
             return
         if isinstance(data, DemoData):
-            QTimer.singleShot(0, self._window, lambda: load_demo(self._window, data))
+            QTimer.singleShot(0, self._window, lambda: self._begin_demo_load(data))
+
+    def _begin_demo_load(self, data: DemoData) -> None:
+        """Enqueue demo media/signals and arm the workspace-guide readiness poll."""
+        if self._cancelled or self._shutting_down:
+            return
+        load_demo(self._window, data)
+        if self._show_splash and can_capture_demo_splash(self._window):
+            self._ready_started = time.perf_counter()
+            self._ready_timer.start()
+
+    @Slot()
+    def _poll_splash_ready(self) -> None:
+        """Wait without blocking until demo cameras and plots render on screen."""
+        if self._cancelled or self._shutting_down:
+            self._ready_timer.stop()
+            return
+        ready = demo_workspace_ready(self._window, DEMO_VIDEO_COUNT, DEMO_CHANNEL_COUNT)
+        timed_out = (time.perf_counter() - self._ready_started) >= _SPLASH_READY_DEADLINE_S
+        if ready or timed_out:
+            self._ready_timer.stop()
+            QTimer.singleShot(_SPLASH_SETTLE_MS, self, self._present_splash)
+
+    @Slot()
+    def _present_splash(self) -> None:
+        """Capture the populated demo window and show the Demo Mode guide popup."""
+        if self._cancelled or self._shutting_down or not isValid(self._window):
+            return
+        self._close_splash()
+        notifications = getattr(self._window, "notifications", None)
+        if notifications is not None and not getattr(notifications, "is_sticky", False):
+            notifications.clear()
+        self._splash_dialog = show_demo_splash(self._window)
+
+    @Slot()
+    def _close_splash(self) -> None:
+        """Stop any pending readiness poll and close an open Demo Mode guide popup."""
+        self._ready_timer.stop()
+        if self._splash_dialog is not None and isValid(self._splash_dialog):
+            self._splash_dialog.close()
+            self._splash_dialog.deleteLater()
+        self._splash_dialog = None
 
     @Slot(str)
     def _on_failed(self, message: str) -> None:

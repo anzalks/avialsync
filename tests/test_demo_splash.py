@@ -1,0 +1,356 @@
+"""Tests for the non-modal Demo Mode workspace guide popup."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from PySide6.QtCore import QEvent, QRectF, Qt
+from PySide6.QtGui import QImage, QMouseEvent, QPixmap
+from PySide6.QtWidgets import QAbstractButton, QApplication
+from shiboken6 import isValid
+
+from avialsync import demo
+from avialsync.ui import demo_splash, theme
+from avialsync.ui.about import project_urls
+from avialsync.ui.accessibility import unnamed_widgets
+from avialsync.ui.demo_splash import DemoSplashDialog, documentation_url, show_demo_splash
+from avialsync.ui.demo_splash_layout import (
+    DemoRegion,
+    capture_demo_regions,
+    plan_demo_canvas,
+)
+from avialsync.ui.design_tokens import ControlRole, role_of
+from avialsync.ui.i18n import untranslated_calls
+from avialsync.ui.main_window import MainWindow
+
+
+@pytest.fixture
+def window(qapp: QApplication, qtbot) -> MainWindow:
+    win = MainWindow()
+    qtbot.addWidget(win)
+    win.resize(1280, 820)
+    win.show()
+    qtbot.waitExposed(win)
+    qtbot.waitUntil(lambda: not win._job_manager.jobs(), timeout=5000)
+    yield win
+    if isValid(win):
+        win.close()
+        qapp.processEvents()
+
+
+def _sample_regions() -> tuple[DemoRegion, ...]:
+    return (
+        DemoRegion(
+            "side_menu",
+            "top",
+            "Side Menu",
+            "Inspector rail and cards.",
+            (0.01, 0.01, 0.21, 0.95),
+            0.50,
+        ),
+        DemoRegion(
+            "video_pane",
+            "top",
+            "Video Panes",
+            "Synchronized cameras.",
+            (0.22, 0.01, 0.73, 0.29),
+            0.50,
+        ),
+        DemoRegion(
+            "pose_3d", "top", "3D Pose View", "3D skeleton view.", (0.74, 0.01, 0.99, 0.33), 0.50
+        ),
+        DemoRegion(
+            "marks_tools",
+            "left",
+            "Marks & Video Tools",
+            "Flag Frame and tools.",
+            (0.22, 0.30, 0.73, 0.34),
+            0.50,
+        ),
+        DemoRegion(
+            "plotting_area",
+            "right",
+            "Plotting Area",
+            "Pyramid traces.",
+            (0.30, 0.35, 0.99, 0.75),
+            0.42,
+        ),
+        DemoRegion(
+            "scales",
+            "left",
+            "Channel Scales",
+            "Y-axis units and scales.",
+            (0.22, 0.35, 0.29, 0.75),
+            0.55,
+        ),
+        DemoRegion(
+            "span_modes",
+            "right",
+            "Time Span & Modes",
+            "Shared X span and modes.",
+            (0.22, 0.76, 0.99, 0.81),
+            0.50,
+        ),
+        DemoRegion(
+            "data_streams",
+            "right",
+            "Data Streams & Marks",
+            "Coverage and gaps.",
+            (0.22, 0.82, 0.99, 0.89),
+            0.50,
+        ),
+        DemoRegion(
+            "scrubber",
+            "bottom",
+            "Timeline Scrubber",
+            "Master scrubber and Play.",
+            (0.22, 0.90, 0.99, 0.96),
+            0.55,
+        ),
+    )
+
+
+def test_normal_window_launch_never_opens_demo_splash(window: MainWindow) -> None:
+    """Only opening the demo may present the Demo Mode popup."""
+    assert window.findChildren(DemoSplashDialog) == []
+
+
+@pytest.mark.parametrize("canvas_size", [(1140.0, 740.0), (760.0, 500.0)])
+def test_canvas_plan_keeps_cards_separate_and_arrows_anchored(
+    canvas_size: tuple[float, float],
+) -> None:
+    """Cards never overlap the screenshot or each other, and arrows stay monotonic."""
+    regions = _sample_regions()
+    canvas = QRectF(0.0, 0.0, canvas_size[0], canvas_size[1])
+    plan = plan_demo_canvas(canvas, 1280.0 / 820.0, regions, line_height=15.0)
+
+    assert len(plan.callouts) == len(regions)
+    assert canvas.contains(plan.image_rect)
+
+    for idx, callout in enumerate(plan.callouts):
+        assert canvas.contains(callout.card_rect.adjusted(1.0, 1.0, -1.0, -1.0))
+        assert not callout.card_rect.intersects(plan.image_rect)
+        for other in plan.callouts[idx + 1 :]:
+            assert not callout.card_rect.intersects(other.card_rect)
+        # Arrow start sits on card edge and arrow end sits on target box edge.
+        assert callout.card_rect.adjusted(-1.0, -1.0, 1.0, 1.0).contains(callout.arrow_start)
+        assert callout.box_rect.adjusted(-1.0, -1.0, 1.0, 1.0).contains(callout.arrow_end)
+
+    for side in ("left", "right"):
+        side_items = [c for c in plan.callouts if c.region.side == side]
+        starts = [c.arrow_start.y() for c in side_items]
+        ends = [c.arrow_end.y() for c in side_items]
+        assert starts == sorted(starts)
+        assert ends == sorted(ends)
+
+    for side in ("top", "bottom"):
+        side_items = [c for c in plan.callouts if c.region.side == side]
+        starts = [c.arrow_start.x() for c in side_items]
+        ends = [c.arrow_end.x() for c in side_items]
+        assert starts == sorted(starts)
+        assert ends == sorted(ends)
+
+
+def test_demo_splash_dialog_shows_demo_mode_docs_link_roles_and_a11y(
+    window: MainWindow, qtbot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The popup declares Demo Mode, opens Read the Docs, and passes all UI gates."""
+    pixmap = QPixmap(640, 400)
+    pixmap.fill(Qt.GlobalColor.darkGray)
+    dialog = DemoSplashDialog(pixmap, _sample_regions(), parent=window)
+    qtbot.addWidget(dialog)
+    dialog.resize(1040, 680)
+    dialog.show()
+    qtbot.waitExposed(dialog)
+
+    assert dialog.isModal() is False
+    assert dialog.demo_badge.isVisible()
+    assert "DEMO MODE" in dialog.demo_badge._text
+    assert "Demo" in dialog.title_label.text()
+    assert "Demo Mode" in dialog.subtitle_label.text()
+
+    # Accessibility and ControlRole invariants (AGENTS rules 15 & 17).
+    assert unnamed_widgets(dialog) == []
+    buttons = dialog.findChildren(QAbstractButton)
+    assert all(btn.property("av_role") for btn in buttons)
+    assert sum(role_of(btn) is ControlRole.PRIMARY for btn in buttons) == 1
+
+    # Clicking the Read the Docs button opens the declared Documentation URL.
+    opened_urls: list[str] = []
+    monkeypatch.setattr(
+        demo_splash.QDesktopServices,
+        "openUrl",
+        lambda url: opened_urls.append(url.toString()) or True,
+    )
+    dialog.docs_button.click()
+    assert opened_urls == [documentation_url()]
+    assert opened_urls[0] == project_urls()["Documentation"]
+    assert "readthedocs" in opened_urls[0]
+
+    # Hovering a callout card and pressing arrow keys spotlight regions cleanly.
+    dialog.canvas.setFocus()
+    plan = dialog.canvas.last_plan or dialog.canvas._compute_plan()
+    first_center = plan.callouts[0].card_rect.center()
+    move = QMouseEvent(
+        QEvent.Type.MouseMove,
+        first_center,
+        dialog.canvas.mapToGlobal(first_center.toPoint()),
+        Qt.MouseButton.NoButton,
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    QApplication.sendEvent(dialog.canvas, move)
+    assert dialog.canvas.active_index == 0
+
+    QApplication.sendEvent(dialog.canvas, QEvent(QEvent.Type.Leave))
+    assert dialog.canvas.active_index is None
+
+    dialog.activateWindow()
+    dialog.canvas.setFocus()
+    qtbot.waitUntil(dialog.canvas.hasFocus)
+    qtbot.keyClick(dialog.canvas, Qt.Key.Key_Right)
+    assert dialog.canvas.active_index == 0
+    qtbot.keyClick(dialog.canvas, Qt.Key.Key_Right)
+    assert dialog.canvas.active_index == 1
+    qtbot.keyClick(dialog.canvas, Qt.Key.Key_Left)
+    assert dialog.canvas.active_index == 0
+
+    # Primary Explore button dismisses the non-modal guide.
+    dialog.explore_button.click()
+    assert not dialog.isVisible()
+
+
+def test_demo_splash_repaints_across_dark_and_light_themes_without_qss(
+    qapp: QApplication, window: MainWindow, qtbot
+) -> None:
+    """No stylesheet pins colours; switching Dark/Light updates both badge and canvas."""
+    pixmap = QPixmap(640, 400)
+    pixmap.fill(Qt.GlobalColor.black)
+    dialog = DemoSplashDialog(pixmap, _sample_regions(), parent=window)
+    qtbot.addWidget(dialog)
+    dialog.resize(960, 620)
+    dialog.show()
+    qtbot.waitExposed(dialog)
+
+    for widget in (dialog, *dialog.findChildren(QAbstractButton), dialog.demo_badge, dialog.canvas):
+        assert widget.styleSheet() == ""
+
+    entry_palette = qapp.palette()
+    entry_dark = qapp.property("avialsync_theme_dark")
+    entry_native = qapp.property("avialsync_theme_native")
+    try:
+        theme._apply(qapp, theme.THEME_DARK, persist=False)
+        qapp.processEvents()
+        dark_img: QImage = dialog.grab().toImage()
+
+        theme._apply(qapp, theme.THEME_LIGHT, persist=False)
+        qapp.processEvents()
+        light_img: QImage = dialog.grab().toImage()
+
+        assert dark_img != light_img
+    finally:
+        qapp.setPalette(entry_palette)
+        qapp.setProperty("avialsync_theme_dark", entry_dark)
+        qapp.setProperty("avialsync_theme_native", entry_native)
+
+
+def test_demo_splash_modules_have_zero_untranslated_literals() -> None:
+    """Every user-facing string in the demo splash modules is wrapped with tr()."""
+    for rel in (
+        "src/avialsync/ui/demo_splash.py",
+        "src/avialsync/ui/demo_splash_canvas.py",
+        "src/avialsync/ui/demo_splash_layout.py",
+        "src/avialsync/demo.py",
+    ):
+        assert untranslated_calls(Path(rel)) == [], f"Unwrapped text in {rel}"
+
+
+def test_reset_session_and_shutdown_close_open_demo_splash(window: MainWindow, qtbot) -> None:
+    """Resetting the session or shutting down DemoLaunch dismisses any open splash."""
+    launcher = demo.DemoLaunch(window, show_splash=True)
+    launcher._present_splash()
+    assert launcher._splash_dialog is not None
+    assert launcher._splash_dialog.isVisible()
+
+    window._act_reset_session.trigger()
+    assert launcher._splash_dialog is None
+
+    launcher._present_splash()
+    assert launcher._splash_dialog is not None
+    launcher.shutdown()
+    assert launcher._splash_dialog is None
+
+
+def test_demo_launch_maps_all_live_regions_and_smoke_suppresses_splash(
+    window: MainWindow, qtbot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Launching the demo populates the workspace, maps all 9 regions, and honours smoke mode."""
+    monkeypatch.setattr(demo, "demo_data_dir", lambda: tmp_path)
+    monkeypatch.setattr(demo, "DEMO_VIDEO_SECONDS", 0.3)
+
+    # Smoke mode suppresses the splash popup so automated bundle checks exit immediately.
+    smoke_launch = demo.DemoLaunch(window, show_splash=False)
+    smoke_launch.start()
+    qtbot.waitUntil(
+        lambda: demo.demo_workspace_ready(window, demo.DEMO_VIDEO_COUNT, demo.DEMO_CHANNEL_COUNT),
+        timeout=60_000,
+    )
+    smoke_launch._thread.wait(5_000)
+    qtbot.waitUntil(lambda: not window._job_manager.jobs(), timeout=10_000)
+    assert window.findChildren(DemoSplashDialog) == []
+
+    # Regions captured from the live populated demo cover every major surface cleanly.
+    regions = capture_demo_regions(window)
+    keys = {r.key for r in regions}
+    assert keys == {
+        "side_menu",
+        "video_pane",
+        "pose_3d",
+        "marks_tools",
+        "plotting_area",
+        "scales",
+        "span_modes",
+        "data_streams",
+        "scrubber",
+    }
+    by_key = {
+        r.key: QRectF(
+            r.norm_rect[0],
+            r.norm_rect[1],
+            r.norm_rect[2] - r.norm_rect[0],
+            r.norm_rect[3] - r.norm_rect[1],
+        )
+        for r in regions
+    }
+    assert not by_key["scales"].intersects(by_key["plotting_area"])
+    assert not by_key["video_pane"].intersects(by_key["marks_tools"])
+    assert not by_key["span_modes"].intersects(by_key["data_streams"])
+    assert not by_key["data_streams"].intersects(by_key["scrubber"])
+
+    shown = show_demo_splash(window)
+    assert shown is not None and shown.isVisible()
+    shown.close()
+    smoke_launch.shutdown()
+
+
+def test_empty_state_demo_button_presents_splash_automatically(
+    window: MainWindow, qtbot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Clicking 'Try the demo session' on the empty state opens the Demo Mode guide."""
+    monkeypatch.setattr(demo, "demo_data_dir", lambda: tmp_path)
+    monkeypatch.setattr(demo, "DEMO_VIDEO_SECONDS", 0.3)
+
+    assert window.empty_state.isVisible()
+    assert window.findChildren(DemoSplashDialog) == []
+
+    window.empty_state.demo_requested.emit()
+    qtbot.waitUntil(
+        lambda: any(dlg.isVisible() for dlg in window.findChildren(DemoSplashDialog)),
+        timeout=60_000,
+    )
+    qtbot.waitUntil(lambda: not window._job_manager.jobs(), timeout=10_000)
+    dialogs = window.findChildren(DemoSplashDialog)
+    assert len(dialogs) == 1
+    assert len(dialogs[0].canvas.regions) == 9
+    dialogs[0].close()

@@ -142,7 +142,9 @@ def _launch_gui(args: argparse.Namespace) -> int:
     app.installEventFilter(file_open_filter)
 
     win.show()
-    demo_launch = DemoLaunch(win) if args.command == "demo" else None
+    demo_launch = (
+        DemoLaunch(win, show_splash=not args.smoke_test) if args.command == "demo" else None
+    )
     if demo_launch is not None:
         QTimer.singleShot(0, demo_launch.start)
     elif args.command == "open":

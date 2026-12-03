@@ -236,6 +236,8 @@ def test_the_shipped_dialogs_name_their_controls(window: MainWindow, qtbot) -> N
     """
     from avialsync.ui.command_palette import CommandPalette
     from avialsync.ui.custom_marker_dialogs import CalibrationSourceDialog, _MarkerNameDialog
+    from avialsync.ui.demo_splash import DemoSplashDialog
+    from avialsync.ui.demo_splash_layout import capture_demo_regions
     from avialsync.ui.preferences_dialog import PreferencesDialog
     from avialsync.ui.prop_tracking_dialog import PropDialogEntry, PropTrackingDialog
     from avialsync.ui.reprojection_markers_dialog import CameraViewSpec, ReprojectionMarkersDialog
@@ -262,6 +264,7 @@ def test_the_shipped_dialogs_name_their_controls(window: MainWindow, qtbot) -> N
             {},
             window,
         ),
+        DemoSplashDialog(window.grab(), capture_demo_regions(window), window),
     ):
         qtbot.addWidget(dialog)
         dialog.show()
@@ -386,6 +389,9 @@ def test_the_new_modules_are_fully_wrapped() -> None:
         "prop_overlay.py",
         "export_panel.py",
         "export_destinations.py",
+        "demo_splash.py",
+        "demo_splash_canvas.py",
+        "demo_splash_layout.py",
     ):
         path = Path("src/avialsync/ui") / name
         assert untranslated_calls(path) == [], f"{name} has unwrapped user-facing text"
