@@ -11,6 +11,7 @@ from PySide6.QtCore import QEvent, QMargins, QObject, QPoint, Qt, Signal
 from PySide6.QtGui import QMouseEvent, QResizeEvent
 from PySide6.QtWidgets import QGridLayout, QLabel, QSizePolicy, QWidget
 
+from avialsync.core.source import source_display_name
 from avialsync.core.timeline import PreparedExactMapping, TimeMap
 from avialsync.ui.design_tokens import spacing
 from avialsync.ui.i18n import tr
@@ -686,21 +687,24 @@ class VideoGrid(GridOverlayMixin, QWidget):
         """Update camera labels, disambiguating duplicate filenames."""
         from collections import defaultdict
 
-        name_counts: dict[str, list[int]] = defaultdict(list)
-        for i, p in enumerate(self._paths):
-            name_counts[Path(p).name].append(i)
+        def _base_and_parent(raw: str) -> tuple[str, str]:
+            target = Path(raw)
+            base = source_display_name(target, with_qualifier=False)
+            parent_dir = (
+                target.parent.parent
+                if target.name in ("joined_trials", "joined_parts")
+                else target.parent
+            )
+            return base, parent_dir.name
 
-        for i, p in enumerate(self._paths):
-            path = Path(p)
-            if len(name_counts[path.name]) > 1:
-                label = f"{path.parent.name}/{path.name}"
-            else:
-                label = path.name
+        parsed = [_base_and_parent(p) for p in self._paths]
+        name_counts: dict[str, int] = defaultdict(int)
+        for base, _parent in parsed:
+            name_counts[base] += 1
 
-            if len(self.panes) == 1:
-                self.panes[i].set_label("")
-            else:
-                self.panes[i].set_label(label)
+        for i, (base, parent_name) in enumerate(parsed):
+            label = f"{parent_name}/{base}" if name_counts[base] > 1 and parent_name else base
+            self.panes[i].set_label("" if len(self.panes) == 1 else label)
 
     def toggle_fullscreen(self, path: str | None = None) -> None:
         """Toggle fullscreen for the pane identified by *path*.

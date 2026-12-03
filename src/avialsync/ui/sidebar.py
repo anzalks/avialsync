@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from avialsync.core.inspection import SourceInspection
-from avialsync.core.source import ImagingMetadata
+from avialsync.core.source import ImagingMetadata, source_display_name
 from avialsync.ui.action_button import ActionButton
 from avialsync.ui.channel_tree import channel_tree_paths, matches_filter
 from avialsync.ui.design_tokens import ControlRole, apply_role, spacing
@@ -153,6 +153,7 @@ class SensorInfoWidget(QFrame):
     ) -> None:
         super().__init__(parent)
         self.path = path
+        self._display_name = label or source_display_name(path)
         self._channels = list(channels)
         self.setFrameStyle(QFrame.Shape.StyledPanel | QFrame.Shadow.Raised)
 
@@ -164,7 +165,7 @@ class SensorInfoWidget(QFrame):
         header = QHBoxLayout()
         # The session's name for the source when it gave one ("12-33-56 — cell
         # ROI traces"), not the folder the traces happen to live in.
-        name_lbl = ElidedLabel(label or Path(path).name)
+        name_lbl = ElidedLabel(self._display_name)
         name_lbl.setToolTip(path)
         set_bold(name_lbl)
 
@@ -280,7 +281,7 @@ class SensorInfoWidget(QFrame):
         self.offset_spin.setMinimumWidth(90)
         self.offset_spin.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.offset_spin.setAccessibleName(
-            tr("Time offset for {name}").format(name=Path(path).name)
+            tr("Time offset for {name}").format(name=self._display_name)
         )
         self._offset_tip = tr(
             "Shift this source against the master clock: a positive offset shows it "
@@ -295,7 +296,9 @@ class SensorInfoWidget(QFrame):
         self.drift_spin = DriftSpinBox()
         self.drift_spin.setMinimumWidth(90)
         self.drift_spin.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        self.drift_spin.setAccessibleName(tr("Clock drift for {name}").format(name=Path(path).name))
+        self.drift_spin.setAccessibleName(
+            tr("Clock drift for {name}").format(name=self._display_name)
+        )
         self._drift_tip = tr(
             "Clock drift of this source relative to master time, in milliseconds per hour."
         )
@@ -898,9 +901,12 @@ class VideoInfoWidget(QFrame):
     visibility_changed = Signal(str, bool)  # Emits path, is_visible
     badge_clicked = Signal(str)  # path
 
-    def __init__(self, path: str, metadata: dict, parent: QWidget | None = None) -> None:
+    def __init__(
+        self, path: str, metadata: dict, parent: QWidget | None = None, *, label: str = ""
+    ) -> None:
         super().__init__(parent)
         self.path = path
+        self._display_name = label or source_display_name(path)
         self.setFrameStyle(QFrame.Shape.StyledPanel | QFrame.Shadow.Raised)
 
         layout = QVBoxLayout(self)
@@ -918,14 +924,14 @@ class VideoInfoWidget(QFrame):
             lambda checked: self.visibility_changed.emit(self.path, checked)
         )
 
-        name_lbl = ElidedLabel(Path(path).name)
+        name_lbl = ElidedLabel(self._display_name)
         name_lbl.setToolTip(path)
         set_bold(name_lbl)
 
         # One overflow, Remove last and marked; no close button of its own.
         self.more_button = overflow_button(
             self,
-            tr("More actions for {name}").format(name=Path(path).name),
+            tr("More actions for {name}").format(name=self._display_name),
             [
                 (tr("Properties"), lambda: self._props_panel.toggle_expanded(), False),
                 (tr("Copy details"), self._copy_details, False),
@@ -986,7 +992,7 @@ class VideoInfoWidget(QFrame):
         self.offset_spin.setMinimumWidth(90)
         self.offset_spin.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.offset_spin.setAccessibleName(
-            tr("Time offset for {name}").format(name=Path(path).name)
+            tr("Time offset for {name}").format(name=self._display_name)
         )
         self.offset_spin.setToolTip(
             tr("Shift this camera against the master clock. The recording is never rewritten.")
@@ -1003,7 +1009,9 @@ class VideoInfoWidget(QFrame):
         self.drift_spin = DriftSpinBox()
         self.drift_spin.setMinimumWidth(90)
         self.drift_spin.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        self.drift_spin.setAccessibleName(tr("Clock drift for {name}").format(name=Path(path).name))
+        self.drift_spin.setAccessibleName(
+            tr("Clock drift for {name}").format(name=self._display_name)
+        )
         self.drift_spin.set_base_tooltip(
             tr("Clock drift of this camera relative to master time, in milliseconds per hour.")
         )
@@ -1040,7 +1048,7 @@ class VideoInfoWidget(QFrame):
 
     def _copy_details(self) -> None:
         copy_to_clipboard(
-            f"{Path(self.path).name}\n{self.path}\n{self._meta_text}\n"
+            f"{self._display_name}\n{self.path}\n{self._meta_text}\n"
             f"{tr('Offset and clock drift')}: {self.timing.summary()}\n\n"
             f"{self._props_panel.as_plain_text()}"
         )
@@ -1364,12 +1372,12 @@ class SidebarPane(QWidget):
             rebuilt[path] = widget
         self._video_widgets = rebuilt
 
-    def add_video(self, path: str, metadata: dict) -> None:
+    def add_video(self, path: str, metadata: dict, label: str = "") -> None:
         """Add a video info widget to the sidebar."""
         if path in self._video_widgets:
             return
 
-        widget = VideoInfoWidget(path, metadata)
+        widget = VideoInfoWidget(path, metadata, label=label)
         widget.offset_changed.connect(self.video_offset_changed)
         widget.mapping_changed.connect(self.video_mapping_changed)
         widget.remove_requested.connect(self.video_remove_requested)
@@ -1480,7 +1488,8 @@ class SidebarPane(QWidget):
         """Filter source cards and channel rows across the whole inspector."""
         needle = text.strip().lower()
         for path, widget in (*self._video_widgets.items(), *self._imaging_widgets.items()):
-            widget.setVisible(not needle or needle in path.lower())
+            display = str(getattr(widget, "_display_name", "")).lower()
+            widget.setVisible(not needle or needle in path.lower() or needle in display)
 
         for sensor_widget in _widgets_of(self.sensors_layout, SensorInfoWidget):
             source_matches = bool(needle and needle in sensor_widget.path.lower())

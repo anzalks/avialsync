@@ -242,6 +242,11 @@ class _StatsRow(QWidget):
         layout.addWidget(self._name_lbl, stretch=1)
         layout.addWidget(self._stats_lbl, stretch=2)
 
+    def configure(self, name: str, tooltip: str = "") -> None:
+        if self._name_lbl.text() != name:
+            self._name_lbl.setText(name)
+        self._name_lbl.setToolTip(tooltip or name)
+
     def set_stats(self, stats: dict | None) -> None:
         if not stats or "min" not in stats:
             self._stats_lbl.setText(tr("—"))
@@ -305,16 +310,23 @@ class _DeltaRow(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(spacing("xs"))
 
-        lbl = ElidedLabel(f"Δ {name}", self)
-        lbl.setMinimumWidth(48)
-        lbl.setToolTip(tooltip or name)
+        self._name_lbl = ElidedLabel(f"Δ {name}", self)
+        self._name_lbl.setMinimumWidth(48)
+        self._name_lbl.setToolTip(tooltip or name)
 
         self._val_lbl = QLabel(tr("—"), self)
         set_monospace(self._val_lbl)
         self._val_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
-        layout.addWidget(lbl, stretch=1)
+        layout.addWidget(self._name_lbl, stretch=1)
         layout.addWidget(self._val_lbl)
+
+    def configure(self, name: str, unit: str = "", *, tooltip: str = "") -> None:
+        self._unit = unit
+        title = f"Δ {name}"
+        if self._name_lbl.text() != title:
+            self._name_lbl.setText(title)
+        self._name_lbl.setToolTip(tooltip or name)
 
     def set_delta(self, dv: float | None) -> None:
         if dv is None or np.isnan(dv):

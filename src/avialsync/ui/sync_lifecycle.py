@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 from PySide6.QtWidgets import QWidget
 
+from avialsync.core.source import source_display_name
 from avialsync.core.timeline import TimeMap
 from avialsync.ui.i18n import tr
 
@@ -135,7 +136,7 @@ def coverage_sources(window: MainWindow) -> list[SourceCoverage]:
         )
         coverage.append(
             SourceCoverage(
-                label=Path(path).name,
+                label=window.session_runtime.item_labels.get(path) or source_display_name(path),
                 data=(mapping.to_master(bounds[0]), mapping.to_master(bounds[1])),
                 evidence=window._evidence_span(path),
             )

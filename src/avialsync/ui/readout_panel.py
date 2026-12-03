@@ -173,11 +173,13 @@ class ReadoutPanel(QWidget):
         set_bold(self._stats_label)
         self._stats_label.setVisible(False)
         self._stats_rows: dict[str, _StatsRow] = {}
+        self._stats_pool: list[_StatsRow] = []
 
         self._delta_label = QLabel(tr("Δ Measurement"), self._extras_box)
         set_bold(self._delta_label)
         self._delta_label.setVisible(False)
         self._delta_rows: dict[ChannelKey, _DeltaRow] = {}
+        self._delta_pool: list[_DeltaRow] = []
         self._delta_extra_widgets: list[QWidget] = []
         self._delta_t_lbl = QLabel(tr("Δt = —"), self._extras_box)
         set_monospace(self._delta_t_lbl)
@@ -564,8 +566,13 @@ class ReadoutPanel(QWidget):
             for stats in stats_list[:_MAX_WIDGET_ROWS]:
                 ch = str(stats.get("channel", "?"))
                 short = compact_channel_label(ch)
-                row = _StatsRow(short, self._extras_box)
-                row._name_lbl.setToolTip(ch)
+                if self._stats_pool:
+                    row = self._stats_pool.pop()
+                    row.configure(short, tooltip=ch)
+                    row.setVisible(True)
+                else:
+                    row = _StatsRow(short, self._extras_box)
+                    row._name_lbl.setToolTip(ch)
                 row.set_stats(stats)
                 self._extras_layout.addWidget(row)
                 self._stats_rows[ch] = row
@@ -603,7 +610,12 @@ class ReadoutPanel(QWidget):
                     dv = None
                 short = self._compact_labels.get(key) or compact_channel_label(key.channel_id)
                 full = labels.get(key, key.channel_id)
-                row = _DeltaRow(short, unit, self._extras_box, tooltip=full)
+                if self._delta_pool:
+                    row = self._delta_pool.pop()
+                    row.configure(short, unit, tooltip=full)
+                    row.setVisible(True)
+                else:
+                    row = _DeltaRow(short, unit, self._extras_box, tooltip=full)
                 row.set_delta(dv)
                 self._extras_layout.addWidget(row)
                 self._delta_rows[key] = row
@@ -647,7 +659,8 @@ class ReadoutPanel(QWidget):
         self._extras_layout.removeWidget(self._stats_label)
         for row in self._stats_rows.values():
             self._extras_layout.removeWidget(row)
-            row.deleteLater()
+            row.setVisible(False)
+            self._stats_pool.append(row)
         self._stats_rows.clear()
 
     def _clear_delta(self) -> None:
@@ -657,7 +670,8 @@ class ReadoutPanel(QWidget):
         self._extras_layout.removeWidget(self._delta_t_lbl)
         for row in self._delta_rows.values():
             self._extras_layout.removeWidget(row)
-            row.deleteLater()
+            row.setVisible(False)
+            self._delta_pool.append(row)
         self._delta_rows.clear()
         for extra in self._delta_extra_widgets:
             self._extras_layout.removeWidget(extra)

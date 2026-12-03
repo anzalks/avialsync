@@ -255,6 +255,44 @@ def show_mode_context_menu(
     return ContextChoice(action, time, "") if action is not None else None
 
 
+def _sync_pin_lines(
+    active: list[Any],
+    x: float | None,
+    pen: object,
+    old_lines: list[pg.InfiniteLine],
+) -> list[pg.InfiniteLine]:
+    """Update or attach vertical pin lines on *active* non-culled plots, removing stale ones."""
+    by_owner: dict[int, pg.InfiniteLine] = {}
+    active_ids = {id(ch.plot_item) for ch in active} if x is not None else set()
+    for line in old_lines:
+        owner = getattr(line, "_owner_plot_item", None)
+        pid = id(owner) if owner is not None else -1
+        if x is not None and owner is not None and pid in active_ids and pid not in by_owner:
+            by_owner[pid] = line
+            continue
+        if owner is not None:
+            try:
+                owner.removeItem(line)
+            except RuntimeError:
+                logger.debug("Plot item was already deleted", exc_info=True)
+    if x is None:
+        return []
+    synced: list[pg.InfiniteLine] = []
+    for ch in active:
+        pid = id(ch.plot_item)
+        line = by_owner.get(pid)
+        if line is None:
+            line = pg.InfiniteLine(pos=x, angle=90, movable=False, pen=pen)
+            line.setZValue(5)
+            line._owner_plot_item = ch.plot_item  # type: ignore[attr-defined]
+            ch.plot_item.addItem(line, ignoreBounds=True)
+        else:
+            line.setPen(pen)
+            line.setValue(x)
+        synced.append(line)
+    return synced
+
+
 def redraw_measure_lines(
     channels: list[Any],
     measure_a: float | None,
@@ -264,44 +302,26 @@ def redraw_measure_lines(
     old_b: list[pg.InfiniteLine],
     palette: QPalette,
 ) -> tuple[list[pg.InfiniteLine], list[pg.InfiniteLine]]:
-    """Replace A/B measurement pins without retaining stale plot items."""
+    """Sync A/B measurement pins across visible, non-culled plot rows and mode bands."""
     if measure_a is None and measure_b is None and not old_a and not old_b:
         return [], []
-    for line in old_a + old_b:
-        owner = getattr(line, "_owner_plot_item", None)
-        if owner is not None:
-            try:
-                owner.removeItem(line)
-            except RuntimeError:
-                logger.debug("Plot item was already deleted", exc_info=True)
-            continue
-        for channel in channels:
-            try:
-                channel.plot_item.removeItem(line)
-            except RuntimeError:
-                logger.debug("Plot item was already deleted", exc_info=True)
     if measure_a is not None and measure_b is not None and measure_a > measure_b:
         measure_a, measure_b = measure_b, measure_a
     xa = display_x(measure_a) if measure_a is not None else None
     xb = display_x(measure_b) if measure_b is not None else None
-    if xa is None and xb is None:
-        return [], []
-    pen_a = measure_pen(palette, "in")
-    pen_b = measure_pen(palette, "out")
-    new_a: list[pg.InfiniteLine] = []
-    new_b: list[pg.InfiniteLine] = []
-    for channel in channels:
-        if not channel.visible:
-            continue
-        for x, pen, destination in ((xa, pen_a, new_a), (xb, pen_b, new_b)):
-            if x is None:
-                continue
-            line = pg.InfiniteLine(pos=x, angle=90, movable=False, pen=pen)
-            line.setZValue(5)
-            line._owner_plot_item = channel.plot_item  # type: ignore[attr-defined]
-            channel.plot_item.addItem(line, ignoreBounds=True)
-            destination.append(line)
-    return new_a, new_b
+    visible_rows = [ch for ch in channels if ch.visible]
+    cull_offscreen = sum(1 for ch in visible_rows if hasattr(ch, "culled")) > 32
+    active = (
+        [ch for ch in visible_rows if not getattr(ch, "culled", False)]
+        if cull_offscreen
+        else visible_rows
+    )
+    pen_a = measure_pen(palette, "in") if xa is not None else None
+    pen_b = measure_pen(palette, "out") if xb is not None else None
+    return (
+        _sync_pin_lines(active, xa, pen_a, old_a),
+        _sync_pin_lines(active, xb, pen_b, old_b),
+    )
 
 
 def redraw_gap_markers(

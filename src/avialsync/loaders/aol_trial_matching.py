@@ -84,23 +84,27 @@ _STAMP_FORMAT = "%d-%m-%Y;%H:%M:%S.%f"
 
 
 def first_frame_stamp(timing: Path) -> float | None:
-    """The first frame's wall-clock stamp in a ``*-relative times.txt`` file.
+    """The first frame's wall-clock stamp in a camera timing file, if recorded.
 
-    The camera PC writes its local clock without a zone; like the camera
-    session it is read as if it were UTC, and the controller's zone is
-    derived separately from its folder names.
+    The camera PC writes its local clock without a zone in ``*-relative times.txt``;
+    like the camera session it is read as if it were UTC, and the controller's
+    zone is derived separately from its folder names. Two-column epoch CSV/text
+    timing files fall back to :func:`read_camera_frame_timing`.
     """
     try:
         with timing.open(encoding="utf-8", errors="replace") as handle:
             for line in handle:
                 fields = line.split()
-                if len(fields) < 3:
+                if len(fields) < 3 or fields[0].startswith("#"):
                     continue
                 stamp = dt.datetime.strptime(fields[2], _STAMP_FORMAT)
                 return stamp.replace(tzinfo=dt.UTC).timestamp()
     except (OSError, ValueError):
-        return None
-    return None
+        pass
+    from avialsync.loaders.camera_timing import read_camera_frame_timing
+
+    parsed = read_camera_frame_timing(timing, explicit=True)
+    return parsed.start_epoch if parsed is not None else None
 
 
 @dataclass(frozen=True)

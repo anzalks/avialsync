@@ -27,6 +27,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from avialsync.core.source import source_display_name
+from avialsync.loaders.aol_camera_join import joined_timing_summary
 from avialsync.loaders.camera_timing import (
     CameraFrameTiming,
     align_frames_to_source,
@@ -86,7 +88,10 @@ class CameraTimingDialog(QDialog):
             tr("Choose the loaded camera whose frame timestamps will be aligned."),
         )
         for cam_path in self._window.video_grid.pane_paths():
-            self.camera_combo.addItem(Path(cam_path).name, cam_path)
+            display = self._window.session_runtime.item_labels.get(cam_path) or source_display_name(
+                cam_path
+            )
+            self.camera_combo.addItem(display, cam_path)
         focused = self._window._focused_video_path()
         if focused:
             idx = self.camera_combo.findData(focused)
@@ -247,11 +252,36 @@ class CameraTimingDialog(QDialog):
             self.path_edit.blockSignals(True)
             self.path_edit.clear()
             self.path_edit.blockSignals(False)
-            self._auto_detect_for_camera()
+            segs = cfg.get("segments")
+            if isinstance(segs, list) and segs:
+                self._show_joined_summary(cam, segs)
+            else:
+                self._auto_detect_for_camera()
+
+    def _show_joined_summary(self, cam: str, segs: list[object]) -> None:
+        self._probed_timing = None
+        summary = joined_timing_summary([s for s in segs if isinstance(s, dict)])
+        frames = self._window._video_frame_times.get(cam)
+        n_video = len(frames) if frames is not None else 0
+        dur = float(frames[-1] - frames[0]) if frames is not None and len(frames) >= 2 else 0.0
+        rate = format_rate(self._nominal_fps(cam))
+        self.summary_label.setText(
+            tr(
+                "Joined per-trial timings active: {summary} · {count} frames · "
+                "{duration:.3f} s · {rate} fps. Use Browse… to override with a custom file."
+            ).format(summary=summary, count=n_video, duration=dur, rate=rate)
+        )
+        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
 
     def _browse_file(self) -> None:
         cam = self.current_camera_path()
-        start_dir = str(Path(cam).parent) if cam else ""
+        cam_p = Path(cam) if cam else None
+        parent = (
+            cam_p.parent.parent
+            if cam_p is not None and cam_p.name in ("joined_trials", "joined_parts")
+            else (cam_p.parent if cam_p is not None else None)
+        )
+        start_dir = str(parent) if parent is not None else ""
         chosen, _ = QFileDialog.getOpenFileName(
             self,
             tr("Select Camera Frame-Timing File"),
@@ -413,7 +443,7 @@ class CameraTimingDialog(QDialog):
             if apply_camera_frame_timing(self._window, cam, None, user_offset=user_off):
                 self._window.notifications.show_success(
                     tr("{camera} now uses video container timestamps.").format(
-                        camera=Path(cam).name
+                        camera=source_display_name(cam)
                     )
                 )
                 self.accept()
@@ -423,7 +453,7 @@ class CameraTimingDialog(QDialog):
         if apply_camera_frame_timing(self._window, cam, self._probed_timing, user_offset=user_off):
             self._window.notifications.show_success(
                 tr("Aligned {camera} frames to {timing}.").format(
-                    camera=Path(cam).name,
+                    camera=source_display_name(cam),
                     timing=self._probed_timing.path.name,
                 )
             )

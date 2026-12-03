@@ -105,6 +105,16 @@ def source_exists(path: Path) -> bool:
     return path.exists() or container_of(path) is not None
 
 
+def source_display_name(path: Path | str, *, with_qualifier: bool = True) -> str:
+    """Return a human-readable source name, unwrapping virtual joined-stream suffixes."""
+    target = Path(path)
+    if target.name in ("joined_trials", "joined_parts") and target.parent.name:
+        if not with_qualifier:
+            return target.parent.name
+        return f"{target.parent.name} ({target.name.replace('_', ' ')})"
+    return target.name
+
+
 def source_size_bytes(path: Path | str | None) -> int:
     """Return on-disk bytes for a file, directory store, or enclosed object.
 

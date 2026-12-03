@@ -1,19 +1,8 @@
 """Camera frame-timing sidecar discovery, parsing, and frame-number alignment.
 
-Supports acquisition-recorded per-frame exposure logs associated with camera
-videos, including:
-
-* AOL whitespace-separated ``<frame> <rel_ms> <dd-mm-yyyy;HH:MM:SS.ffff>`` files
-  (``<Camera>-relative times.txt``),
-* Two-column ``frame_number, timestamp`` CSV/TSV/whitespace text files (with or
-  without a header row) in seconds, milliseconds, microseconds, or integer
-  hardware nanoseconds, and
-* Explicit single-column per-frame timestamp lists chosen from the Align dialog.
-
-Candidate discovery strictly validates integer frame numbers and strictly
-increasing timestamps while rejecting pose/DLC CSVs and AvialSync's own
-sidecars, so a pose tracking file beside a video is never mistaken for a
-frame-timing log.
+Supports AOL ``<Camera>-relative times.txt`` logs, two-column ``frame_number,
+timestamp`` CSV/TSV/text files in ``s``/``ms``/``us``/``ns``, and explicit
+single-column timestamp lists while rejecting pose CSVs and AvialSync sidecars.
 """
 
 from __future__ import annotations
@@ -21,6 +10,7 @@ from __future__ import annotations
 import datetime
 import logging
 import re
+import statistics
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -36,14 +26,29 @@ from avialsync.core.session_time import ABSOLUTE_EPOCH_FLOOR
 logger = logging.getLogger(__name__)
 
 _MAX_TIMING_BYTES = 256 * 1024 * 1024
-_UNIT_DIVISORS: dict[str, float] = {
-    "s": 1.0,
-    "ms": 1_000.0,
-    "us": 1_000_000.0,
-    "ns": 1_000_000_000.0,
-}
+_UNIT_DIVISORS: dict[str, float] = {"s": 1.0, "ms": 1e3, "us": 1e6, "ns": 1e9}
 _POSE_HEADER_TOKENS = frozenset({"scorer", "bodyparts", "coords", "individuals", "likelihood"})
 _AOL_STAMP_RE = re.compile(r"^\d{2}-\d{2}-\d{4};\d{2}:\d{2}:\d{2}(?:\.\d+)?$")
+_CANDIDATE_SUFFIXES = (
+    "-relative times.txt",
+    "_relative_times.txt",
+    "-relative_times.txt",
+    "_timestamps.txt",
+    "_timestamps.csv",
+    "-timestamps.txt",
+    "-timestamps.csv",
+    "_frame_times.txt",
+    "_frame_times.csv",
+    "-frame-times.txt",
+    "-frame-times.csv",
+    "_times.txt",
+    "_times.csv",
+    "_timing.txt",
+    "_timing.csv",
+    ".txt",
+    ".tsv",
+    ".csv",
+)
 
 
 @dataclass(frozen=True)
@@ -395,23 +400,20 @@ def align_frames_to_source(
     if n_rows == n_video:
         exact_source = source
         exact_master = timing.times_s + float(start_time)
-    elif n_rows < n_video and monotonic and 0 <= int(counters[0]) and int(counters[-1]) < n_video:
-        idx = counters.astype(np.intp)
-        exact_source = source[idx]
-        lead = (
-            timing.raw_start_s
-            if int(counters[0]) > 0
-            and timing.start_epoch is None
-            and 0.0 < timing.raw_start_s < 86_400.0
-            else 0.0
+    elif (
+        n_rows < n_video
+        and monotonic
+        and (
+            (0 <= int(counters[0]) and int(counters[-1]) < n_video)
+            or (1 <= int(counters[0]) and int(counters[-1]) <= n_video)
         )
-        exact_master = timing.times_s + lead + float(start_time)
-    elif n_rows < n_video and monotonic and 1 <= int(counters[0]) and int(counters[-1]) <= n_video:
-        idx = (counters - 1).astype(np.intp)
+    ):
+        base_idx = 0 if int(counters[-1]) < n_video else 1
+        idx = (counters - base_idx).astype(np.intp)
         exact_source = source[idx]
         lead = (
             timing.raw_start_s
-            if int(counters[0]) > 1
+            if int(counters[0]) > base_idx
             and timing.start_epoch is None
             and 0.0 < timing.raw_start_s < 86_400.0
             else 0.0
@@ -431,31 +433,10 @@ def align_frames_to_source(
 
 def candidate_timing_paths(video_path: Path) -> list[Path]:
     """Return ordered candidate frame-timing files beside *video_path*."""
-    folder = video_path.parent
-    stem = video_path.stem
-    names = [
-        f"{stem}-relative times.txt",
-        f"{stem}_relative_times.txt",
-        f"{stem}-relative_times.txt",
-        f"{stem}_timestamps.txt",
-        f"{stem}_timestamps.csv",
-        f"{stem}-timestamps.txt",
-        f"{stem}-timestamps.csv",
-        f"{stem}_frame_times.txt",
-        f"{stem}_frame_times.csv",
-        f"{stem}-frame-times.txt",
-        f"{stem}-frame-times.csv",
-        f"{stem}_times.txt",
-        f"{stem}_times.csv",
-        f"{stem}_timing.txt",
-        f"{stem}_timing.csv",
-        f"{stem}.txt",
-        f"{stem}.tsv",
-        f"{stem}.csv",
-    ]
+    folder, stem = video_path.parent, video_path.stem
     seen: dict[Path, None] = {}
-    for name in names:
-        candidate = folder / name
+    for sfx in _CANDIDATE_SUFFIXES:
+        candidate = folder / f"{stem}{sfx}"
         if candidate != video_path and candidate.is_file():
             seen[candidate] = None
     try:
@@ -477,20 +458,61 @@ def discover_camera_timing_file(
 ) -> CameraFrameTiming | None:
     """Find and validate an associated frame-timing file beside *video_path*, if any."""
     for candidate in candidate_timing_paths(video_path):
-        timing = read_camera_frame_timing(candidate, nominal_fps=nominal_fps, explicit=False)
-        if timing is not None:
+        if (timing := read_camera_frame_timing(candidate, nominal_fps=nominal_fps)) is not None:
             return timing
     return None
+
+
+def shared_aol_folder_epoch(path: Path) -> float | None:
+    """Return median first-frame epoch across sibling AOL ``*-relative times.txt`` files."""
+    if not path.name.lower().endswith("relative times.txt"):
+        return None
+    try:
+        siblings = sorted(path.parent.glob("*-relative times.txt")) or [path]
+    except OSError:
+        siblings = [path]
+    stamps: list[float] = []
+    for candidate in siblings:
+        try:
+            with candidate.open(encoding="utf-8", errors="replace") as handle:
+                for line in handle:
+                    fields = line.split()
+                    if len(fields) >= 3 and not fields[0].startswith("#"):
+                        if (parsed := _parse_aol_wall_epoch(fields[2])) is not None:
+                            stamps.append(parsed)
+                        break
+        except OSError:
+            continue
+    return float(statistics.median(stamps)) if stamps else None
+
+
+def _relink_entry(
+    entry: dict[str, object], keys: tuple[str, ...], relink_map: dict[str, str]
+) -> dict[str, object]:
+    out = dict(entry)
+    for key in keys:
+        val = out.get(key)
+        if isinstance(val, str) and val:
+            out[key] = relink_map.get(val, val)
+    return out
 
 
 def relinked_video_config(
     metadata: dict[str, object] | None, relink_map: dict[str, str]
 ) -> dict[str, object] | None:
-    """Return a copy of persisted video ``import_config`` with relinked timing paths."""
+    """Return a copy of persisted video ``import_config`` with relinked paths."""
     if not metadata:
         return None
-    cfg = dict(metadata)
-    ts = cfg.get("frame_timestamps")
-    if isinstance(ts, str) and ts:
-        cfg["frame_timestamps"] = relink_map.get(ts, ts)
+    cfg = _relink_entry(metadata, ("frame_timestamps",), relink_map)
+    segs = cfg.get("segments")
+    if isinstance(segs, list):
+        cfg["segments"] = [
+            _relink_entry(s, ("video", "timing"), relink_map) if isinstance(s, dict) else s
+            for s in segs
+        ]
+    parts = cfg.get("parts")
+    if isinstance(parts, list):
+        cfg["parts"] = [
+            _relink_entry(p, ("path",), relink_map) if isinstance(p, dict) else p for p in parts
+        ]
     return cfg

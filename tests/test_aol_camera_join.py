@@ -240,3 +240,301 @@ def test_an_avi_index_gives_the_same_frame_table_as_reading_every_frame(tmp_path
         indexed = reader.frame_times.copy()
         read_in_full = reader._build_pts_table()[0] * float(reader.stream.time_base)
     np.testing.assert_array_equal(indexed, read_in_full)
+
+
+def _camera_with_csv_timing(
+    folder: Path,
+    name: str,
+    frames: int,
+    period_ms: float,
+    nominal_rate: int,
+    shade: int,
+) -> Path:
+    """Write an MJPEG AVI with a slower nominal header rate and a 0-based CSV timing file."""
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{name}.avi"
+    with av.open(str(path), mode="w") as container:
+        stream = container.add_stream("mjpeg", rate=nominal_rate)
+        stream.width, stream.height, stream.pix_fmt = 64, 48, "yuvj420p"
+        stream.time_base = Fraction(1, nominal_rate)
+        stream.codec_context.time_base = Fraction(1, nominal_rate)
+        for index in range(frames):
+            image = np.full((48, 64, 3), shade + index, dtype=np.uint8)
+            frame = av.VideoFrame.from_ndarray(image, format="rgb24")
+            frame.pts = index
+            for packet in stream.encode(frame):
+                container.mux(packet)
+        for packet in stream.encode():
+            container.mux(packet)
+    rows = ["frame,time_ms"] + [f"{i},{i * period_ms:.3f}" for i in range(frames)]
+    (folder / f"{name}_timestamps.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    return path
+
+
+def test_joined_trials_support_csv_timings_and_preserve_inter_trial_gaps_at_high_fps(
+    tmp_path: Path,
+) -> None:
+    """0-based CSV camera timings join monotonically and keep inter-trial gaps at 200 fps."""
+    experiment, first, second = _experiment(tmp_path)
+    # BodyCam runs at 200 fps (5 ms) stored in a 30 fps AVI header with 0-based CSV timings.
+    _camera_with_csv_timing(first, "BodyCam", 8, 5.0, 30, 30)
+    _camera_with_csv_timing(second, "BodyCam", 8, 5.0, 30, 120)
+    _camera(first, "FaceCam", 5, 10.0, 40)
+    _camera(second, "FaceCam", 5, 10.0, 140)
+
+    layout = AOLMicroscopeTrialSource().scan(experiment, LoaderRegistry(plugin_dirs=[]))
+    by_stem = {
+        item.path.parent.stem: item for item in layout.items if item.loader is AOLJoinedCameraSource
+    }
+    assert set(by_stem) == {"BodyCam", "FaceCam"}
+
+    body = AOLJoinedCameraSource()
+    body.open(by_stem["BodyCam"].path, dict(by_stem["BodyCam"].config))
+    body.prepare(lambda _f: None)
+    body_map = body.exact_time_mapping()
+    assert body_map is not None
+    # Trial 1 is 29 ms -> keeps frames at 0, 5, 10, 15, 20, 25 ms; Trial 2 starts at 600.0 s.
+    expected = [
+        0.0,
+        0.005,
+        0.010,
+        0.015,
+        0.020,
+        0.025,
+        600.0,
+        600.005,
+        600.010,
+        600.015,
+        600.020,
+        600.025,
+    ]
+    np.testing.assert_allclose(body_map[0], expected, atol=1e-6)
+    # Real inter-trial gap stays ~599.975 s even though container nominal header is 30 fps.
+    assert float(np.max(np.diff(body_map[1]))) == pytest.approx(599.975, abs=1e-3)
+    assert body.video_metadata().dropped_frames == 0
+    assert "segments" in body.import_config()
+    assert "frame_timestamps" not in body.import_config()
+    assert body.timing_summary() == "BodyCam_timestamps.csv (2 trials joined)"
+
+
+def test_first_joined_camera_starting_late_does_not_shift_other_cameras_and_shows_clear_ui(
+    qapp, qtbot, tmp_path: Path
+) -> None:
+    """Camera 1 starting on Trial 2 must not shift session_start_time or mislabel panes."""
+    from shiboken6 import isValid
+
+    from avialsync.core.session import SessionState
+    from avialsync.ui import recovery
+    from avialsync.ui.camera_timing_dialog import CameraTimingDialog, open_camera_timing_dialog
+    from avialsync.ui.controllers import drop_controller
+    from avialsync.ui.elided_label import ElidedLabel
+    from avialsync.ui.main_window import MainWindow
+
+    recovery_root = tmp_path / "recovery"
+    recovery_root.mkdir()
+    orig_recovery = recovery.recovery_dir
+    recovery.recovery_dir = lambda: recovery_root  # type: ignore[assignment]
+    win = MainWindow()
+    qtbot.addWidget(win)
+    win.show()
+    try:
+        qtbot.waitUntil(lambda: not win._job_manager.jobs(), timeout=5_000)
+        experiment, first, second = _experiment(tmp_path)
+        # Alphabetically first camera (BodyCam) only recorded on Trial 2 (start=600.0 s),
+        # while FaceCam recorded on both Trial 1 (0.0 s) and Trial 2 (600.0 s).
+        _camera(second, "BodyCam", 5, 10.0, 50)
+        _camera(first, "FaceCam", 5, 10.0, 40)
+        _camera(second, "FaceCam", 5, 10.0, 140)
+
+        layout = AOLMicroscopeTrialSource().scan(experiment, win.registry)
+        drop_controller.apply_session_layout(win, layout)
+        cam_items = [item for item in layout.items if item.loader is AOLJoinedCameraSource]
+        assert len(cam_items) == 2
+        for item in cam_items:
+            win._route_import_candidate(item.path, item.loader, dict(item.config))
+
+        body_key = str(cam_items[0].path)
+        face_key = str(cam_items[1].path)
+        qtbot.waitUntil(
+            lambda: {body_key, face_key}.issubset(set(win.video_grid.pane_paths())),
+            timeout=10_000,
+        )
+        qtbot.waitUntil(lambda: not win._job_manager.jobs(), timeout=10_000)
+
+        # Both cameras share master zero (0.0 == Trial 1 start); BodyCam starts at 600.0 s
+        # without shifting FaceCam to -600.0 s!
+        assert win.base_offset(body_key) == pytest.approx(0.0, abs=1e-6)
+        assert win.base_offset(face_key) == pytest.approx(0.0, abs=1e-6)
+        tm_body = win.video_grid.time_map_for(body_key)
+        tm_face = win.video_grid.time_map_for(face_key)
+        assert tm_body is not None and tm_face is not None
+        assert tm_body.to_master(float(win._video_source_bounds[body_key][0])) == pytest.approx(
+            600.0, abs=1e-4
+        )
+        assert tm_face.to_master(float(win._video_source_bounds[face_key][0])) == pytest.approx(
+            0.0, abs=1e-4
+        )
+
+        # UI displays clear camera names and joined-trial timing provenance everywhere.
+        body_card = win.sidebar._video_widgets[body_key]
+        face_card = win.sidebar._video_widgets[face_key]
+        assert "joined_trials" not in body_card._display_name
+        assert "BodyCam" in body_card._display_name
+        assert "FaceCam" in face_card._display_name
+        face_status = face_card.findChild(ElidedLabel, "alignment_status")
+        assert face_status is not None
+        assert "Joined trial timings" in face_status.fullText()
+        assert "FaceCam-relative times.txt (2 trials joined)" in face_status.fullText()
+        assert (
+            "FaceCam-relative times.txt (2 trials joined)" in face_card._props_panel.as_plain_text()
+        )
+
+        pane_labels = [pane._label_text for pane in win.video_grid.panes]
+        assert pane_labels == ["BodyCam.avi", "FaceCam.avi"]
+
+        dlg = open_camera_timing_dialog(win)
+        assert isinstance(dlg, CameraTimingDialog)
+        combo_labels = [dlg.camera_combo.itemText(i) for i in range(dlg.camera_combo.count())]
+        assert all("joined_trials" not in text for text in combo_labels)
+        assert "Joined per-trial timings active:" in dlg.summary_label.text()
+        dlg.close()
+
+        # SessionState (.avv) round-trip preserves segments instead of disposable cache CSVs.
+        state = SessionState.from_dict(win._build_session_state().to_dict())
+        for ve in state.videos:
+            assert "segments" in ve.metadata
+            assert "joined_timestamps.csv" not in str(ve.metadata)
+    finally:
+        recovery.recovery_dir = orig_recovery  # type: ignore[assignment]
+        if isValid(win):
+            win.close()
+
+
+def test_default_sidecar_loading_aligns_first_and_other_cameras_consistently(
+    qapp, qtbot, tmp_path: Path
+) -> None:
+    """Default AOL text and CSV camera timing sidecars keep Camera 1 and Camera 2 aligned."""
+    from shiboken6 import isValid
+
+    from avialsync.ui import recovery
+    from avialsync.ui.main_window import MainWindow
+
+    recovery_root = tmp_path / "recovery"
+    recovery_root.mkdir()
+    orig_recovery = recovery.recovery_dir
+    recovery.recovery_dir = lambda: recovery_root  # type: ignore[assignment]
+    win = MainWindow()
+    qtbot.addWidget(win)
+    win.show()
+    try:
+        qtbot.waitUntil(lambda: not win._job_manager.jobs(), timeout=5_000)
+
+        # Case 1: Sibling AOL relative-times files with software wall-clock jitter (35 ms apart)
+        # and Camera 1 having non-zero container start_time (pts starting at 50 ticks = 0.50 s).
+        aol_dir = tmp_path / "aol_pair"
+        aol_dir.mkdir()
+        cam1 = aol_dir / "Cam1.mkv"
+        with av.open(str(cam1), mode="w", format="matroska") as container:
+            stream = container.add_stream("mjpeg", rate=100)
+            stream.width, stream.height, stream.pix_fmt = 64, 48, "yuvj420p"
+            stream.time_base = Fraction(1, 100)
+            stream.codec_context.time_base = Fraction(1, 100)
+            for idx in range(6):
+                frame = av.VideoFrame.from_ndarray(
+                    np.full((48, 64, 3), 60 + idx, dtype=np.uint8), format="rgb24"
+                )
+                frame.pts = 50 + idx  # non-zero container start_time = 0.50 s!
+                for pkt in stream.encode(frame):
+                    container.mux(pkt)
+            for pkt in stream.encode():
+                container.mux(pkt)
+        (aol_dir / "Cam1-relative times.txt").write_text(
+            "\n".join(f"{i + 1}\t{i * 10.0:.3f}\t03-09-2026;12:00:05.1000" for i in range(6))
+            + "\n",
+            encoding="utf-8",
+        )
+        cam2 = _camera(
+            aol_dir,
+            "Cam2",
+            6,
+            10.0,
+            90,
+            first_stamp=dt.datetime(2026, 9, 3, 12, 0, 5, 135000),
+        )
+
+        win._load_video(cam1)
+        win._load_video(cam2)
+        qtbot.waitUntil(
+            lambda: {str(cam1), str(cam2)}.issubset(set(win.video_grid.pane_paths())),
+            timeout=10_000,
+        )
+        qtbot.waitUntil(lambda: not win._job_manager.jobs(), timeout=10_000)
+
+        # Neither Cam1's container start_time (0.50 s) nor software stamp jitter (35 ms)
+        # shifts Camera 1 differently from Camera 2!
+        assert win.base_offset(str(cam1)) == pytest.approx(0.0, abs=1e-6)
+        assert win.base_offset(str(cam2)) == pytest.approx(0.0, abs=1e-6)
+        tm1 = win.video_grid.time_map_for(str(cam1))
+        tm2 = win.video_grid.time_map_for(str(cam2))
+        assert tm1 is not None and tm2 is not None
+        assert tm1.to_master(0.50) == pytest.approx(0.0, abs=1e-6)
+        assert tm2.to_master(0.0) == pytest.approx(0.0, abs=1e-6)
+        assert tm1.to_master(0.55) == pytest.approx(0.05, abs=1e-6)
+        assert tm2.to_master(0.05) == pytest.approx(0.05, abs=1e-6)
+    finally:
+        recovery.recovery_dir = orig_recovery  # type: ignore[assignment]
+        if isValid(win):
+            win.close()
+
+
+def test_default_epoch_csv_sidecars_align_first_and_second_cameras_consistently(
+    qapp, qtbot, tmp_path: Path
+) -> None:
+    """Epoch CSV camera timing sidecars do not let Camera 1 container start_time skew alignment."""
+    from shiboken6 import isValid
+
+    from avialsync.ui import recovery
+    from avialsync.ui.main_window import MainWindow
+
+    rec = tmp_path / "rec"
+    rec.mkdir()
+    orig = recovery.recovery_dir
+    recovery.recovery_dir = lambda: rec  # type: ignore[assignment]
+    win = MainWindow()
+    qtbot.addWidget(win)
+    win.show()
+    try:
+        qtbot.waitUntil(lambda: not win._job_manager.jobs(), timeout=5_000)
+        csv_dir = tmp_path / "csv_pair"
+        csv_dir.mkdir()
+        cam_a = _camera_with_csv_timing(csv_dir, "CamA", 5, 10.0, 100, 40)
+        cam_b = _camera_with_csv_timing(csv_dir, "CamB", 5, 10.0, 100, 90)
+        t0 = 1_700_000_000.0
+        # CamA starts 0.250 s AFTER CamB on the shared Unix epoch clock!
+        (csv_dir / "CamA_timestamps.csv").write_text(
+            "frame,time_s\n"
+            + "\n".join(f"{i},{t0 + 0.25 + i * 0.01:.6f}" for i in range(5))
+            + "\n",
+            encoding="utf-8",
+        )
+        (csv_dir / "CamB_timestamps.csv").write_text(
+            "frame,time_s\n" + "\n".join(f"{i},{t0 + i * 0.01:.6f}" for i in range(5)) + "\n",
+            encoding="utf-8",
+        )
+        win._load_video(cam_a)
+        win._load_video(cam_b)
+        qtbot.waitUntil(
+            lambda: {str(cam_a), str(cam_b)}.issubset(set(win.video_grid.pane_paths())),
+            timeout=10_000,
+        )
+        qtbot.waitUntil(lambda: not win._job_manager.jobs(), timeout=10_000)
+        tm_a = win.video_grid.time_map_for(str(cam_a))
+        tm_b = win.video_grid.time_map_for(str(cam_b))
+        assert tm_a is not None and tm_b is not None
+        # Master zero was adopted from CamA (first loaded: t0 + 0.25), so CamA starts at 0.0
+        # and CamB starts at -0.25 — exact 250 ms separation preserved!
+        assert tm_a.to_master(0.0) - tm_b.to_master(0.0) == pytest.approx(0.25, abs=1e-6)
+    finally:
+        recovery.recovery_dir = orig  # type: ignore[assignment]
+        if isValid(win):
+            win.close()

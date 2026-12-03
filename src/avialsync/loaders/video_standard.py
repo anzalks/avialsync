@@ -390,6 +390,7 @@ class VideoStandardLoader(VideoSource):
             align_frames_to_source,
             read_aol_frame_timing,
             read_camera_frame_timing,
+            shared_aol_folder_epoch,
         )
 
         sidecar = Path(str(sidecar_value))
@@ -410,7 +411,11 @@ class VideoStandardLoader(VideoSource):
             return
         self._dropped_frames = timing.dropped_frames
         self._timing_file = str(sidecar)
-        self._timing_start_epoch = timing.start_epoch
+        self._timing_start_epoch = (
+            shared_aol_folder_epoch(sidecar) or timing.start_epoch
+            if timing.unit == "aol_relative_ms"
+            else timing.start_epoch
+        )
         source = self._frame_times
         if source is None or len(source) < 2:
             logger.warning(
@@ -448,6 +453,10 @@ class VideoStandardLoader(VideoSource):
     def timing_file(self) -> str:
         """Path to the frame-timing sidecar bound on open, or ``""``."""
         return self._timing_file
+
+    def timing_summary(self) -> str:
+        """Human-readable timing provenance for source cards and properties."""
+        return Path(self._timing_file).name if self._timing_file else ""
 
     def timing_start_epoch(self) -> float | None:
         """Wall-clock UTC epoch of the first timed frame when recorded, else ``None``."""

@@ -17,12 +17,17 @@ if TYPE_CHECKING:
 
 
 def short_status(
-    entry: SyncProvenance | None, adjusted: bool = False, timing_file: str = ""
+    entry: SyncProvenance | None,
+    adjusted: bool = False,
+    timing_file: str = "",
+    joined_summary: str = "",
 ) -> str:
     """Separate placement, explicit manual choices, precision and stale evidence."""
     if entry is None:
         if adjusted:
             return tr("Manual timing · unverified")
+        if joined_summary:
+            return tr("Joined trial timings · {name}").format(name=joined_summary)
         if timing_file:
             return tr("Frame timing file · {name}").format(name=Path(timing_file).name)
         return tr("Recorded timestamps · unverified")
@@ -43,6 +48,8 @@ def short_status(
 
 def refresh_cards(window: MainWindow) -> None:
     """Update only on document changes; labels never participate in clock ticks."""
+    from avialsync.loaders.aol_camera_join import joined_timing_summary
+
     records = {entry.target_id: entry for entry in window._sync_provenance}
     cards: dict[str, QWidget | None] = dict(window.sidebar._video_widgets)
     cards.update({path: window.sidebar.sensor_widget(path) for path in window._sensor_cache_dirs})
@@ -62,12 +69,18 @@ def refresh_cards(window: MainWindow) -> None:
                 layout.insertWidget(1, label)
         adjusted = window._recorded_mappings.get(path, (0.0, 0.0)) != (0.0, 0.0)
         inspection = window._inspections.get(path)
-        timing_file = (
-            str((inspection.import_config or {}).get("frame_timestamps") or "")
-            if inspection
-            else ""
+        cfg = (inspection.import_config or {}) if inspection else {}
+        timing_file = str(cfg.get("frame_timestamps") or "")
+        segs = cfg.get("segments")
+        joined_summary = joined_timing_summary(segs) if isinstance(segs, list) else ""
+        label.setText(
+            short_status(
+                records.get(path),
+                adjusted,
+                timing_file=timing_file,
+                joined_summary=joined_summary,
+            )
         )
-        label.setText(short_status(records.get(path), adjusted, timing_file=timing_file))
         label.setToolTip(window.alignment_confidence(path))
         label.setAccessibleDescription(window.alignment_confidence(path))
 

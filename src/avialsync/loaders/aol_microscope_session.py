@@ -187,15 +187,17 @@ def camera_items(
         items: list[SessionItem] = []
         for pair in pairs:
             for _camera, (video, timing) in sorted(camera_files(pair.camera.folder).items()):
+                cam_cfg: dict[str, Any] = {
+                    "frame_timestamps": str(timing),
+                    "start_time": 0.0,
+                }
+                if timing.name.lower().endswith("relative times.txt"):
+                    cam_cfg["frame_timestamps_format"] = "aol_relative_ms"
                 items.append(
                     SessionItem(
                         path=video,
                         loader=VideoStandardLoader,
-                        config={
-                            "frame_timestamps": str(timing),
-                            "frame_timestamps_format": "aol_relative_ms",
-                            "start_time": 0.0,
-                        },
+                        config=cam_cfg,
                         label=f"{video.name} — camera, {_placement(trials[0], pair)}",
                         source_epoch=None if epoch is None else epoch + pair.offset,
                     )

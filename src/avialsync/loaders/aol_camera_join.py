@@ -57,10 +57,10 @@ logger = logging.getLogger(__name__)
 
 #: Last path part of a joined camera's source id: ``<first segment video>/joined_trials``.
 JOINED_NAME = "joined_trials"
+# 8: monotonic per-segment counter rebasing + real segment end for gap preservation.
 # 7: each file at its trial's start, gaps kept (D-217). 6: a manifest of the
-# trial files, with their frame ticks, instead of a copy (D-216; 3 and 4 were
-# the concat lists that could not seek, 5 stored no ticks).
-_JOIN_VERSION = 7
+# trial files, with their frame ticks, instead of a copy (D-216).
+_JOIN_VERSION = 8
 _VIDEO_NAME = "joined.mkv"
 _MANIFEST_NAME = "joined.segments.json"
 _STAMPS_NAME = "joined_timestamps.csv"
@@ -100,11 +100,14 @@ class CameraSegment:
 
 def _cameras_in(folder: Path) -> dict[str, tuple[Path, Path]]:
     """``camera -> (video, timing file)`` for the camera recordings in *folder*."""
+    from avialsync.loaders.camera_timing import discover_camera_timing_file
+
     found: dict[str, tuple[Path, Path]] = {}
     try:
         children = sorted(folder.iterdir())
     except OSError:
         return found
+    seen_stems: set[str] = set()
     for timing in children:
         if not timing.name.endswith(_TIMING_SUFFIX):
             continue
@@ -113,9 +116,28 @@ def _cameras_in(folder: Path) -> dict[str, tuple[Path, Path]]:
             for candidate in (folder / f"{camera}{suffix}", folder / f"{camera}{suffix.upper()}"):
                 if candidate.is_file():
                     found[camera] = (candidate, timing)
+                    seen_stems.add(camera.casefold())
                     break
             if camera in found:
                 break
+    video_candidates = sorted(
+        (
+            child
+            for child in children
+            if child.is_file()
+            and not child.name.startswith(".")
+            and child.suffix.lower() in _VIDEO_SUFFIXES
+        ),
+        key=lambda item: (item.stem.casefold(), item.suffix.lower() != ".mp4"),
+    )
+    for video in video_candidates:
+        key = video.stem.casefold()
+        if key in seen_stems:
+            continue
+        discovered = discover_camera_timing_file(video)
+        if discovered is not None and discovered.path.parent == folder:
+            found[video.stem] = (video, discovered.path)
+            seen_stems.add(key)
     return found
 
 
@@ -257,10 +279,11 @@ def camera_segments(
         if not cameras or trial not in starts:
             continue
         length = lengths[trial]
-        outside = pair.offset >= length
-        if pair.offset < 0.0:
-            span = _recorded_span(next(iter(cameras.values()))[1])
-            outside = span is not None and pair.offset + span < 0.0
+        spans = {cam: _recorded_span(timing) for cam, (_video, timing) in cameras.items()}
+        known_spans = [s for s in spans.values() if s is not None]
+        outside = pair.offset >= length or (
+            pair.offset < 0.0 and bool(known_spans) and pair.offset + max(known_spans) < 0.0
+        )
         if outside:
             notes.append(
                 f"{folder.name}'s cameras recorded outside trial {trial.name} "
@@ -268,6 +291,9 @@ def camera_segments(
             )
             continue
         for camera, (video, timing) in cameras.items():
+            cam_span = spans.get(camera)
+            if pair.offset < 0.0 and cam_span is not None and pair.offset + cam_span < 0.0:
+                continue
             joined.setdefault(camera, []).append(
                 CameraSegment(video, timing, starts[trial], length, pair.offset)
             )
@@ -279,8 +305,32 @@ def joined_source_id(segments: Sequence[CameraSegment]) -> Path:
     return segments[0].video / JOINED_NAME
 
 
+def joined_timing_summary(segments: Sequence[Mapping[str, Any]]) -> str:
+    """Summarize per-trial camera timing files across a joined camera's segments."""
+    names = [
+        Path(str(seg["timing"])).name
+        for seg in segments
+        if isinstance(seg, Mapping) and seg.get("timing")
+    ]
+    if not names:
+        return ""
+    unique = list(dict.fromkeys(names))
+    count = len(names)
+    head = unique[0] if len(unique) == 1 else f"{unique[0]} (+{len(unique) - 1} more)"
+    trial_word = "trial" if count == 1 else "trials"
+    return f"{head} ({count} {trial_word} joined)"
+
+
 def _timing_rows(path: Path) -> tuple[np.ndarray, np.ndarray]:
-    """``(frame counters, seconds since the first frame)`` from a relative-times file."""
+    """``(frame counters, seconds since the first frame)`` from a camera timing file."""
+    from avialsync.loaders.camera_timing import read_camera_frame_timing
+
+    parsed = read_camera_frame_timing(path, explicit=True)
+    if parsed is not None:
+        return (
+            np.asarray(parsed.frame_numbers, dtype=np.float64),
+            np.asarray(parsed.times_s, dtype=np.float64),
+        )
     counters: list[float] = []
     seconds: list[float] = []
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -296,6 +346,21 @@ def _timing_rows(path: Path) -> tuple[np.ndarray, np.ndarray]:
         raise SourceOpenError(f"{path.name} holds no usable frame times.")
     times = np.asarray(seconds, dtype=np.float64)
     return np.asarray(counters, dtype=np.float64), times - times[0]
+
+
+def _rebased_segment_counters(
+    counters: np.ndarray, first: int, keep: int, counter_base: int
+) -> tuple[np.ndarray, int]:
+    """Keep intra-trial exposure drops while advancing cleanly by +1 across trials."""
+    raw = np.round(counters[first:keep]).astype(np.int64)
+    if len(raw) == 0:
+        return raw, counter_base
+    if len(raw) > 1 and bool(np.all(np.diff(raw) > 0)):
+        local = raw - int(raw[0]) + 1
+    else:
+        local = np.arange(1, len(raw) + 1, dtype=np.int64)
+    shifted = local + counter_base
+    return shifted, int(shifted[-1])
 
 
 class _JoinCache(CacheManager):
@@ -334,7 +399,7 @@ def _join(
     import av
 
     rows: list[str] = []
-    counter_base = 0.0
+    counter_base = 0
     # Packet times are written in milliseconds.
     time_base = Fraction(1, 1000)
     with av.open(str(video_out), mode="w", format="matroska") as output:
@@ -348,6 +413,7 @@ def _join(
             if first >= keep:
                 progress((number + 1) / len(segments))
                 continue
+            seg_counters: list[int] = []
             with av.open(str(segment.video)) as source:
                 source_stream = source.streams.video[0]
                 if stream is None:
@@ -355,6 +421,7 @@ def _join(
                     stream.time_base = time_base
                 frame = 0
                 last_pts: int | None = None
+                kept_instants: list[int] = []
                 for packet in source.demux(source_stream):
                     if packet.size == 0 or packet.pts is None:
                         continue
@@ -372,9 +439,15 @@ def _join(
                         packet.pts = packet.dts = round(instant * 1000)
                         packet.time_base = time_base
                         output.mux(packet)
-                        rows.append(f"{int(counter_base + counters[frame])},{round(instant * 1e9)}")
+                        kept_instants.append(round(instant * 1e9))
                     frame += 1
-            counter_base += float(counters[min(keep, len(counters)) - 1])
+            actual_keep = min(keep, first + len(kept_instants))
+            shifted, counter_base = _rebased_segment_counters(
+                counters, first, actual_keep, counter_base
+            )
+            seg_counters = [int(c) for c in shifted]
+            for cnt, ns in zip(seg_counters, kept_instants, strict=True):
+                rows.append(f"{cnt},{ns}")
             progress((number + 1) / len(segments))
     stamps_out.write_text("\n".join(rows) + "\n", encoding="utf-8")
 
@@ -427,7 +500,7 @@ def _manifest(
     kept: list[Segment] = []
     kept_ticks: list[np.ndarray] = []
     shared_base: Fraction | None = None
-    counter_base = 0.0
+    counter_base = 0
     for number, segment in enumerate(segments):
         counters, times = _timing_rows(segment.timing)
         placed = segment.offset + times
@@ -443,17 +516,18 @@ def _manifest(
         if shared_base is not None and time_base != shared_base:
             return False  # one joined timeline needs one time base
         shared_base = time_base
-        keep = min(keep, len(ticks))
+        keep = min(keep, len(ticks), len(placed))
         if first >= keep:
             progress((number + 1) / len(segments))
             continue
         start = segment.start + float(placed[first])
-        kept.append(Segment(str(segment.video.resolve()), first, keep, start))
+        end = segment.start + float(placed[keep - 1])
+        kept.append(Segment(str(segment.video.resolve()), first, keep, start, end))
         kept_ticks.append(ticks[first:keep])
-        for frame in range(first, keep):
+        shifted, counter_base = _rebased_segment_counters(counters, first, keep, counter_base)
+        for idx, frame in enumerate(range(first, keep)):
             instant = segment.start + float(placed[frame])
-            rows.append(f"{int(counter_base + counters[frame])},{round(instant * 1e9)}")
-        counter_base += float(counters[min(keep, len(counters)) - 1])
+            rows.append(f"{int(shifted[idx])},{round(instant * 1e9)}")
         progress((number + 1) / len(segments))
     if not kept:
         return False
@@ -479,6 +553,7 @@ class AOLJoinedCameraSource(VideoStandardLoader):
         self._segments: list[CameraSegment] = []
         self._source_id: Path | None = None
         self._joined: Path | None = None
+        self._join_config: dict[str, Any] = {}
 
     @classmethod
     def display_name(cls) -> str:
@@ -494,6 +569,7 @@ class AOLJoinedCameraSource(VideoStandardLoader):
         if not segments:
             raise SourceOpenError("A joined camera needs its trial segments.")
         self._segments, self._source_id, self._config = segments, path, dict(config)
+        self._join_config = dict(config)
 
     def needs_conversion(self) -> bool:
         return True
@@ -547,14 +623,30 @@ class AOLJoinedCameraSource(VideoStandardLoader):
         # timeline's zero when early trials have no camera recording, or the
         # first recording did not start on its trigger: its own stamp says.
         start = _first_instant(entry / _STAMPS_NAME)
-        config.update({"frame_timestamps": str(entry / _STAMPS_NAME), "start_time": start})
+        config.update(
+            {
+                "frame_timestamps": str(entry / _STAMPS_NAME),
+                "frame_timestamps_unit": "ns",
+                "start_time": start,
+            }
+        )
         super().open(joined, config)
+        self._timing_file = ""
+        self._timing_start_epoch = None
         mapping = self.exact_time_mapping()
         if mapping is not None and len(mapping[0]) > 1:
             # The container's declared rate is not the camera's: the camera's
             # own recorded frame times say what it really ran at.
             self._fps = 1.0 / float(np.median(np.diff(mapping[0])))
         return joined
+
+    def import_config(self) -> dict[str, Any]:
+        """Persist joined-trial ``segments`` rather than the internal cache sidecar."""
+        return {k: v for k, v in self._join_config.items() if not str(k).startswith("_")}
+
+    def timing_summary(self) -> str:
+        """Describe the per-trial camera timing files joined into this stream."""
+        return joined_timing_summary([seg.to_config() for seg in self._segments])
 
     def media_path(self) -> Path:
         if self._joined is None:

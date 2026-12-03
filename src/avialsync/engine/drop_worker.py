@@ -229,6 +229,11 @@ class DropScanWorker(QObject):
                 name,
                 self._layout.anchor_epoch,
             )
+            self._layout = dataclasses.replace(
+                self._layout,
+                items=[*self._layout.items, *layout.items],
+                warnings=[*self._layout.warnings, *layout.warnings],
+            )
         else:
             self._layout = layout
 

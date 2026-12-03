@@ -503,6 +503,30 @@ def build_manifest(session_dir: Path) -> AOLManifest:
         except Exception as e:
             logger.warning("Failed to parse timing file %s: %s", timing_file.name, e)
 
+    # Also discover associated CSV / text camera timing files for any camera lacking
+    # an AOL ``*-relative times.txt`` file.
+    from avialsync.loaders.camera_timing import discover_camera_timing_file
+
+    for video in manifest.videos:
+        cam_label = (
+            _camera_label_from_labeled(video)
+            if video.parent.name == "labeled_videos"
+            else video.stem
+        )
+        if cam_label in manifest.timing_files:
+            continue
+        discovered = discover_camera_timing_file(video, nominal_fps=manifest.camera_fps)
+        if discovered is not None:
+            manifest.timing_files[cam_label] = discovered.path
+            if discovered.start_epoch is not None:
+                manifest.camera_start_epochs[cam_label] = discovered.start_epoch
+                manifest.video_start_epochs[str(video)] = discovered.start_epoch
+                if manifest.anchor_date is None:
+                    dt_utc = datetime.datetime.fromtimestamp(
+                        discovered.start_epoch, tz=datetime.UTC
+                    )
+                    manifest.anchor_date = dt_utc.strftime("%Y-%m-%d")
+
     logger.info(
         "AOL manifest: %d videos, %d EKS files, encoder=%s, %d timing files, fps=%.1f",
         len(manifest.videos),
@@ -962,7 +986,8 @@ def _video_items(manifest: AOLManifest, anchor_epoch: float, registry: Any) -> l
         timing_file = manifest.timing_files.get(camera_label)
         if timing_file is not None:
             config["frame_timestamps"] = str(timing_file)
-            config["frame_timestamps_format"] = "aol_relative_ms"
+            if timing_file.name.lower().endswith("relative times.txt"):
+                config["frame_timestamps_format"] = "aol_relative_ms"
             config["start_time"] = 0.0
         elif manifest.camera_fps > 0:
             config["fps"] = manifest.camera_fps

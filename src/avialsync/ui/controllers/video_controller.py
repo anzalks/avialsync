@@ -23,7 +23,7 @@ from PySide6.QtCore import QThread, QTimer
 
 from avialsync.core.errors import SourceOpenError
 from avialsync.core.inspection import SourceInspection
-from avialsync.core.source import VideoSource
+from avialsync.core.source import VideoSource, source_display_name
 from avialsync.core.timeline import PreparedExactMapping, TimeMap
 from avialsync.ui import video_levels
 from avialsync.ui.controllers import (
@@ -138,11 +138,12 @@ def set_video_coverage(
     # a local in this function, so nothing downstream knew a camera had been
     # moved 1.77e9 s to reach master zero: the pane's own TimeMap never heard,
     # and the first hand nudge overwrote the whole mapping with the nudge.
-    base = window.declare_base_offset(path, source_bounds[0])
+    has_exact = exact_master is not None and exact_source is not None and len(exact_master) >= 2
+    base = window.declare_base_offset(path, 0.0 if has_exact else source_bounds[0])
     if offset == 0.0 and drift_ms_per_hour == 0.0:
         offset = base
 
-    if exact_master is not None and exact_source is not None and len(exact_master) >= 2:
+    if has_exact and exact_master is not None:
         master_bounds = (float(exact_master[0]), float(exact_master[-1]))
     else:
         mapping = TimeMap(offset, drift_ms_per_hour)
@@ -269,6 +270,22 @@ def _record_video_inspection(
     window.refresh_alignment_badges()
 
 
+def _add_sidebar_video(window: MainWindow, original_path: str, video_metadata: Any) -> None:
+    meta = {
+        "codec": video_metadata.codec,
+        "fps": video_metadata.nominal_fps,
+        "measured_fps": video_metadata.measured_fps,
+        "is_vfr": video_metadata.is_vfr,
+        "duration": video_metadata.duration,
+        "file_size_bytes": video_metadata.file_size_bytes,
+    }
+    item_label = window.session_runtime.item_labels.get(original_path, "")
+    if item_label:
+        window.sidebar.add_video(original_path, meta, item_label)
+    else:
+        window.sidebar.add_video(original_path, meta)
+
+
 def create_video_pane(
     window: MainWindow, original_path: str, loader: object, media_path: str
 ) -> None:
@@ -287,7 +304,9 @@ def create_video_pane(
         # container's sidecar claims would undo an explicit decision.
         exact_mapping = _declared_exact_mapping(loader, original_path)
     bounds = loader.time_bounds()
-    base_place = window.declare_base_offset(original_path, bounds[0])
+    base_place = window.declare_base_offset(
+        original_path, 0.0 if exact_mapping is not None else bounds[0]
+    )
     if exact_mapping is not None and not had_pending_exact and base_place != 0.0 and offset == 0.0:
         shifted = PreparedExactMapping.prepare(exact_mapping[0] - base_place, exact_mapping[1])
         exact_mapping = (shifted.master, shifted.source)
@@ -308,15 +327,7 @@ def create_video_pane(
         on_file_loaded=window._on_video_pane_ready,
     )
     video_metadata = loader.video_metadata()
-    metadata = {
-        "codec": video_metadata.codec,
-        "fps": video_metadata.nominal_fps,
-        "measured_fps": video_metadata.measured_fps,
-        "is_vfr": video_metadata.is_vfr,
-        "duration": video_metadata.duration,
-        "file_size_bytes": video_metadata.file_size_bytes,
-    }
-    window.sidebar.add_video(original_path, metadata)
+    _add_sidebar_video(window, original_path, video_metadata)
     window.sidebar.set_video_loader(original_path, loader)
     window.sidebar.set_video_pane(original_path, pane)
     # A camera opened after a layer was switched off must not come up showing
@@ -395,7 +406,7 @@ def create_video_pane(
         # source resolves its own rate, so one waiting on a different camera
         # stays waiting.
         window._rebind_frame_indexed_sources()
-    window.transport.set_status(f"Ready · loaded {Path(original_path).name}")
+    window.transport.set_status(f"Ready · loaded {source_display_name(original_path)}")
 
 
 def on_video_open_error(window: MainWindow, path: str, error: str) -> None:
@@ -406,12 +417,13 @@ def on_video_open_error(window: MainWindow, path: str, error: str) -> None:
     # Drop the failed file from the ordering so later files still get built.
     if path in window.video_load_state.request_order:
         window.video_load_state.request_order.remove(path)
-    window.transport.set_status(f"Video failed: {Path(path).name}", "error")
+    display = source_display_name(path)
+    window.transport.set_status(f"Video failed: {display}", "error")
     # Not a modal: the rest of the session loaded and stays usable, which is
     # the point of never blocking. The raw text goes behind Show details.
     window.report_failure(
         SourceOpenError(error),
-        doing=f"Could not open {Path(path).name}",
+        doing=f"Could not open {display}",
     )
     window._build_next_video_pane()
 

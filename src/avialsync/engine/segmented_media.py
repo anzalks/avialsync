@@ -61,12 +61,15 @@ class Segment:
 
     ``start`` is where the first kept frame sits on the joined video's
     timeline, in seconds; ``None`` puts it one frame after the previous file.
+    ``end`` optionally records the real timeline instant of the last kept frame
+    so inter-trial gaps stay intact even when container nominal FPS differs.
     """
 
     path: str
     first: int
     stop: int
     start: float | None = None
+    end: float | None = None
 
 
 def is_segmented(path: Path | str) -> bool:
@@ -159,6 +162,7 @@ def write_manifest(
         "segments": [
             {"path": s.path, "first": s.first, "stop": s.stop}
             | ({} if s.start is None else {"start": s.start})
+            | ({} if s.end is None else {"end": s.end})
             for s in segments
         ]
     }
@@ -179,6 +183,7 @@ def read_manifest(path: Path | str) -> list[Segment]:
                 int(item["first"]),
                 int(item["stop"]),
                 None if item.get("start") is None else float(item["start"]),
+                None if item.get("end") is None else float(item["end"]),
             )
             for item in payload["segments"]
         ]
@@ -243,16 +248,27 @@ class SegmentedReader(PyAVReader):
         #: Per segment: the shift from its own times to the joined timeline.
         self._shifts: list[float] = []
         offset = 0.0
+        prev_real_end: float | None = None
+        prev_step = 0.0
         for segment, local_ticks, base in zip(self._segments, self._ticks, bases, strict=True):
             local = local_ticks * base
             # A file placed before the previous one ends would reorder frames;
-            # it follows on instead, as a file with no place of its own does.
-            begin = offset if segment.start is None else max(segment.start, offset)
+            # it follows on instead, while preserving real inter-trial gaps
+            # even when container nominal FPS is slower than capture FPS.
+            if segment.start is None:
+                begin = offset
+            elif prev_real_end is not None and segment.start > prev_real_end:
+                real_gap = segment.start - prev_real_end
+                begin = max(segment.start, offset, offset - prev_step + real_gap)
+            else:
+                begin = max(segment.start, offset)
             shift = begin - float(local[0])
             times.append(local + shift)
             self._shifts.append(shift)
             step = float(np.median(np.diff(local))) if len(local) > 1 else base
             offset = float(local[-1]) + shift + step
+            prev_real_end = segment.end
+            prev_step = step
         self._frame_times = np.concatenate(times)
 
     def _read_tables(self) -> list[tuple[np.ndarray, np.ndarray, float]]:

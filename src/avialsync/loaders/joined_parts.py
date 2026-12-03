@@ -87,6 +87,7 @@ class JoinedVideoSource(VideoStandardLoader):
         super().__init__()
         self._parts: list[dict[str, Any]] = []
         self._joined: Path | None = None
+        self._parts_config: dict[str, Any] = {}
 
     @classmethod
     def display_name(cls) -> str:
@@ -99,6 +100,7 @@ class JoinedVideoSource(VideoStandardLoader):
 
     def open(self, path: Path, config: dict[str, Any]) -> None:
         self._parts, self._config = _parts(config), dict(config)
+        self._parts_config = dict(config)
 
     def needs_conversion(self) -> bool:
         return True
@@ -155,6 +157,10 @@ class JoinedVideoSource(VideoStandardLoader):
         if self._joined is None:
             raise SourceOpenError("A joined video has not been prepared.")
         return self._joined
+
+    def import_config(self) -> dict[str, Any]:
+        """Persist joined ``parts`` for session save and restore."""
+        return {k: v for k, v in self._parts_config.items() if not str(k).startswith("_")}
 
 
 def _loader_class(name: str) -> type[TimeSeriesSource]:

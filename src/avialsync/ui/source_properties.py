@@ -189,10 +189,13 @@ class VideoPropertiesPanel(_PropertiesBase):
         depth = bit_depth_of(metadata.pixel_format)
         self._add_row("Bit depth", f"{depth}-bit" if depth is not None else "—")
         self._add_row("Timing", "VFR" if metadata.is_vfr else "CFR")
+        timing_summary = getattr(lo, "timing_summary", lambda: "")()
         timing_src = getattr(lo, "timing_file", lambda: "")()
         self._add_row(
             "Frame timing",
-            Path(str(timing_src)).name if timing_src else "Video container",
+            str(timing_summary)
+            if timing_summary
+            else (Path(str(timing_src)).name if timing_src else "Video container"),
         )
         self._add_row("Nominal CFR", f"{format_rate(metadata.nominal_fps)} fps")
         if metadata.is_vfr:

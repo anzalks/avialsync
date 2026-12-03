@@ -18,6 +18,7 @@ from avialsync.loaders.camera_timing import (
     align_frames_to_source,
     discover_camera_timing_file,
     read_camera_frame_timing,
+    shared_aol_folder_epoch,
 )
 from avialsync.ui import tracking_timing
 from avialsync.ui.sync_acceptance import install_sync_mapping
@@ -224,9 +225,11 @@ def apply_camera_frame_timing(
 
     if timing is not None and timing.start_epoch is not None:
         if camera_path not in window.timebase.declared_epochs:
-            window.timebase.declared_epochs[camera_path] = float(timing.start_epoch)
-            bounds = window._video_source_bounds.get(camera_path, (0.0, 0.0))
-            window.declare_base_offset(camera_path, bounds[0])
+            epoch = (
+                shared_aol_folder_epoch(timing.path) if timing.unit == "aol_relative_ms" else None
+            ) or timing.start_epoch
+            window.timebase.declared_epochs[camera_path] = float(epoch)
+            window.declare_base_offset(camera_path, 0.0)
 
     effective = window.effective_offset(camera_path, chosen_offset)
     previous = next(

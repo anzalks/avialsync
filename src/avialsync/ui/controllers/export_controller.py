@@ -70,7 +70,9 @@ def start_region_stats(window: MainWindow, t0: float, t1: float) -> None:
         worker.finished.connect(window._on_region_stats_finished)
         worker.error.connect(window._on_region_stats_error)
 
-    window._run_job(worker, label=tr("Measuring the A/B region"), configure=_wire)
+    window._run_job(
+        worker, label=tr("Measuring the A/B region"), configure=_wire, announce_after_s=0.5
+    )
 
 
 def on_region_stats_finished(window: MainWindow, request_id: int, stats: object) -> None:

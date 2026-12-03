@@ -52,6 +52,17 @@ full history is in git. Versions follow the tags in the repository.
   behaviour keys in `Edits` (D-257).
 
 ### Fixed
+- AOL joined-trial cameras (`AOLJoinedCameraSource`) and default `.txt`/`.csv` camera frame-timing
+  sidecars now align consistently across all cameras: a first camera starting on a later trial or
+  carrying a non-zero container `start_time` no longer shifts `session_start_time` relative to other
+  cameras, sibling AOL `*-relative times.txt` files share one median trigger epoch, 0-based CSV
+  frame counters advance monotonically across joined trials while keeping inter-trial gaps at high
+  frame rates, `.avv` sessions persist joined `segments` instead of disposable cache CSVs, and video
+  cards, tile labels, `Properties`, and `Align Camera Frame Timings…` display the camera name and
+  joined timing files instead of `joined_trials` (D-258).
+- Setting or dragging `A–B` measure pins across dense 128+ channel stacks now reuses `PlotItem`
+  measure lines, skips culled off-screen rows, and pools readout delta/statistics widgets to stay
+  within the 500 ms UI responsiveness budget on all platforms (D-257).
 - Hiding or clearing all plotted channels and re-enabling them now restores full-width plot geometry
   immediately instead of leaving rows compressed in a corner (D-257).
 - Menu, checkbox, tree, and table checkmarks now share one crisp accent-coloured tick (`system_accent`,

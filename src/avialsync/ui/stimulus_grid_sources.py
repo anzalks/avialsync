@@ -16,6 +16,7 @@ import numpy as np
 
 from avialsync.core.channel_reader import MappedChannelReader
 from avialsync.core.pyramid import PyramidReader
+from avialsync.core.source import source_display_name
 from avialsync.engine.export_worker import ReaderReference
 from avialsync.engine.stimulus_grid_imaging import GridImaging
 from avialsync.engine.stimulus_grid_layout import GridLabels, GridVideo
@@ -44,7 +45,7 @@ _PALETTE = palette_for_surface(dark_surface=True)
 
 def _source_label(window: MainWindow, source_id: str) -> str:
     """A data source as the session named it, else by its file."""
-    return window.session_runtime.item_labels.get(source_id) or Path(source_id).name
+    return window.session_runtime.item_labels.get(source_id) or source_display_name(source_id)
 
 
 def camera_rows(window: MainWindow) -> list[PictureRowOption]:
@@ -60,7 +61,7 @@ def camera_rows(window: MainWindow) -> list[PictureRowOption]:
         enabled = window.overlay_state.is_visible("camera.stimulus_blinker", path)
         video = GridVideo(
             Path(media(path)),
-            Path(path).name,
+            source_display_name(path, with_qualifier=False),
             pane.time_map,
             pane.display_levels(),
             blinkers=selected_blinkers if enabled else (),

@@ -17,13 +17,13 @@ from __future__ import annotations
 import datetime
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QPoint, QRect, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPalette, QRegion
 from PySide6.QtWidgets import QApplication, QWidget
 
+from avialsync.core.source import source_display_name
 from avialsync.engine.snapshot import (
     GridCell,
     SnapshotFigure,
@@ -351,7 +351,11 @@ def _displayed_cameras(window: MainWindow) -> list[tuple[VideoPane, str]]:
             continue
         # The grid blanks a lone camera's on-video label, but a figure read
         # later still has to say which recording it is looking at.
-        title = Path(paths[index]).name if index < len(paths) else f"Camera {index + 1}"
+        title = (
+            source_display_name(paths[index], with_qualifier=False)
+            if index < len(paths)
+            else f"Camera {index + 1}"
+        )
         cameras.append((pane, title))
     return cameras
 
