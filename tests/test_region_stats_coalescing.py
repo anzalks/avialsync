@@ -20,6 +20,7 @@ def window(qapp: QApplication, qtbot, tmp_path, monkeypatch) -> MainWindow:
     monkeypatch.setattr(recovery, "recovery_dir", lambda: tmp_path)
     win = MainWindow()
     qtbot.addWidget(win)
+    win.show()
     yield win
     if isValid(win):
         win.close()
@@ -61,5 +62,16 @@ def test_clearing_the_range_cancels_a_pending_stats_job(
     monkeypatch.setattr(window, "_run_job", lambda worker, **_kw: started.append(worker))
     export_controller.start_region_stats(window, 1.0, 2.0)
     export_controller.start_region_stats(window, 2.0, 2.0)
+    qtbot.wait(150)
+    assert started == []
+
+
+def test_a_window_closed_while_stats_are_pending_starts_no_job(
+    window: MainWindow, qtbot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started: list[Any] = []
+    monkeypatch.setattr(window, "_run_job", lambda worker, **_kw: started.append(worker))
+    export_controller.start_region_stats(window, 1.0, 2.0)
+    window.hide()
     qtbot.wait(150)
     assert started == []

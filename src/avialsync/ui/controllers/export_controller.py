@@ -75,7 +75,9 @@ def _region_stats_timer(window: MainWindow) -> _RegionStatsTimer:
 def _launch_region_stats(window: MainWindow, timer: _RegionStatsTimer) -> None:
     """Start one worker for the newest request, over the rows Values can show."""
     pending, timer.pending = timer.pending, None
-    if pending is None:
+    if pending is None or not window.isVisible():
+        # A window closed inside the coalescing interval has already shut its
+        # jobs down; starting one now would leave a thread running at exit.
         return
     request_id, t0, t1 = pending
     from avialsync.engine.export_worker import RegionStatsWorker
