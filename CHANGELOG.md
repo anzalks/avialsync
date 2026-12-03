@@ -6,7 +6,18 @@ full history is in git. Versions follow the tags in the repository.
 
 ## Unreleased
 
+## 0.1.16 — 2026-12-03
+
 ### Added
+- Non-modal **Demo Mode** workspace guide popup (`ui/demo_splash.py`, `ui/demo_splash_canvas.py`,
+  `ui/demo_splash_layout.py`) shown exclusively when opening the built-in demo (`avialsync demo` or
+  `Try the demo session` on the welcome drop screen): captures the live populated workspace once demo
+  cameras, 3D pose, and plots render, frames it with numbered CVD-safe region boxes and leader arrows
+  (`Side Menu (Inspector)`, `Video Panes`, `3D Pose View`, `Marks & Video Tools`, `Plotting Area`,
+  `Channel Scales`, `Time Span & Modes`, `Data Streams & Marks`, and `Timeline Scrubber`) with
+  interactive hover/arrow-key spotlighting across `System`/`Dark`/`Light` themes, displays a `DEMO MODE`
+  status badge, and provides a one-click `Click here for Documentation (Read the Docs)` button alongside
+  `Explore Demo` (D-259).
 - `Align → Align Camera Frame Timings…` dialog (`ui/camera_timing_dialog.py`) and automatic camera
   frame-timing sidecar detection (`loaders/camera_timing.py`) when opening or dropping camera videos:
   detects associated `*-relative times.txt` and frame-number/timestamp `.txt`/`.csv` files (ignoring

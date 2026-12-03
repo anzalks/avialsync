@@ -46,15 +46,18 @@ pane draws. Nothing in AvialSync knows this lab's format.*
   perceptual colormaps (`Viridis`, `Magma`, `Inferno`, `Turbo`), false-colour clipping indicators,
   live pixel intensity readouts, bidirectional ROI-tile ↔ `ΔF/F` trace linking, and a centred moving
   average, read one image plane at a time.
-- Alignment by offset, drift, or TTL/event evidence, with the original files left unchanged.
+- Alignment by offset, clock drift, per-camera frame-timing sidecars (`Align → Align Camera Frame
+  Timings…`), or TTL/event evidence, with the original files left unchanged.
 - Notes the acquisition system itself recorded — read out of the file, placed on the same clock,
   and kept read-only so they never mix with your own marks.
 - Event marks, draggable point and range annotations (`Shift+M`), configurable `1`–`9` behavioral
   ethogram hotkeys (instant points or start/stop bouts), A/B time ranges, and exports of snapshots or
   selected spans for analysis elsewhere.
-- Event-aligned grid MP4 or per-event trimmed clip export, driven by rising or active-low falling
-  TTL thresholds or discrete session triggers (accepted sync pulses, trials, messages, annotations),
-  with cameras above one shared trace and selectable slow-motion speed; see the
+- Event-aligned and annotation-aligned grid MP4, per-event trimmed clip, or synchronized `.png`
+  frame exports (**Export Stimulus Grid…** and **Export Annotation Grid…**), driven by rising or
+  active-low falling TTL thresholds or discrete session triggers (accepted sync pulses, trials,
+  recorded log entries, annotations), with optional channel-coloured **Stimulus blinker** circles on
+  live video, snapshots, and grids; see the
   [illustrated export demo](https://avialsync.readthedocs.io/en/latest/tutorials/annotating-and-exporting.html#export-an-event-aligned-video-grid-with-its-ttl-trace).
 - Correction of a wrong pose estimate by hand — aided by low-confidence hollow rings, motion trails,
   a `5×` pixel-grid zoom loupe, calibrated multi-camera epipolar guide curves, and off-thread
@@ -109,8 +112,8 @@ avialsync demo
 ```
 
 That generates and opens a complete sample session — four cameras, sensor and ephys traces, and
-tracking — so you can confirm the install and try everything before touching your own data. With
-your own recordings:
+tracking — with an interactive **Demo Mode** workspace guide marking each region so you can confirm
+the install and try everything before touching your own data. With your own recordings:
 
 1. Drag video, data, imaging, or session folders onto the window, or use **Open Videos…**,
    **Open Sensor/Ephys Data…**, **Open NWB…**, **Open Imaging…**, and **Open Session…** in the left

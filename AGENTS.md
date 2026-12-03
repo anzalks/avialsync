@@ -18,7 +18,7 @@ DECISIONS.md entry in the PR description instead of silently diverging.
 **No phase is currently open.** Window composition Stage A is delivered (`D-248`); Stage B is
 parked (`archive/plans/WINDOW_COMPOSITION_PLAN.md`) awaiting an explicit `D-next-e` decision.
 Translation is parked (`archive/plans/TRANSLATIONS_PLAN.md`): keep wrapping new strings per rule
-17, but do not start its remaining slices. Phase 9 (interface design) and `0.1.14`–`D-256` are
+17, but do not start its remaining slices. Phase 9 (interface design) and `0.1.14`–`D-259` are
 delivered. `BLUEPRINT.md` lists what is open. Completed/parked plans live in `archive/plans/` as
 record only; do not work from them. Rules 10–17 below came from Phase 7 and are binding everywhere.
 

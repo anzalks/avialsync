@@ -120,7 +120,7 @@ harmlessly.
 If one recording inside a dropped folder is affected, the others still load — the status line says
 which one was left out, so the session never quietly comes up short.
 
-## The Messages tab is empty
+## The Log tab is empty
 
 Most often the loaded files genuinely carry no prose; not every format stores any.
 

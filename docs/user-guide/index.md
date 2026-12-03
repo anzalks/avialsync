@@ -26,7 +26,7 @@
   Turn it off to see each gap at its real length.
 - **Shared time bar** moves every view together.
 - **Left panel** has a page rail with **Sources** (files, visibility, offsets, properties),
-  **Values**, **Messages** (prose the recording itself carries), **Changes** (everything you
+  **Values**, **Log** (prose the recording itself carries), **Edits** (everything you
   flagged, labelled, or corrected), **Props** (physical apparatus), and **Exports** (every export
   command in one place). Every page name is shown
   in full; on a short window the rail scrolls. Up and Down move between pages, and
@@ -41,7 +41,7 @@
 - The left panel is a dock: drag its title to the other side of the window, float it onto a
   second display, or close it. **View → Inspector → Show Inspector Panel** brings it back, and
   **View → Bring Panels Back** re-docks it if its display is gone. Its place is remembered.
-- An empty page says what will fill it: **Values**, **Messages**, **Changes**, **Props** and
+- An empty page says what will fill it: **Values**, **Log**, **Edits**, **Props** and
   **Tasks** each name what appears there and, where one menu command fills it, offer that command.
   Guided panels (wheel and prop placement, identity review, alignment) show one step at a time:
   one sentence, a bold next action, rarer and destructive choices in **⋯**, detail behind
@@ -109,20 +109,23 @@ Three routes, in the order to try them — all covered field by field, with anno
   each recorded frame has a corresponding event, not merely when an exposure was requested. Choose
   **Preview alignment**, inspect the matches and residuals, then **Apply alignment**. Nothing is
   applied until you accept it.
+- **Align → Align Camera Frame Timings…** inspects per-camera frame-timing sidecar `.txt` or `.csv`
+  files (detected automatically when opening or dropping videos, such as `*-relative times.txt`),
+  switches timing files or units, or returns a camera to its container presentation timestamps.
 
 ## Messages the recording carries
 
 Many acquisition systems store prose alongside the samples — a note typed while the animal was
-running, a line the software wrote when the session started. The **Messages** tab lists whatever
-the loaded files carry, placed on the shared timeline, and the shared time bar shows them as their
-own lane.
+running, a line the software wrote when the session started. The **Log** tab lists whatever
+the loaded files carry, placed on the shared timeline, and **Data Streams** shows them in its
+**Log** lane.
 
-![The Messages tab: (1) one untimed note above the table, and (2) four timed messages with their source and text](../_static/screenshots/guide_messages_tab.png)
+![The Log tab: (1) one untimed note above the table, and (2) four timed messages with their source and text](../_static/screenshots/guide_messages_tab.png)
 
 *The messages in this image are generated for it — the source is called `synthetic_rig_log.txt` — not read from a recording. The untimed note sits above the table, as described below; the four timed rows are placed on the clock.*
 
 - **Messages are read-only.** They belong to the file and cannot be written back to it, so no cell
-  in this tab can be edited. This is the difference from what the **Changes** tab holds, which is
+  in this tab can be edited. This is the difference from what the **Edits** tab holds, which is
   yours: authored, editable, and exported as your own work. The two never mix, so an exported
   annotation always says a person wrote it.
 - **Selecting a row seeks the timeline** to that moment, the same as clicking a plot.
@@ -135,7 +138,7 @@ own lane.
 
 If the tab is empty, the loaded files carry no prose — or they were imported before AvialSync read
 it, in which case re-importing once picks it up. See
-[Troubleshooting](../troubleshooting.md#the-messages-tab-is-empty).
+[Troubleshooting](../troubleshooting.md#the-log-tab-is-empty).
 
 ## Flagging and exporting
 
@@ -145,8 +148,11 @@ Covered in [Tutorial: flag frames and export](../tutorials/annotating-and-export
   frame index and presentation timestamp — which is what makes the export usable as a pose-model
   corrections list.
 - Right-click a plot to add a marker at that moment without moving the playhead first.
-- The **Changes** tab lists what you flagged; double-click a label to name it.
+- The **Edits** tab lists what you flagged; double-click a label to name it.
 - **File → Export Changes…** writes your annotations, and any corrected pose data, out.
+- **File → Export Annotation Grid…** (also in **Edits** and **Exports**) writes flagged frames and
+  annotated segments (all or filtered by label) as a multi-column comparison grid MP4, separate
+  trimmed clips per event, or aligned frame images (`.png`).
 - **File → Export Snapshot… / Export Trimmed Video Clip… / Export Data Slice…** cover images, media, and signals.
 - **File → Export Stimulus Grid…** makes an event-column MP4 (or separate trimmed clips per event)
   from rising or active-low falling TTL edges or discrete session triggers, with a row per chosen
@@ -158,10 +164,11 @@ Covered in [Tutorial: flag frames and export](../tutorials/annotating-and-export
 
 ## Useful controls
 
-Controls sit with what they act on. Under the videos: **Flag Frame**, **Fix Tracker**, **Add 3D
-Marker**, **Show Original Tracking**, **Snapshot**, **Fit All Videos** and **Fullscreen** — glyph
-buttons by default (except **Show Original Tracking**), with optional text beside them under
-**Preferences → Appearance → Show text labels on video toolbar**; hover for the name and shortcut.
+Controls sit with what they act on. Under the videos: **Grid View**, **Flag Frame**, **Pan Videos**,
+**Fix Tracker**, **Add 3D Marker**, **Show Original Tracking**, **Snapshot**, **Fit All Videos** and
+**Fullscreen** — glyph buttons by default (except **Show Original Tracking**), with optional text
+beside them under **Preferences → Appearance → Show text labels on video toolbar**; hover for the
+name and shortcut.
 The strip under the plots (wrapping cleanly onto two rows on narrow panes) holds the visible page
 readout, **Time span** and its logarithmic slider, the plot display mode (**Stacked**, **Grouped**,
 **Overlaid**, or **Heatmap**), **Fit Y**, row density (Compact, Comfortable or Large), and **Reset
@@ -181,7 +188,7 @@ messages. Hover over a glyph button to read its action name. Physical props are 
 Before anything is open, the drop area takes almost the whole window and the empty plot and Data
 Streams areas stay small. The layout you had comes back when the first recording opens.
 
-- **Flag Frame** creates an annotation at the current time. It appears in the **Changes** tab
+- **Flag Frame** creates an annotation at the current time. It appears in the **Edits** tab
   alongside any tracking corrections you have made.
 - **Snapshot** writes a figure of the current moment for notes or reports: the cameras laid out
   as the video grid shows them, the 3D pose, the imaging picture, and the whole channel stack
@@ -273,7 +280,8 @@ Pose estimates are sometimes wrong: an occluded nose lands on the wall. Select *
 - While placing a 3D marker or dragging a point in **Fix Tracker** on a calibrated rig, AvialSync
   projects dashed epipolar guide curves into the other cameras and shows a 5× corner magnifier loupe
   for sub-pixel placement.
-- Zooming with the wheel and panning with the middle mouse button keep working while the mode is on.
+- Zooming with the wheel and panning with the middle mouse button, `Ctrl`+left-drag, or **Pan
+  Videos** keep working while the mode is on.
 
 ### Fixing switched identities
 
@@ -281,18 +289,18 @@ Use **Edit → Fix Identities…** when the tracker starts following the wrong a
 
 ![The Fix Identities panel with a crossing selected](../_static/screenshots/identity_crossing.png)
 
-Drag a line after a crossing into the other lane to accept a swap from that frame onward. The drag snaps to the evidence node. Drag an accepted crossing back to remove that event, or use **Edit → Undo**. The viewer reads an edited cache generation after acceptance; the original pose file and imported cache stay untouched. **View → Show Original Tracking** temporarily shows the model's imported prediction for comparison; turn it off to return to the edited view. This view choice is saved with the session. Accepted swaps also appear in the Data Streams identity lane and the Changes tab.
+Drag a line after a crossing into the other lane to accept a swap from that frame onward. The drag snaps to the evidence node. Drag an accepted crossing back to remove that event, or use **Edit → Undo**. The viewer reads an edited cache generation after acceptance; the original pose file and imported cache stay untouched. **View → Show Original Tracking** temporarily shows the model's imported prediction for comparison; turn it off to return to the edited view. This view choice is saved with the session. Accepted swaps also appear in the Data Streams identity lane and the **Edits** tab.
 
 ### Reviewing and exporting what you changed
 
-The **Changes** tab lists everything you have done to the session in one place and in time order:
+The **Edits** tab lists everything you have done to the session in one place and in time order:
 flagged frames, labelled ranges, corrected tracking points, and accepted identity swaps, with an
 **Ethogram (1–9)** hotkey strip above the list for instant point or start/stop bout coding and kind
 and text filters for fast review. Each row says when it happened,
 which recording it belongs to, and what it was — a correction names the body part, the coordinate,
 and the video frame.
 
-![The Changes inspector page with Ethogram 1–9 hotkeys, kind/text filters, and annotated events](../_static/screenshots/feature_changes_ethogram.png)
+![The Edits inspector page with Ethogram 1–9 hotkeys, kind/text filters, and annotated events](../_static/screenshots/feature_changes_ethogram.png)
 
 - Select a row to go back to it. AvialSync seeks there, selects the camera it belongs to, and rings
   the corrected point for a few seconds so you can see which one is meant.
@@ -471,7 +479,7 @@ settings. A prop created with calibrated cameras needs no separate calibration f
 An uncalibrated prop keeps its 2D clicks and declared geometry; it gains no invented projection. Camera and sensor paths are relative
 to the prop file when possible: move the whole recording folder together. Videos and dense sensor
 samples remain separate files. Only the current prop format is read; unsupported versions are
-named in Messages and are left unchanged. After repairing a current file, use its **Retry** action
+named in **Log** and are left unchanged. After repairing a current file, use its **Retry** action
 to rescan.
 
 The Wheel page names the saved reference camera and any missing encoder. Open that reference

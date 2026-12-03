@@ -49,7 +49,9 @@ delegates to `avialsync demo`, so both paths behave identically.
 dense ephys/TTL trace with gaps, and DLC-style tracking in your platform application-data folder.
 Camera 2 has a known +1.234 s mapping and camera 3 a known 3600 ms/h (3.6 s per hour) drift mapping, so alignment
 tools have a verifiable answer. First-run generation is shown in the progress-and-log dialog; later
-runs validate and reuse the cached files.
+runs validate and reuse the cached files. Once the demo workspace populates, a non-modal **Demo
+Mode** workspace guide highlights each window region and links to Read the Docs (suppressed under
+`--smoke-test`).
 
 The demo and guide screenshot tools generate short synthetic camera, signal, and frame-strobe files
 in a temporary directory. They do not depend on ignored test fixtures, touch acquisition data, or
@@ -62,7 +64,7 @@ conda run -n avialsync python tools/generate_guide_screenshots.py
 
 The second writes the annotated guide images, where a red box marks the control each step refers to.
 Both pin the application appearance and wait for the camera frame to be painted; the sync guide also
-loads generated frame-strobe evidence and captures a completed preview. The Messages image adds
+loads generated frame-strobe evidence and captures a completed preview. The **Log** tab image adds
 generated text attributed to `synthetic_rig_log.txt`.
 
 `tools/generate_feature_screenshots.py` writes the `feature_*` images from synthetic calibrated

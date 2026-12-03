@@ -146,7 +146,7 @@ trials, experiments and their cameras load is described under
   ±1 (3 frames), ±2 (5 frames), … up to ±15 (31 frames). Because the window is centred,
   averaging smooths noise without moving any event in time; at the start and end of the stack it
   uses the frames that exist. Type a value and press Enter, or step with the arrows.
-- **Offset** and **Drift** place the stack on the session clock, like any other source.
+- **Offset** and **Clock drift** place the stack on the session clock, like any other source.
 - **Zoom** with the strip in the picture's bottom-left corner (zoom in, zoom out, reset), the
   same buttons the video and 3D panes carry, or with the scroll wheel around the cursor. On camera
   panes, drag with the middle mouse button, hold `Ctrl` and left-drag, or toggle **Pan Videos** in
@@ -183,9 +183,11 @@ right and restarts at the left edge when the window completes.
   wheel over the plots to zoom the shared time span around the cursor, or drag with the middle mouse
   button (or `Shift`+left-drag) to pan horizontally without moving the playhead.
 - Moving the pointer over a plot draws a synchronized hover hairline across visible rows and shows
-  an inline value-and-unit readout on the hovered trace. Placing both **Measure A** and **Measure B**
-  from the right-click menu shades the interval and displays `Δt`, frequency (`Hz`), and `Δy`
-  directly on the canvas.
+  an inline value-and-unit readout on the hovered trace. Placing **Set Measure A** and **Set
+  Measure B** from the right-click menu spans every visible channel and mode band, stays
+  bidirectionally synchronized with the transport **A–B** loop markers (including **Clear Loop**),
+  normalizes `t-` to `t+` in linear past-to-future order regardless of click order, and displays
+  `Δt`, frequency (`Hz`), and `Δy` directly on the canvas.
 - Right-click any channel and choose **Pin \<channel\> to top** to keep a reference trace (such as a TTL line or
   wheel speed) fixed above the scroll area while scrolling through dozens of channels.
 - The display-mode selector switches visible channels between **Stacked** rows (the default),
@@ -248,8 +250,9 @@ default**. It holds the theme and font size, the interface density and how many 
 each density shows before scrolling, optional text labels beside the video toolbar glyphs, the
 inspector page shown at launch, the colour-vision-safe trace palette, whether the A–B range loops,
 whether gaps without data are collapsed, the video timecode detail, tracking marker radius, pose
-confidence threshold, motion trail length, whether body-part names are drawn by default, whether
-display levels for high-bit-depth video are chosen automatically, the remembered wheel setup (bar
+confidence threshold, motion trail length, whether body-part names are drawn by default, stimulus
+blinker threshold and active-low polarity, whether display levels for high-bit-depth video are
+chosen automatically, the remembered wheel setup (bar
 count, units and radius), the autosave interval, and whether unsaved work from a previous run is
 offered at launch. Installed plugins add their own tabs; see [Plugin settings](../plugins/settings.md).
 
@@ -265,7 +268,9 @@ not a second copy.
 body-part names, the track legend, hand-corrected marks, hand-placed 3D markers, the wheel model
 and hidden wheel bars, physical props, 3D reprojection, 3D reprojection skeleton, 3D body-part names,
 the camera name,
-the timecode and format readout, and the 5× corner magnifier loupe shown while placing or dragging
+the timecode and format readout, the channel-coloured stimulus blinker circle (**Stimulus blinker**
+and **Stimulus Blinker Channels**, also toggled by right-clicking any plotted channel and choosing
+**Show Stimulus Blinker on Video**), and the 5× corner magnifier loupe shown while placing or dragging
 markers, with **Show All** and **Hide All** at the bottom. Anything a
 plugin draws appears here too — nothing is drawn over your footage that you cannot account for.
 
@@ -293,7 +298,7 @@ application settings rather than in the `.avv` file. **Delete Layout…** remove
 **View → Detach Plots**, **View → Detach 3D View**, and **View → Detach Imaging** move those panes
 into separate windows for multi-monitor rigs; right-clicking a camera offers **Detach this camera**
 and **Move Camera Left / Right** (or `Alt`+drag a camera tile) to reorder the grid, and **View →
-Inspector → Pop Out Page** opens a secondary inspector window (for example **Values** or **Changes**
+Inspector → Pop Out Page** opens a secondary inspector window (for example **Values** or **Edits**
 beside **Sources**). Per-camera zoom/pan and 3D camera orientation are saved with the session and
 with named workspaces. If a panel ends up somewhere you cannot reach — floated onto a screen that
 has since been unplugged, say — **View → Bring Panels Back** re-docks every panel and moves any
@@ -302,7 +307,7 @@ stray window back onto this screen.
 ## Time display
 
 **View → Time Display** chooses how times are written in the time readout, the plot axes, and the
-Messages and Changes tabs: **Relative (HH:MM:SS)** from the start of the recording, **UTC**, or
+**Log** and **Edits** tabs: **Relative (HH:MM:SS)** from the start of the recording, **UTC**, or
 **Local time of day**. It changes the label only; the shared timeline and every alignment stay as
 they are. A recording folder that declares its own wall clock switches the display to
 UTC when it opens.

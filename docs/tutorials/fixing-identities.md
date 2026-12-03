@@ -121,7 +121,7 @@ places:
 - the diamond in the braid fills in and the lanes cross;
 - the crossing is listed as *(accepted)*;
 - the tracking file's card in the left panel shows **Swaps: 1**;
-- the Data Streams **Identity** lane and the **Changes** tab list it.
+- the Data Streams **Identity** lane and the **Edits** tab list it.
 
 Every consumer reads the corrected data, not just the overlay: the 3D view, plot rows, and the
 readout agree with what you see.
@@ -180,6 +180,6 @@ Accepted swaps are saved beside the pose file as `pose_csv_avialswap.csv` (for a
 them — there is no save step. Your original pose file and its imported cache are never modified;
 deleting the swap file restores exactly what the model predicted.
 
-Use **File → Export Changes…** (or **Export…** in the Changes tab) to write an edited copy of the
+Use **File → Export Changes…** (or **Export…** in the **Edits** tab) to write an edited copy of the
 pose file with your swaps and corrections applied. A swap-only source is offered too. See
 [Flag frames and export](annotating-and-exporting.md).

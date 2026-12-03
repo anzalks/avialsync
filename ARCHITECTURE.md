@@ -39,7 +39,7 @@ avialsync/                          # repo root = GitHub repo `avialsync`
 │   │   ├── video_timing.py           # single frame-selection authority (`frame_index_at`, last pts <= t; D-075)
 │   │   ├── document.py / commands.py # headless command bus + inverse-operation undo commands (D-087)
 │   │   ├── settings_schema.py        # single settings registry for Preferences & defaults (D-092)
-│   │   ├── session.py / session_io.py # Session model + .avv JSON + `<session>_avv_sync/` sidecars (schema v15)
+│   │   ├── session.py / session_io.py # Session model + .avv JSON + `<session>_avv_sync/` sidecars (schema v15: plot mode, pins, reprojection, props, blinkers)
 │   │   ├── session_time.py / trials.py # declared session zero, multi-part placement, gap/TimeWarp math
 │   │   ├── source.py                 # Plugin API v2 ABCs (`TimeSeriesSource`, `VideoSource`, `ImagingSource`, `SessionSource`)
 │   │   ├── pyramid.py                # NaN/gap-aware min-max pyramid build + query (D-009)
@@ -59,7 +59,7 @@ avialsync/                          # repo root = GitHub repo `avialsync`
 │   │   └── errors.py                 # typed exceptions (NonMonotonicTimeError, ...)
 │   ├── loaders/                      # built-in plugins (use ONLY the public core API)
 │   │   ├── csv_loader.py             # polars; chunked ingest (D-005); tz/anchor/sentinel config
-│   │   ├── video_standard.py         # PyAV metadata + mmap-cached presentation timestamps
+│   │   ├── video_standard.py / camera_timing.py # PyAV metadata, mmap-cached PTS, and sidecar frame-timing auto-alignment (D-258)
 │   │   ├── imaging_loader.py         # HDF5ImagingLoader + TIFFImagingLoader (OME-TIFF, ScanImage) (D-190)
 │   │   ├── tracking_loader.py        # DeepLabCut / LightningPose CSV; single- & multi-animal headers
 │   │   ├── neo_loader.py             # Neo electrophysiology; OpenEphys/NCS/NIX; in-place binary layouts
@@ -80,7 +80,7 @@ avialsync/                          # repo root = GitHub repo `avialsync`
 │   │   ├── segmented_media.py        # multi-trial JoinedVideoSource segment reader (`*.segments.json`)
 │   │   ├── snapshot.py               # composed multi-camera + 3D + imaging + full-stack snapshot figure
 │   │   ├── export.py                 # data slice (CSV/Parquet), video clip trim, region stats
-│   │   ├── stimulus_grid_export.py   # event-aligned multi-camera/imaging/sensor MP4 grid encoder
+│   │   ├── stimulus_grid_export.py / blinker_render.py # event/annotation multi-camera MP4 grid encoder & worker-safe blinker circles (D-257)
 │   │   ├── changes_export_worker.py / reprojected_pose_job.py / prop_tracking_job.py # Export Changes jobs (annotations, pose, retraining, reprojection, props)
 │   │   ├── prop_file_worker.py / identity_worker.py / artifact_write_worker.py # sidecar & edited-cache background workers
 │   │   ├── proxy.py                  # in-process PyAV short-GOP proxies + prepare() conversion flow (D-075)
@@ -134,7 +134,10 @@ avialsync/                          # repo root = GitHub repo `avialsync`
 │   │   ├── reprojection_markers_dialog.py / reprojected_pose_export.py # per-camera reprojection marker picker & CSV export UI (D-255)
 │   │   ├── props_app.py / props_panel.py / wheel_tab.py # Props inspector (wheel, ladder, belt, ball; D-162–D-166)
 │   │   ├── prop_tracking_dialog.py / prop_tracking_export.py / prop_tracking_channels.py # prop 3D/2D tracking picker, export & derived channels (D-256)
-│   │   ├── identity_panel.py / changes_panel.py / message_panel.py / export_dialog.py # Fix Identities, Changes, Messages, Export Changes UI
+│   │   ├── camera_timing_dialog.py / camera_timing_apply.py # Align → Align Camera Frame Timings… dialog & undoable timing switcher (D-258)
+│   │   ├── stimulus_blinker.py / annotation_grid_export.py # camera.stimulus_blinker channel pickers & Export Annotation Grid… (D-257)
+│   │   ├── demo_splash.py / demo_splash_canvas.py / demo_splash_layout.py # non-modal Demo Mode annotated workspace guide popup (D-259)
+│   │   ├── identity_panel.py / changes_panel.py / message_panel.py / export_dialog.py # Fix Identities, Edits, Log, Export Changes UI
 │   │   ├── video_grid.py             # dynamic N columns, labels, no-footage state (D-010), fullscreen, tile reorder
 │   │   ├── panel_detachment.py       # detach 3D, Imaging, cameras & pop-out Inspector pages across displays (D-249)
 │   │   ├── plot_pane.py              # pyramid-fed pyqtgraph rows, playhead, channel tree/groups (§5c); measure markers
@@ -153,7 +156,7 @@ avialsync/                          # repo root = GitHub repo `avialsync`
 │   │   ├── pane_proportions.py       # panes keep their share of the window on resize; minimum-aware allocator
 │   │   ├── transport.py              # master seek bar, J/K/L shuttle, draggable markers, A/B loop; Data Streams above
 │   │   ├── ethogram_bar.py           # configurable 1-9 point/bout behavioral coding & marker jump helpers (D-250)
-│   │   ├── view_toolbar.py           # video/pose action strip below cameras (Flag, Fix Tracker, 3D Marker, Snapshot…)
+│   │   ├── view_toolbar.py           # video/pose action strip below cameras (Grid View, Flag, Pan, Fix Tracker, 3D Marker, Snapshot…)
 │   │   ├── import_wizard.py          # timestamp col/format/tz/unit/sentinel preview dialog
 │   │   ├── sync_wizard.py            # non-modal evidence selection, residual preview, explicit acceptance (D-026)
 │   │   ├── sidebar.py / source_card.py # Sources page: Open Files, filter, per-source Timing (offset + drift) & badges
@@ -270,7 +273,7 @@ source labels │ ━ video / imaging / data spans (plus Trials lane when segmen
 Sync / TTL     │ accepted paired-event ticks only
 Data gaps      │ imported discontinuities only
 Identity       │ accepted swap markers and candidate crossings
-Messages       │ timed rig messages
+Log            │ timed rig messages
 Annotations    │ point and range markers only
 Navigator      │ full-session overview · visible-window rectangle · playhead
 ═══════════ drawn splitter handle (full width) ═══════════
@@ -283,8 +286,9 @@ status bar     │ activity & cancel · notifications · Cache: … [⋯] · Tas
 - The title is exactly **Data Streams**, with **Hide** above its lanes. Playback **Loop** (Set In /
   Set Out / Clear Loop) and **Speed** sit in the transport bar beside the master scrubber, and
   application activity, notifications, **Cache**, and **Tasks** sit in the bottom status surface
-  (D-170). **Flag Frame**, **Fix Tracker**, **Add 3D Marker**, **Show Original Tracking**,
-  **Snapshot**, **Fit All Videos**, and **Fullscreen** sit in the toolbar directly below the videos,
+  (D-170). **Grid View**, **Flag Frame**, **Pan Videos**, **Fix Tracker**, **Add 3D Marker**, **Show
+  Original Tracking**, **Snapshot**, **Fit All Videos**, and **Fullscreen** sit in the toolbar
+  directly below the videos,
   and **Reset Plots** is the plot header's face of the **View → Reset Plots** `QAction`. Each visible lane has a text label and an accessible name;
   colour is supporting information, never the only meaning. Do not print a long inline list of all
   source names in the header.

@@ -28,7 +28,9 @@ avialsync demo
 This creates and opens a complete synchronized example: three 30 fps CFR cameras, one VFR camera,
 sensor and dense ephys/TTL traces, and frame-indexed tracking. It works from the installer, a pip
 installation, or a source checkout, and needs nothing else installed. The first run shows generation
-progress; later runs validate and reuse the application-data cache.
+progress; later runs validate and reuse the application-data cache. Once the demo loads, a non-modal
+**Demo Mode** workspace guide highlights each region of the window with interactive callouts and links
+directly to the Read the Docs user guide.
 
 ## Open files
 
