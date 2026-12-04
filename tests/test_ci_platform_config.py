@@ -18,9 +18,7 @@ TEST_COMMAND = (
 )
 #: Bump deliberately, never incidentally — this is what release installers bundle.
 WINDOWS_FFMPEG_VERSION = "9.0.0"
-#: Action majors whose runtime is Node 24. The Node 20 majors they replace
-#: (upload-artifact v4/v5, download-artifact v4-v6, action-gh-release v2) run
-#: on a runtime GitHub is retiring; each release printed a deprecation warning.
+#: Verified against the upstream action.yml at each pinned ref.
 NODE24_ACTIONS = {
     "actions/checkout": "v5",
     "actions/setup-python": "v6",
@@ -28,6 +26,7 @@ NODE24_ACTIONS = {
     "actions/download-artifact": "v8",
     "softprops/action-gh-release": "v3",
 }
+COMPOSITE_ACTIONS = {"pypa/gh-action-pypi-publish": "release/v1"}
 
 
 def test_cross_platform_quality_workflows_share_headless_media_contract() -> None:
@@ -97,21 +96,22 @@ def test_cross_platform_quality_workflows_share_headless_media_contract() -> Non
 
 
 def test_every_javascript_action_runs_on_node_24() -> None:
-    """No step may pin a Node 20 major once a Node 24 major exists.
-
-    GitHub forces Node 20 actions onto Node 24 with a deprecation warning and
-    will stop running them; the release used three such pins until 0.1.16.
-    Composite actions (pypa/gh-action-pypi-publish) have no Node runtime.
-    """
-    used: dict[str, set[str]] = {}
-    for workflow_path in WORKFLOW_PATHS:
+    """Require every workflow action pin to have a reviewed runtime."""
+    approved = NODE24_ACTIONS | COMPOSITE_ACTIONS
+    used: set[str] = set()
+    workflow_dir = WORKFLOW_PATHS[0].parent
+    for workflow_path in sorted((*workflow_dir.glob("*.yml"), *workflow_dir.glob("*.yaml"))):
         workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
         for job in workflow["jobs"].values():
-            for step in job.get("steps", []):
-                action, _, ref = str(step.get("uses", "")).partition("@")
-                if action in NODE24_ACTIONS:
-                    used.setdefault(action, set()).add(ref)
-    assert used == {action: {ref} for action, ref in NODE24_ACTIONS.items()}, used
+            for entry in (job, *job.get("steps", [])):
+                if "uses" not in entry:
+                    continue
+                action, _, ref = entry["uses"].partition("@")
+                assert action in approved and ref == approved[action], (
+                    f"{workflow_path}: unreviewed action pin {entry['uses']}"
+                )
+                used.add(action)
+    assert used == approved.keys()
 
 
 def test_release_bundles_stage_no_media_runtime() -> None:
