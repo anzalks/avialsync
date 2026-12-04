@@ -209,7 +209,7 @@ jobs:
       - run: pip install build
       - run: python -m build
       - run: python -m pip install twine==7.0.0 && twine check dist/*
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: python-distributions
           path: dist/*
@@ -228,7 +228,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: python-distributions
           path: dist
@@ -360,7 +360,7 @@ jobs:
           echo "$APPIMAGETOOL_SHA256  tooling/appimagetool" | sha256sum --check --status
           chmod +x tooling/appimagetool
           APPIMAGETOOL="$PWD/tooling/appimagetool" bash packaging/linux/make_appimage.sh dist/avialsync installer-output/AvialSync.AppImage
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact }}
           path: installer-output/*
@@ -375,7 +375,7 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: python-distributions
           path: dist
@@ -394,16 +394,16 @@ jobs:
       actions: read
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: AvialSync-*-bundle
           path: release-assets
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: python-distributions
           path: release-assets/python-distributions
       - name: Create GitHub release after installers and PyPI publish pass
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           generate_release_notes: true
           prerelease: ${{ needs.verify_release_ref.outputs.prerelease == 'true' }}
