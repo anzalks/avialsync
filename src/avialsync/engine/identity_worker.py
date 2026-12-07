@@ -129,7 +129,11 @@ class DetectionWorker(QObject):
         directory = self._job.directories.get(channel)
         if directory is None:
             return _empty()
-        return np.asarray(PyramidReader(directory, channel).mapped_columns()[1])
+        reader = PyramidReader(directory, channel)
+        try:
+            return np.asarray(reader.mapped_columns()[1], dtype=np.float64).copy()
+        finally:
+            reader.close()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -161,11 +165,16 @@ class GroupDetectionWorker(QObject):
             def _values(channel: str) -> np.ndarray:
                 if channel not in values:
                     directory = self._job.directories.get(channel)
-                    values[channel] = (
-                        PyramidReader(directory, channel).mapped_columns()[1]
-                        if directory is not None
-                        else _empty()
-                    )
+                    if directory is None:
+                        values[channel] = _empty()
+                    else:
+                        reader = PyramidReader(directory, channel)
+                        try:
+                            values[channel] = np.asarray(
+                                reader.mapped_columns()[1], dtype=np.float64
+                            ).copy()
+                        finally:
+                            reader.close()
                 return values[channel]
 
             found: dict[str, tuple[Candidate, ...]] = {}

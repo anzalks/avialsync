@@ -8,7 +8,7 @@ import numpy as np
 from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
 
-from avialsync.engine.export_worker import ReaderReference
+from avialsync.engine.export_worker import ReaderReference, _close_reader
 
 
 @dataclass(frozen=True)
@@ -39,19 +39,22 @@ def read_signal_traces(
 ) -> tuple[GridTrace, ...]:
     """Query each selected window once, with no full-resolution arrays in the render loop."""
     reader = signal.reference.open()
-    budget = min(1200, max(128, width))
-    result: list[GridTrace] = []
-    for event in events:
-        times, low, high, gaps = reader.query(event - before, event + after, budget)
-        result.append(
-            GridTrace(
-                np.asarray(times - event, dtype=np.float64).copy(),
-                np.asarray(low, dtype=np.float64).copy(),
-                np.asarray(high, dtype=np.float64).copy(),
-                np.asarray(gaps, dtype=bool).copy(),
+    try:
+        budget = min(1200, max(128, width))
+        result: list[GridTrace] = []
+        for event in events:
+            times, low, high, gaps = reader.query(event - before, event + after, budget)
+            result.append(
+                GridTrace(
+                    np.asarray(times - event, dtype=np.float64).copy(),
+                    np.asarray(low, dtype=np.float64).copy(),
+                    np.asarray(high, dtype=np.float64).copy(),
+                    np.asarray(gaps, dtype=bool).copy(),
+                )
             )
-        )
-    return tuple(result)
+        return tuple(result)
+    finally:
+        _close_reader(reader)
 
 
 def draw_relative_ticks(

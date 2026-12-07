@@ -19,7 +19,7 @@ from avialsync.core.artifact_io import publish
 from avialsync.core.artifact_provenance import record
 from avialsync.core.errors import ExportError
 from avialsync.core.session import SyncProvenance
-from avialsync.engine.transcode import remux_clip
+from avialsync.engine.transcode import TranscodeCancelled, remux_clip
 
 _CSV_WRITE_BATCH = 32_768
 
@@ -103,6 +103,7 @@ def export_data_slice_parquet(
     *,
     session: Path | None = None,
     alignment_evidence: tuple[SyncProvenance, ...] = (),
+    should_cancel: Callable[[], bool] | None = None,
 ) -> Path:
     """Export the raw data for all channels in [t0, t1] to Parquet.
 
@@ -114,15 +115,26 @@ def export_data_slice_parquet(
     except ImportError:
         csv_path = path.with_suffix(".csv")
         export_data_slice_csv(
-            readers, t0, t1, csv_path, session=session, alignment_evidence=alignment_evidence
+            readers,
+            t0,
+            t1,
+            csv_path,
+            session=session,
+            alignment_evidence=alignment_evidence,
+            should_cancel=should_cancel,
         )
         return csv_path
 
-    chunks = (
-        (reader, times, values, gaps)
-        for reader in readers
-        for times, values, gaps in reader.iter_raw_chunks_with_gaps(t0=t0, t1=t1)
-    )
+    def _iter_chunks() -> Iterable[tuple[Any, np.ndarray, np.ndarray, np.ndarray]]:
+        for reader in readers:
+            if should_cancel is not None and should_cancel():
+                raise TranscodeCancelled
+            for times, values, gaps in reader.iter_raw_chunks_with_gaps(t0=t0, t1=t1):
+                if should_cancel is not None and should_cancel():
+                    raise TranscodeCancelled
+                yield (reader, times, values, gaps)
+
+    chunks = iter(_iter_chunks())
     first = next(chunks, None)
     if first is None:
         raise ExportError("The selected time range contains no samples to export.")
@@ -203,6 +215,8 @@ def compute_region_stats(
     readers: list,
     t0: float,
     t1: float,
+    *,
+    should_cancel: Callable[[], bool] | None = None,
 ) -> list[dict]:
     """Compute min/max/mean/rms for each channel in [t0, t1].
 
@@ -211,6 +225,8 @@ def compute_region_stats(
     """
     results = []
     for reader in readers:
+        if should_cancel is not None and should_cancel():
+            raise TranscodeCancelled
         identity = {"channel": reader.channel_id, "source": _source_label(reader)}
         count = 0
         total = 0.0
@@ -218,6 +234,8 @@ def compute_region_stats(
         minimum = float("inf")
         maximum = float("-inf")
         for _times, values, _gaps in reader.iter_raw_chunks_with_gaps(t0=t0, t1=t1):
+            if should_cancel is not None and should_cancel():
+                raise TranscodeCancelled
             valid = values[~np.isnan(values)]
             if not len(valid):
                 continue
@@ -250,6 +268,7 @@ def trim_video_clip(
     output_path: Path,
     *,
     sources: Iterable[Path | str] = (),
+    should_cancel: Callable[[], bool] | None = None,
 ) -> bool:
     """Trim a video clip by copying packets — no re-encode.
 
@@ -259,4 +278,4 @@ def trim_video_clip(
     the cut is keyframe-aligned at the start exactly as a stream copy
     has always been.
     """
-    return remux_clip(video_path, output_path, t0, t1, sources=sources)
+    return remux_clip(video_path, output_path, t0, t1, sources=sources, should_cancel=should_cancel)

@@ -304,10 +304,14 @@ class SyncWorker(QObject):
             return float(target.times[0]), float(target.times[-1])
         if not isinstance(target, SignalEvidenceSpec):
             return None
-        times, _, _ = PyramidReader(target.cache_dir, target.channel_id).mapped_columns()
-        if not len(times):
-            return None
-        return float(times[0]), float(times[-1])
+        reader = PyramidReader(target.cache_dir, target.channel_id)
+        try:
+            times, _, _ = reader.mapped_columns()
+            if not len(times):
+                return None
+            return float(times[0]), float(times[-1])
+        finally:
+            reader.close()
 
     def _require_exact_evidence(self, reference: np.ndarray, target: np.ndarray) -> None:
         """Require a declared camera strobe and an intact frame index."""
@@ -340,11 +344,18 @@ class SyncWorker(QObject):
         if len(reference) > 2:
             ref_intervals = np.diff(reference)
             target_intervals = np.diff(target)
-            scale = np.median(ref_intervals) / np.median(target_intervals)
+            median_ref = float(np.median(ref_intervals))
+            median_target = float(np.median(target_intervals))
+            if median_ref <= 0.0 or median_target <= 0.0:
+                raise SyncEvidenceError(
+                    "Strobe or frame timestamps do not advance monotonically; "
+                    "exact pairing is unsafe."
+                )
+            scale = median_ref / median_target
             # Detect a missing exposure paired against an unrelated adjacent
             # frame even when a spurious pulse keeps the total count equal.
             if np.max(np.abs(ref_intervals - target_intervals * scale)) > max(
-                0.1 * float(np.median(ref_intervals)), 0.001
+                0.1 * median_ref, 0.001
             ):
                 raise SyncEvidenceError(
                     "Strobe and frame interval patterns disagree; dropped or extra "
@@ -483,37 +494,31 @@ class SyncWorker(QObject):
             return times
 
         reader = PyramidReader(spec.cache_dir, spec.channel_id)
-        if use_all_times or getattr(spec, "use_all_times", False):
-            times, values, gaps = reader.mapped_columns()
-            valid = np.isfinite(values)
-            if spec is self._reference:
-                self._reference_incomplete_count = int(
-                    np.count_nonzero(~valid) + np.count_nonzero(gaps)
-                )
-            kept: np.ndarray = times[valid]
-            return kept
+        try:
+            if use_all_times or getattr(spec, "use_all_times", False):
+                times, values, gaps = reader.mapped_columns()
+                valid = np.isfinite(values)
+                if spec is self._reference:
+                    self._reference_incomplete_count = int(
+                        np.count_nonzero(~valid) + np.count_nonzero(gaps)
+                    )
+                kept: np.ndarray = np.asarray(times[valid], dtype=np.float64).copy()
+                return kept
 
-        chunks = self._observed_chunks(reader, spec)
-        # Both edges, not one. `extract_ttl_edges` returns rising edges alone,
-        # which throws away exposure duration and timestamps a frame at the
-        # instant the shutter opened rather than at the middle of the interval
-        # it integrated over -- the wrong instant for a subject moving through
-        # it, and the one high-speed behaviour work cares about.
-        #
-        # Only a declared FRAME_STROBE is midpointed; every other kind keeps its
-        # rising edge, because a request or a sync wave is an instant and has no
-        # middle. `_train_from_edges` is what makes that distinction.
-        train = extract_pulses(
-            chunks,
-            source_id=spec.source_id,
-            kind=spec.kind,
-            threshold=spec.threshold if spec.threshold is not None else _midpoint(reader, spec),
-        )
-        if spec is self._reference:
-            self._reference_incomplete_count = train.incomplete_count
-        if train.incomplete_indices:
-            return np.delete(train.times, train.incomplete_indices)
-        return np.asarray(train.times, dtype=np.float64)
+            chunks = self._observed_chunks(reader, spec)
+            train = extract_pulses(
+                chunks,
+                source_id=spec.source_id,
+                kind=spec.kind,
+                threshold=spec.threshold if spec.threshold is not None else _midpoint(reader, spec),
+            )
+            if spec is self._reference:
+                self._reference_incomplete_count = train.incomplete_count
+            if train.incomplete_indices:
+                return np.delete(train.times, train.incomplete_indices)
+            return np.asarray(train.times, dtype=np.float64)
+        finally:
+            reader.close()
 
     def _observed_chunks(
         self, reader: PyramidReader, spec: SignalEvidenceSpec

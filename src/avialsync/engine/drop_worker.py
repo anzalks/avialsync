@@ -98,6 +98,7 @@ class DropScanWorker(QObject):
     finished = Signal(list, object)
     session_found = Signal(str)
     error = Signal(str)
+    cancelled = Signal()
 
     def __init__(
         self,
@@ -126,7 +127,9 @@ class DropScanWorker(QObject):
                     break
                 all_candidates.extend(self._collect_drop_candidates(path))
 
-            if not self._is_cancelled:
+            if self._is_cancelled:
+                self.cancelled.emit()
+            else:
                 self.finished.emit(_pair_dropped_camera_timings(all_candidates), self._layout)
 
         except Exception as e:
@@ -164,6 +167,8 @@ class DropScanWorker(QObject):
             if session_files:
                 return self._collect_drop_candidates(session_files[0])
             for child in path.iterdir():
+                if self._is_cancelled:
+                    break
                 if child.name.startswith("."):
                     continue
                 if (

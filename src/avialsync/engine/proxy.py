@@ -32,7 +32,11 @@ def needs_proxy(video_path: Path) -> bool:
     pp = proxy_path_for(video_path)
     if not pp.exists():
         return True
-    ref = video_path.parent if video_path.parent.is_file() else video_path
+    ref: Path | None = video_path if video_path.exists() else None
+    if ref is None:
+        ref = next((ancestor for ancestor in video_path.parents if ancestor.exists()), None)
+    if ref is None:
+        return True
     return pp.stat().st_mtime < ref.stat().st_mtime
 
 
@@ -51,6 +55,7 @@ class ProxyWorker(QObject):
     progress = Signal(int)  # 0–100
     finished = Signal(str, str)  # original_path, proxy_path
     error = Signal(str)
+    cancelled = Signal()
 
     def __init__(
         self,
@@ -88,6 +93,7 @@ class ProxyWorker(QObject):
                 sources=protected,
             )
         except TranscodeCancelled:
+            self.cancelled.emit()
             return
         except Exception as error:
             logger.warning("Proxy generation failed for %s", src, exc_info=True)

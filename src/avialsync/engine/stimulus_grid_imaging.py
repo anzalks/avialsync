@@ -10,6 +10,7 @@ pan. A cell whose instant has no imaging says so rather than holding a frame.
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,8 +23,11 @@ from avialsync.core.errors import ExportError
 from avialsync.core.imaging_display import ImagingView
 from avialsync.core.source import ImagingSource
 from avialsync.core.timeline import TimeMap
+from avialsync.core.trials import FrameGaps
 from avialsync.core.video_timing import frame_index_at
 from avialsync.engine.imaging_reader import ImagingReadWorker
+
+_MAX_IMAGING_ROW_CACHE = 16
 
 
 @dataclass(frozen=True)
@@ -80,25 +84,33 @@ class ImagingRow:
             float(mapping.to_master(float(times[0]))),
             float(mapping.to_master(float(times[-1]) + imaging.tail)),
         )
-        self._shown: tuple[int, QImage | None] | None = None
+        self._gaps = FrameGaps(times)
+        self._shown: OrderedDict[int, QImage | None] = OrderedDict()
 
     def index_at(self, master_time: float) -> int | None:
         """The frame shown at *master_time*, or ``None`` where there is no imaging."""
+        if not self.imaging.time_map.contains_master_time(master_time):
+            return None
         if not self.bounds[0] <= master_time < self.bounds[1]:
             return None
         source = float(self.imaging.time_map.to_source(master_time))
+        if self._gaps.in_gap(source):
+            return None
         return frame_index_at(self.imaging.frame_times, source)
 
     def image_at(self, master_time: float) -> QImage | None:
-        """The picture at *master_time*, rendered once per frame and reused while held."""
+        """The picture at *master_time*, cached per column frame so tiles do not thrash."""
         index = self.index_at(master_time)
         if index is None:
             return None
-        if self._shown is not None and self._shown[0] == index:
-            return self._shown[1]
+        if index in self._shown:
+            self._shown.move_to_end(index)
+            return self._shown[index]
         pixels = self._reader.render(index, self.imaging.view)
         image = None if pixels is None else _cropped(_to_image(pixels), self.imaging.crop)
-        self._shown = (index, image)
+        self._shown[index] = image
+        while len(self._shown) > _MAX_IMAGING_ROW_CACHE:
+            self._shown.popitem(last=False)
         return image
 
     def ticks(

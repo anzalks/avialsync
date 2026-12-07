@@ -82,7 +82,9 @@ class SourceFormat:
         and needs no bounds check. That matters: clipping first cost 1.2 ms per
         1440x1080 frame, measured, for a guard the index range makes redundant.
         """
-        return 8 if self.bits <= 8 else 16
+        if self.bits <= 8:
+            return 8
+        return 16 if self.bits <= 16 else self.bits
 
     @property
     def lut_size(self) -> int:
@@ -194,13 +196,49 @@ def auto_levels(
     flat = samples.reshape(-1)
     low = float(np.quantile(flat, tail_fraction))
     high = float(np.quantile(flat, 1.0 - tail_fraction))
-    full_scale = float(source.levels_count - 1)
+    full_scale = (
+        1.0
+        if (source.is_high_bit_depth and np.issubdtype(samples.dtype, np.floating))
+        else float(source.levels_count - 1)
+    )
 
     return DisplayLevels(black=low / full_scale, white=high / full_scale).normalised()
 
 
 #: Describes the 8-bit picture the screen shows, whatever the source was.
 _DISPLAY_FORMAT = SourceFormat(pix_fmt="gray", bits=8, component_count=1)
+
+
+def _extract_high_depth_greyscale(
+    frame: Any, source: SourceFormat
+) -> tuple[np.ndarray, SourceFormat] | None:
+    """Extract a native high-bit-depth greyscale plane, falling back to storage width."""
+    try:
+        return frame.to_ndarray(format=source.pix_fmt), source
+    except (ValueError, TypeError):
+        fallback_fmt = f"gray{source.storage_bits}le"
+        try:
+            return (
+                frame.to_ndarray(format=fallback_fmt),
+                SourceFormat(fallback_fmt, source.storage_bits, 1),
+            )
+        except (ValueError, TypeError):
+            return None
+
+
+def _window_wide_plane(
+    native: np.ndarray, source: SourceFormat, levels: DisplayLevels
+) -> np.ndarray:
+    """Window floating-point or >16-bit greyscale planes directly without a huge LUT."""
+    settings = levels.normalised()
+    full_scale = 1.0 if np.issubdtype(native.dtype, np.floating) else float(source.levels_count - 1)
+    scaled = (native.astype(np.float32) / full_scale - settings.black) / (
+        settings.white - settings.black
+    )
+    np.clip(scaled, 0.0, 1.0, out=scaled)
+    if abs(settings.gamma - 1.0) > 1e-6:
+        scaled = np.power(scaled, 1.0 / settings.gamma, dtype=np.float32)
+    return _contiguous((scaled * 255.0 + 0.5).astype(np.uint8))
 
 
 def auto_levels_for_frame(frame: Any, *, step: int = 4) -> DisplayLevels:
@@ -213,8 +251,10 @@ def auto_levels_for_frame(frame: Any, *, step: int = 4) -> DisplayLevels:
     """
     source = probe_format(frame)
     if source.needs_windowing:
-        native = frame.to_ndarray(format=source.pix_fmt)[::step, ::step]
-        return auto_levels(native, source)
+        extracted = _extract_high_depth_greyscale(frame, source)
+        if extracted is not None:
+            native, effective_source = extracted
+            return auto_levels(native[::step, ::step], effective_source)
     rgb = frame.to_ndarray(format="rgb24")[::step, ::step]
     luma = rgb.astype(np.float32) @ np.array([0.299, 0.587, 0.114], np.float32)
     return auto_levels(luma, _DISPLAY_FORMAT)
@@ -279,20 +319,25 @@ def to_display_array(frame: Any, levels: DisplayLevels | None = None) -> tuple[n
             return rgb, False
         return _apply_8bit(rgb, build_lut(_DISPLAY_FORMAT, levels)), False
 
-    # The source's own format, not gray16le: converting up to 16 bits rescales
-    # the values, and a table indexed by the result would be indexed by a
-    # scaled number rather than the recorded one.
-    native = frame.to_ndarray(format=source.pix_fmt)
+    extracted = _extract_high_depth_greyscale(frame, source)
+    if extracted is None:
+        rgb = _contiguous(frame.to_ndarray(format="rgb24"))
+        if levels is None or levels.is_identity:
+            return rgb, False
+        return _apply_8bit(rgb, build_lut(_DISPLAY_FORMAT, levels)), False
+    native, effective_source = extracted
 
     settings = levels or DisplayLevels()
+    if np.issubdtype(native.dtype, np.floating) or effective_source.bits > 16:
+        return _window_wide_plane(native, effective_source, settings), True
     if settings.is_identity:
         # Still a reduction -- the screen is 8-bit -- but a plain shift rather
         # than a table, which is what the decoder would have done anyway.
-        shift = source.bits - 8
-        return (native >> shift).astype(np.uint8), True
+        shift = effective_source.bits - 8
+        return _contiguous((native >> shift).astype(np.uint8)), True
 
     # One gather over the whole plane, and nothing else. The table covers every
     # value a sample can hold, so there is no bounds check to pay for -- an
     # np.clip here cost 1.2 ms per 1440x1080 frame for a guard the index range
     # already provides.
-    return build_lut(source, settings)[native], True
+    return _contiguous(build_lut(effective_source, settings)[native]), True

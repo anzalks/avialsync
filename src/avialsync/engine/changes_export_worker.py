@@ -28,7 +28,7 @@ from avialsync.core.dlc_export import LabeledFrame
 from avialsync.core.edit_program import EditProgram
 from avialsync.core.errors import ExportError
 from avialsync.engine.display_pipeline import DisplayLevels, to_display_array
-from avialsync.engine.export_worker import ReaderReference
+from avialsync.engine.export_worker import ReaderReference, _close_reader
 from avialsync.engine.prop_tracking_job import PropTrackingJob, run_prop_tracking_job
 from avialsync.engine.reprojected_pose_job import ReprojectedPoseJob, run_reprojected_pose_job
 
@@ -81,21 +81,28 @@ def build_corrected_pose_inputs(
     snapshot: CorrectedPoseSnapshot,
 ) -> tuple[dict[int, dict[str, tuple[float, float]]], tuple[tuple[int, Mapping[str, str]], ...]]:
     """Map accepted sample edits to video frames without UI-side mmap reads."""
-    times = snapshot.axis.open().source_reader.mapped_columns()[0] if snapshot.axis else None
+    axis_reader = snapshot.axis.open() if snapshot.axis else None
+    try:
+        times = axis_reader.source_reader.mapped_columns()[0] if axis_reader else None
 
-    def frame_for(index: int) -> int:
-        if times is None or snapshot.frame_rate <= 0 or not 0 <= index < len(times):
-            return index
-        return int(round(float(times[index]) * snapshot.frame_rate))
+        def frame_for(index: int) -> int:
+            if times is None or snapshot.frame_rate <= 0 or not 0 <= index < len(times):
+                return index
+            return int(round(float(times[index]) * snapshot.frame_rate))
 
-    corrections: dict[int, dict[str, tuple[float, float]]] = {}
-    for (point, index), value in snapshot.program.corrections.items():
-        corrections.setdefault(frame_for(index), {})[point] = value
-    routes = tuple(
-        (frame_for(index), mapping)
-        for index, mapping in zip(snapshot.program.boundaries, snapshot.program.maps, strict=True)
-    )
-    return corrections, routes
+        corrections: dict[int, dict[str, tuple[float, float]]] = {}
+        for (point, index), value in snapshot.program.corrections.items():
+            corrections.setdefault(frame_for(index), {})[point] = value
+        routes = tuple(
+            (frame_for(index), mapping)
+            for index, mapping in zip(
+                snapshot.program.boundaries, snapshot.program.maps, strict=True
+            )
+        )
+        return corrections, routes
+    finally:
+        if axis_reader is not None:
+            _close_reader(axis_reader)
 
 
 @dataclasses.dataclass
@@ -112,6 +119,7 @@ class RetrainingJob:
     point_labels: dict[str, tuple[str, str]] | None = None
     display_levels: DisplayLevels = dataclasses.field(default_factory=DisplayLevels)
     snapshot: RetrainingSnapshot | None = None
+    media_path: Path | None = None
 
 
 @dataclasses.dataclass
@@ -127,35 +135,44 @@ class RetrainingSnapshot:
 
 def build_labeled_frames(bodyparts: list[str], snapshot: RetrainingSnapshot) -> list[LabeledFrame]:
     """Read pinned pose columns and assemble whole corrected frames off the UI."""
-    columns = {
-        part: (
-            axes[0].open().source_reader.mapped_columns()[1],
-            axes[1].open().source_reader.mapped_columns()[1],
-        )
-        for part, axes in snapshot.axes.items()
-    }
-    first = snapshot.axes[bodyparts[0]][0].open().source_reader.mapped_columns()[0]
-    frames: list[LabeledFrame] = []
-    for index in snapshot.indices:
-        positions: dict[str, tuple[float, float]] = {}
-        for part in bodyparts:
-            xs, ys = columns[part]
-            if not 0 <= index < len(xs) or not 0 <= index < len(ys):
-                continue
-            x, y = float(xs[index]), float(ys[index])
-            column = snapshot.routes.source_of(part, index) if snapshot.routes else part
-            override = snapshot.overrides.get((column, index))
-            if override is not None:
-                x, y = override
-            if not np.isnan(x) and not np.isnan(y):
-                positions[part] = (x, y)
-        frame = (
-            int(round(float(first[index]) * snapshot.frame_rate))
-            if snapshot.frame_rate > 0 and 0 <= index < len(first)
-            else index
-        )
-        frames.append(LabeledFrame(frame=frame, positions=positions))
-    return frames
+    opened: list[object] = []
+    try:
+        columns: dict[str, tuple[Any, Any]] = {}
+        for part, axes in snapshot.axes.items():
+            rx = axes[0].open()
+            ry = axes[1].open()
+            opened.extend((rx, ry))
+            columns[part] = (
+                rx.source_reader.mapped_columns()[1],
+                ry.source_reader.mapped_columns()[1],
+            )
+        r_first = snapshot.axes[bodyparts[0]][0].open()
+        opened.append(r_first)
+        first = r_first.source_reader.mapped_columns()[0]
+        frames: list[LabeledFrame] = []
+        for index in snapshot.indices:
+            positions: dict[str, tuple[float, float]] = {}
+            for part in bodyparts:
+                xs, ys = columns[part]
+                if not 0 <= index < len(xs) or not 0 <= index < len(ys):
+                    continue
+                x, y = float(xs[index]), float(ys[index])
+                column = snapshot.routes.source_of(part, index) if snapshot.routes else part
+                override = snapshot.overrides.get((column, index))
+                if override is not None:
+                    x, y = override
+                if not np.isnan(x) and not np.isnan(y):
+                    positions[part] = (x, y)
+            frame = (
+                int(round(float(first[index]) * snapshot.frame_rate))
+                if snapshot.frame_rate > 0 and 0 <= index < len(first)
+                else index
+            )
+            frames.append(LabeledFrame(frame=frame, positions=positions))
+        return frames
+    finally:
+        for reader in opened:
+            _close_reader(reader)
 
 
 class ChangesExportWorker(QObject):
@@ -232,7 +249,10 @@ class ChangesExportWorker(QObject):
         return line
 
     def _write_retraining_set(self, job: RetrainingJob) -> str:
-        if not job.video.is_file():
+        from avialsync.engine.transcode import expanded_media_sources
+
+        decode_path = job.media_path if job.media_path is not None else job.video
+        if not decode_path.is_file():
             raise ExportError(
                 f"The video for {job.video_stem} is unavailable; no training set was written."
             )
@@ -246,11 +266,12 @@ class ChangesExportWorker(QObject):
             raise ExportError("There are no corrected frames to export.")
         result: list[dlc_export.LabeledDataReport] = []
         kind = "lightning-pose-retraining" if job.profile == "lightning_pose" else "dlc-retraining"
+        protected_sources = expanded_media_sources(decode_path, (job.video,))
 
         def write(staging: Path) -> None:
             image_dir = staging / "labeled-data" / job.video_stem
             image_dir.mkdir(parents=True)
-            self._write_frame_images(job, image_dir)
+            self._write_frame_images(job, image_dir, decode_path=decode_path)
             csv_path = dlc_export.training_csv_path(
                 staging, job.video_stem, job.scorer, job.profile
             )
@@ -261,18 +282,20 @@ class ChangesExportWorker(QObject):
                     job.scorer,
                     job.bodyparts,
                     job.frames,
-                    sources=(job.video,),
+                    sources=protected_sources,
                     point_labels=job.point_labels,
                     kind=kind,
                 )
             )
 
-        publish_dir(job.target, write, kind=kind, sources=(job.video,))
+        publish_dir(job.target, write, kind=kind, sources=protected_sources)
         return (
             f"{result[0].frames} labelled frame(s), {result[0].frames} image(s) → {job.target.name}"
         )
 
-    def _write_frame_images(self, job: RetrainingJob, directory: Path) -> None:
+    def _write_frame_images(
+        self, job: RetrainingJob, directory: Path, *, decode_path: Path | None = None
+    ) -> None:
         """Decode and save the PNG each label refers to.
 
         The reader is opened once and closed here, on this thread, because that
@@ -280,7 +303,7 @@ class ChangesExportWorker(QObject):
         """
         from avialsync.engine.pyav_reader import PyAVReader
 
-        reader = PyAVReader(job.video)
+        reader = PyAVReader(decode_path or job.media_path or job.video)
         try:
             seen: set[int] = set()
             for item in sorted(job.frames, key=lambda frame: frame.frame):

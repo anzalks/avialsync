@@ -41,6 +41,7 @@ from avialsync.engine.pyav_reader import DEFAULT_CACHE_FRAMES, PyAVReader
 
 __all__ = [
     "MANIFEST_SUFFIX",
+    "MAX_OPEN_SEGMENTS",
     "Segment",
     "SegmentedReader",
     "file_table",
@@ -53,6 +54,8 @@ __all__ = [
 
 #: The suffix of a manifest; :class:`PyAVReader` opens such a path as one video.
 MANIFEST_SUFFIX = ".segments.json"
+#: Maximum underlying segment containers held open simultaneously per reader.
+MAX_OPEN_SEGMENTS = 8
 
 
 @dataclass(frozen=True)
@@ -329,6 +332,9 @@ class SegmentedReader(PyAVReader):
             reader = PyAVReader(self._segments[number].path, self._max_cached_frames, table=table)
             self._open[number] = reader
         self._open.move_to_end(number)
+        while len(self._open) > MAX_OPEN_SEGMENTS:
+            _evicted_number, evicted_reader = self._open.popitem(last=False)
+            evicted_reader.close()
         return reader
 
     def _trim_caches(self) -> None:

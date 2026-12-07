@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import tempfile
 import threading
+from collections import deque
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -14,7 +15,7 @@ from PySide6.QtCore import QObject, Signal, Slot
 
 from avialsync.core.errors import AvialSyncError, ExportError
 from avialsync.core.triggers import TriggerKind, extract_pulses
-from avialsync.engine.export_worker import ReaderReference
+from avialsync.engine.export_worker import ReaderReference, _close_reader
 from avialsync.engine.stimulus_grid_export import (
     GridBand,
     GridLabels,
@@ -32,28 +33,47 @@ class StimulusTimelineWorker(QObject):
 
     finished = Signal(int, object)
     error = Signal(int, str)
+    cancelled = Signal()
 
     def __init__(self, index: int, reference: ReaderReference) -> None:
         super().__init__()
         self._index = index
         self._reference = reference
+        self._cancel = threading.Event()
+
+    def cancel(self) -> None:
+        """Request cooperative cancellation before or during overview reading."""
+        self._cancel.set()
 
     @Slot()
     def run(self) -> None:
         """Return arrays owned by this result, independent of worker-local mmaps."""
+        if self._cancel.is_set():
+            self.cancelled.emit()
+            return
+        reader: object | None = None
         try:
             reader = self._reference.open()
-            bounds = reader.coverage()
+            if self._cancel.is_set():
+                self.cancelled.emit()
+                return
+            bounds = reader.coverage()  # type: ignore[attr-defined]
             if bounds is None or bounds[1] <= bounds[0]:
                 result = None
             else:
                 result = (
                     bounds,
-                    *(np.asarray(part).copy() for part in reader.query(*bounds, max_points=1200)),
+                    *(np.asarray(part).copy() for part in reader.query(*bounds, max_points=1200)),  # type: ignore[attr-defined]
                 )
+            if self._cancel.is_set():
+                self.cancelled.emit()
+                return
             self.finished.emit(self._index, result)
         except (AvialSyncError, OSError, RuntimeError, ValueError) as error:
             self.error.emit(self._index, str(error))
+        finally:
+            if reader is not None:
+                _close_reader(reader)
 
 
 def _iter_continuous_segments(
@@ -62,53 +82,85 @@ def _iter_continuous_segments(
     falling_edge: bool,
     on_samples: object,
 ) -> Iterator[Iterator[tuple[np.ndarray, np.ndarray]]]:
-    """Yield one chunk iterator per gap-free segment so mid-gap jumps never fake edges."""
-    carry_t: list[np.ndarray] = []
-    carry_v: list[np.ndarray] = []
+    """Stream one chunk iterator per gap-free segment in O(chunk) memory."""
     with_gaps = getattr(reader, "iter_raw_chunks_with_gaps", None)
-    raw_iter = (
+    raw_iter = iter(
         with_gaps()
         if callable(with_gaps)
         else ((t, v, np.zeros(len(t), dtype=bool)) for t, v in reader.iter_raw_chunks())  # type: ignore[attr-defined]
     )
-    for times, values, gaps in raw_iter:
-        if cancel.is_set():
-            raise TranscodeCancelled
-        if callable(on_samples):
-            on_samples(len(times))
-        if len(times) == 0:
-            continue
-        scaled = -np.asarray(values, dtype=np.float64) if falling_edge else values
-        gap_arr = np.asarray(gaps, dtype=bool)
-        # Drop non-finite samples as segment breaks too so NaN runs reset edge state.
-        if np.issubdtype(scaled.dtype, np.floating):
-            nonfinite = ~np.isfinite(scaled)
-            if np.any(nonfinite):
-                gap_arr = gap_arr | nonfinite
-        breaks = np.flatnonzero(gap_arr)
-        if len(breaks) == 0:
-            carry_t.append(times)
-            carry_v.append(scaled)
-            continue
-        start = 0
-        for brk in breaks.tolist():
-            end = brk + 1
-            seg_t, seg_v = times[start:end], scaled[start:end]
-            if np.issubdtype(seg_v.dtype, np.floating) and not np.isfinite(seg_v[-1]):
-                seg_t, seg_v = seg_t[:-1], seg_v[:-1]
-            if len(seg_t):
-                carry_t.append(seg_t)
-                carry_v.append(seg_v)
-            if carry_t:
-                seg_chunks = list(zip(carry_t, carry_v, strict=True))
-                carry_t, carry_v = [], []
-                yield iter(seg_chunks)
-            start = end
-        if start < len(times):
-            carry_t.append(times[start:])
-            carry_v.append(scaled[start:])
-    if carry_t:
-        yield iter(list(zip(carry_t, carry_v, strict=True)))
+    queue: deque[tuple[np.ndarray, np.ndarray] | None] = deque()
+    exhausted = False
+    open_segment = False
+
+    def _pump() -> None:
+        nonlocal exhausted
+        while not queue and not exhausted:
+            try:
+                times, values, gaps = next(raw_iter)
+            except StopIteration:
+                exhausted = True
+                return
+            if cancel.is_set():
+                raise TranscodeCancelled
+            if callable(on_samples):
+                on_samples(len(times))
+            if len(times) == 0:
+                continue
+            scaled = -np.asarray(values, dtype=np.float64) if falling_edge else values
+            gap_arr = np.asarray(gaps, dtype=bool)
+            is_float = np.issubdtype(scaled.dtype, np.floating)
+            if is_float:
+                nonfinite = ~np.isfinite(scaled)
+                if np.any(nonfinite):
+                    gap_arr = gap_arr | nonfinite
+            breaks = np.flatnonzero(gap_arr)
+            if len(breaks) == 0:
+                queue.append((times, scaled))
+                return
+            start = 0
+            for brk in breaks.tolist():
+                end = brk + 1
+                seg_t, seg_v = times[start:end], scaled[start:end]
+                if is_float and not np.isfinite(seg_v[-1]):
+                    seg_t, seg_v = seg_t[:-1], seg_v[:-1]
+                if len(seg_t):
+                    queue.append((seg_t, seg_v))
+                queue.append(None)
+                start = end
+            if start < len(times):
+                queue.append((times[start:], scaled[start:]))
+
+    while True:
+        while open_segment:
+            _pump()
+            if not queue:
+                open_segment = False
+                break
+            if queue.popleft() is None:
+                open_segment = False
+        _pump()
+        while queue and queue[0] is None:
+            queue.popleft()
+            _pump()
+        if not queue:
+            return
+        open_segment = True
+
+        def _segment() -> Iterator[tuple[np.ndarray, np.ndarray]]:
+            nonlocal open_segment
+            while True:
+                _pump()
+                if not queue:
+                    open_segment = False
+                    return
+                item = queue.popleft()
+                if item is None:
+                    open_segment = False
+                    return
+                yield item
+
+        yield _segment()
 
 
 class StimulusEventScanWorker(QObject):
@@ -140,9 +192,10 @@ class StimulusEventScanWorker(QObject):
 
     @Slot()
     def run(self) -> None:
+        reader: object | None = None
         try:
             reader = self._reference.open()
-            sample_count = max(1, reader.sample_count())
+            sample_count = max(1, reader.sample_count())  # type: ignore[attr-defined]
             processed = 0
             sign = -1.0 if self._falling_edge else 1.0
 
@@ -174,6 +227,9 @@ class StimulusEventScanWorker(QObject):
         except (AvialSyncError, av.FFmpegError, OSError, RuntimeError, ValueError) as error:
             self.error.emit(str(error))
             return
+        finally:
+            if reader is not None:
+                _close_reader(reader)
         self.finished.emit(tuple(detected))
 
 

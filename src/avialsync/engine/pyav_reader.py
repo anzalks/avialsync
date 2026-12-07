@@ -143,28 +143,34 @@ class PyAVReader:
             self._container.close()
             raise SourceOpenError(f"No video stream in: {self.path}") from None
 
-        # Multi-threaded decode per stream, capped at 4 so 16 cameras spawn <= 64 threads.
-        self._stream.thread_type = "AUTO"
-        self._stream.thread_count = min(4, max(1, os.cpu_count() or 2))
+        try:
+            # Multi-threaded decode per stream, capped at 4 so 16 cameras spawn <= 64 threads.
+            self._stream.thread_type = "AUTO"
+            self._stream.thread_count = min(4, max(1, os.cpu_count() or 2))
 
-        # Without a time base a packet timestamp is an uninterpretable integer.
-        # Refusing here is the honest outcome: the alternative is to invent a
-        # rate and silently misdate every frame in the file.
-        time_base = self._stream.time_base
-        if time_base is None:
-            self._container.close()
-            raise SourceOpenError(
-                f"Video stream declares no time base, so its timestamps cannot be read: {self.path}"
-            )
+            # Without a time base a packet timestamp is an uninterpretable integer.
+            # Refusing here is the honest outcome: the alternative is to invent a
+            # rate and silently misdate every frame in the file.
+            time_base = self._stream.time_base
+            if time_base is None:
+                raise SourceOpenError(
+                    "Video stream declares no time base, so its timestamps cannot be read: "
+                    f"{self.path}"
+                )
 
-        if table is not None:
-            self._pts_ticks, self._keyframe_indices = table
-        else:
-            self._pts_ticks, self._keyframe_indices = self._known_table(time_base)
-        if not len(self._pts_ticks):
+            if table is not None:
+                self._pts_ticks, self._keyframe_indices = table
+            else:
+                self._pts_ticks, self._keyframe_indices = self._known_table(time_base)
+            if not len(self._pts_ticks):
+                raise SourceOpenError(f"Video stream carries no timestamps: {self.path}")
+            self._frame_times: np.ndarray = self._pts_ticks * float(time_base)
+        except SourceOpenError:
             self._container.close()
-            raise SourceOpenError(f"Video stream carries no timestamps: {self.path}")
-        self._frame_times: np.ndarray = self._pts_ticks * float(time_base)
+            raise
+        except Exception as error:
+            self._container.close()
+            raise SourceOpenError(f"Cannot read video timestamps: {self.path} ({error})") from error
 
     def _known_table(self, time_base: _TimeBase) -> tuple[np.ndarray, np.ndarray]:
         """The cached table, else the container's own index, else one full read."""
@@ -293,8 +299,8 @@ class PyAVReader:
                 keyframe_ticks.append(packet.pts)
         self._rewind()
 
-        pts = np.sort(np.asarray(ticks, dtype=np.int64))
-        keyframes = np.searchsorted(pts, np.sort(np.asarray(keyframe_ticks, dtype=np.int64)))
+        pts = np.unique(np.asarray(ticks, dtype=np.int64))
+        keyframes = np.searchsorted(pts, np.unique(np.asarray(keyframe_ticks, dtype=np.int64)))
         if not len(keyframes) or keyframes[0] != 0:
             # A stream whose first frame is not flagged as a keyframe would
             # otherwise leave early indices with nowhere to seek back to.

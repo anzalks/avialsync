@@ -25,7 +25,7 @@ import numpy as np
 from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QPainter, QPen
 
-from avialsync.engine.export_worker import ReaderReference
+from avialsync.engine.export_worker import ReaderReference, _close_reader
 from avialsync.engine.stimulus_grid_trace import GridTrace, draw_relative_ticks
 
 #: Above this many streams a band stacks them in lanes instead of overlaying.
@@ -123,17 +123,20 @@ def read_band_traces(
     streams: list[tuple[GridTrace, ...]] = []
     for stream in band.streams:
         reader = stream.reference.open()
-        windows = []
-        for event in events:
-            times, low, high, gaps = reader.query(event - before, event + after, budget)
-            windows.append(
-                GridTrace(
-                    np.asarray(times - event, dtype=np.float64).copy(),
-                    np.asarray(low, dtype=np.float64).copy(),
-                    np.asarray(high, dtype=np.float64).copy(),
-                    np.asarray(gaps, dtype=bool).copy(),
+        try:
+            windows = []
+            for event in events:
+                times, low, high, gaps = reader.query(event - before, event + after, budget)
+                windows.append(
+                    GridTrace(
+                        np.asarray(times - event, dtype=np.float64).copy(),
+                        np.asarray(low, dtype=np.float64).copy(),
+                        np.asarray(high, dtype=np.float64).copy(),
+                        np.asarray(gaps, dtype=bool).copy(),
+                    )
                 )
-            )
+        finally:
+            _close_reader(reader)
         streams.append(tuple(windows))
     return tuple(streams)
 

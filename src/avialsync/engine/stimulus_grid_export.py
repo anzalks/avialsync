@@ -117,7 +117,9 @@ def export_stimulus_grid(
                 readers[index] = imaging
                 aspect_ratios.append(row.aspect_ratio)
                 continue
-            reader = stack.enter_context(PyAVReader(row.path, max_cached_frames=2))
+            reader = stack.enter_context(
+                PyAVReader(row.path, max_cached_frames=max(2, len(events)))
+            )
             reader.stream.thread_type = "SLICE"
             codec = reader.stream.codec_context
             aspect_ratios.append(

@@ -129,6 +129,7 @@ class ImportWorker(QObject):
     # path, cache_dir, channel_names, (t0, t1), SourceInspection
     finished = Signal(str, str, list, tuple, object)
     error = Signal(str)
+    cancelled = Signal()
 
     def __init__(self, path: Path, config: dict[str, Any], loader_class: type = CSVLoader) -> None:
         super().__init__()
@@ -146,11 +147,19 @@ class ImportWorker(QObject):
 
     def run(self) -> None:
         temp_dir: Path | None = None
+        loader: Any = None
         try:
+            if self._cancel_flag:
+                self.cancelled.emit()
+                return
             cache_mgr = self._cache_manager()
             cached = self._cached_result(cache_mgr)
             if cached is not None:
                 cache_dir, channels, bounds, inspection = cached
+                if self._cancel_flag:
+                    inspection.release_cache_pin()
+                    self.cancelled.emit()
+                    return
                 cache_mgr.record_access(self.path)
                 if (
                     inspection.channel_units is None
@@ -192,7 +201,11 @@ class ImportWorker(QObject):
 
             if self._cancel_flag:
                 shutil.rmtree(temp_dir, ignore_errors=True)
+                self.cancelled.emit()
                 return
+            if total_rows <= 0:
+                shutil.rmtree(temp_dir, ignore_errors=True)
+                raise SourceOpenError("No samples found in source.")
 
             fps_provisional = bool(
                 loader.is_frame_indexed() and self.config.get("fps_provisional", False)
@@ -246,6 +259,12 @@ class ImportWorker(QObject):
             traceback.print_exc()
             self.error.emit(str(e))
         finally:
+            close = getattr(loader, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:  # noqa: BLE001 - closing a reader at worker teardown
+                    logger.debug("Closing %s after import failed", self.path, exc_info=True)
             if temp_dir is not None and temp_dir.exists():
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
@@ -663,6 +682,7 @@ class ImportWorker(QObject):
         all_gap_locations: list[float] = []
         gap_count = 0
         t0, t1 = 0.0, 0.0
+        counted = False
         time_axes: dict[tuple[int, str], Path] = {}
         try:
             for index, channel in enumerate(channel_names):
@@ -673,8 +693,12 @@ class ImportWorker(QObject):
                 value_stage = ChannelStage(staging_dir, f"{channel}__v", allow_float32=True)
                 try:
                     for chunk_t, chunk_v in loader.read_chunks(channel):
+                        if self._cancel_flag:
+                            break
                         time_stage.append(np.asarray(chunk_t, dtype=np.float64))
                         value_stage.append(np.asarray(chunk_v, dtype=np.float64))
+                    if self._cancel_flag:
+                        break
                     if time_stage.count == 0:
                         continue
                     time_path = temp_dir / f"{stem}_t.npy"
@@ -707,11 +731,14 @@ class ImportWorker(QObject):
                 PyramidBuilder(temp_dir, channel).save_levels(
                     axis, values, gap_mask if grid is None else None, include_base=False
                 )
-                if index == 0:
+                if not counted:
                     total_rows = int(len(axis))
                     t0, t1 = float(axis[0]), float(axis[-1])
                     gap_count = int(np.count_nonzero(gap_mask))
                     all_gap_locations = _gap_locations(axis, gap_mask)
+                    counted = True
+                else:
+                    t0, t1 = min(t0, float(axis[0])), max(t1, float(axis[-1]))
                 total_nan += count_nan(values)
                 self.progress.emit(int(((index + 1) / len(channel_names)) * 100))
         finally:

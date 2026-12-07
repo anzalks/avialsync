@@ -90,6 +90,7 @@ def remux_clip(
     end: float,
     *,
     sources: Iterable[Path | str] = (),
+    should_cancel: CancelCheck | None = None,
 ) -> bool:
     """Copy the packets covering ``[start, end]`` into a new container.
 
@@ -117,7 +118,7 @@ def remux_clip(
 
     def write(temporary: Path) -> None:
         if is_segmented(source):
-            if not _clip_segments(source, temporary, start, end):
+            if not _clip_segments(source, temporary, start, end, should_cancel=should_cancel):
                 raise EmptyClip
             return
         written = 0
@@ -136,6 +137,8 @@ def remux_clip(
                 )
                 first_pts: int | None = None
                 for packet in input_container.demux(stream):
+                    if should_cancel is not None and should_cancel():
+                        raise TranscodeCancelled
                     if packet.pts is None:
                         continue
                     decode_ticks = packet.dts if packet.dts is not None else packet.pts
@@ -239,7 +242,14 @@ def encode_proxy(
         progress(1.0)
 
 
-def _clip_segments(source: Path, destination: Path, start: float, end: float) -> bool:
+def _clip_segments(
+    source: Path,
+    destination: Path,
+    start: float,
+    end: float,
+    *,
+    should_cancel: CancelCheck | None = None,
+) -> bool:
     """Stream-copy ``[start, end]`` of a joined video, file by file, onto one timeline."""
     from avialsync.engine.segmented_media import SegmentedReader
 
@@ -247,30 +257,47 @@ def _clip_segments(source: Path, destination: Path, start: float, end: float) ->
     with SegmentedReader(source) as reader, av.open(str(destination), mode="w") as output:
         template = reader.stream
         time_base = template.time_base
+        if time_base is None:
+            return False
         output_stream = output.add_stream_from_template(template)
         provenance = record("clip", (source,))
         output.metadata["creation_time"] = str(provenance["written"])
         origin: float | None = None
+        last_dts: int | None = None
         for path, first, last, shift in reader.spans():
             low, high = max(start, first + shift), min(end, last + shift)
             if low > high:
                 continue
             with av.open(path) as input_container:
                 stream = input_container.streams.video[0]
+                seg_base = stream.time_base or time_base
                 input_container.seek(
-                    int((low - shift) / time_base), stream=stream, backward=True, any_frame=False
+                    int((low - shift) / seg_base), stream=stream, backward=True, any_frame=False
                 )
                 for packet in input_container.demux(stream):
+                    if should_cancel is not None and should_cancel():
+                        raise TranscodeCancelled
                     if packet.pts is None or not packet.size:
                         continue
-                    instant = float(packet.pts * time_base) + shift
+                    instant = float(packet.pts * seg_base) + shift
                     if instant > high:
                         break
                     if origin is None:
                         origin = instant
                         provenance["actual_start_seconds"] = instant
                         output.metadata["comment"] = json.dumps(provenance)
-                    packet.pts = packet.dts = round((instant - origin) / time_base)
+                    out_pts = round((instant - origin) / time_base)
+                    if packet.dts is not None:
+                        dts_instant = float(packet.dts * seg_base) + shift
+                        out_dts = min(out_pts, round((dts_instant - origin) / time_base))
+                    else:
+                        out_dts = out_pts
+                    if last_dts is not None and out_dts <= last_dts:
+                        out_dts = last_dts + 1
+                        out_pts = max(out_pts, out_dts)
+                    last_dts = out_dts
+                    packet.pts = out_pts
+                    packet.dts = out_dts
                     packet.stream = output_stream
                     output.mux(packet)
                     written += 1

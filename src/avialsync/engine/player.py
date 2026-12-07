@@ -219,6 +219,8 @@ class Player(QObject):
         self._playing_pane_ids.clear()
         self._is_scrubbing = False
         self.plot_pane.set_scrubbing(False)
+        self.plot_pane.set_playing(False)
+        self.transport.set_playing(False)
 
     def set_playing(self, playing: bool) -> None:
         self.plot_pane.set_playing(playing)
@@ -449,14 +451,27 @@ class Player(QObject):
                 self.clock.seek(gap[0] - 1e-6 if self.clock.state.direction < 0 else gap[1])
                 t = self.clock.state.t
 
-            # A/B loop enforcement
+            # A/B loop enforcement (re-arms clock if _ab_out == bounds[1] auto-paused)
+            wrapped = False
             if self._loop_ab_enabled and self._ab_in is not None and self._ab_out is not None:
                 if self.clock.state.direction >= 0 and t >= self._ab_out:
                     self.seek(self._ab_in, exact=True)
-                    t = self._ab_in
+                    t = self.clock.state.t
+                    wrapped = True
                 elif self.clock.state.direction < 0 and t <= self._ab_in:
                     self.seek(self._ab_out, exact=True)
-                    t = self._ab_out
+                    t = self.clock.state.t
+                    wrapped = True
+            if wrapped:
+                self.clock.play()
+
+            still_playing = self.clock.state.playing
+            if not still_playing:
+                for pane in self.video_grid.panes:
+                    pane.pause()
+                self._playing_pane_ids.clear()
+                self.plot_pane.set_playing(False)
+                self.transport.set_playing(False)
 
             # Playback is a seek per tick. Each pane is asked for the frame
             # containing master `t`; the request coalesces inside the pane, so a
@@ -467,7 +482,7 @@ class Player(QObject):
             self.seeker.seek(t, exact=True)
 
             # Update UI
-            self._update_timeline_views(t, now)
+            self._update_timeline_views(t, now, force=not still_playing)
 
     def _update_timeline_views(self, t_master: float, now: float, force: bool = False) -> None:
         """Move every timeline observer from one master-time value.

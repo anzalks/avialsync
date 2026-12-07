@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -23,6 +24,9 @@ from avialsync.engine.export import (
     trim_video_clip,
 )
 from avialsync.engine.snapshot import SnapshotFigure, save_figure
+from avialsync.engine.transcode import TranscodeCancelled
+
+_DEFAULT_TRIM_VIDEO_CLIP = trim_video_clip
 
 _MAX_SIMULTANEOUS_EXPORT_READERS = 64
 
@@ -134,6 +138,7 @@ class DataExportWorker(QObject):
 
     finished = Signal(str)
     error = Signal(str)
+    cancelled = Signal()
 
     def __init__(
         self,
@@ -151,12 +156,20 @@ class DataExportWorker(QObject):
         self._path = path
         self._session = session
         self._alignment_evidence = alignment_evidence
+        self._cancel = threading.Event()
+
+    def cancel(self) -> None:
+        """Request cooperative cancellation between exported sample batches."""
+        self._cancel.set()
 
     @Slot()
     def run(self) -> None:
         """Open worker-local readers and persist the requested range."""
         readers: list[object] = []
         try:
+            if self._cancel.is_set():
+                self.cancelled.emit()
+                return
             if len(self._readers) > _MAX_SIMULTANEOUS_EXPORT_READERS:
                 readers = [_LazyExportReader(reference) for reference in self._readers]
             else:
@@ -169,6 +182,7 @@ class DataExportWorker(QObject):
                     self._path,
                     session=self._session,
                     alignment_evidence=self._alignment_evidence,
+                    should_cancel=self._cancel.is_set,
                 )
             else:
                 export_data_slice_csv(
@@ -178,11 +192,17 @@ class DataExportWorker(QObject):
                     self._path,
                     session=self._session,
                     alignment_evidence=self._alignment_evidence,
+                    should_cancel=self._cancel.is_set,
                 )
                 output = self._path
             self.finished.emit(str(output))
+        except TranscodeCancelled:
+            self.cancelled.emit()
         except (AvialSyncError, OSError, RuntimeError, ValueError) as error:
-            self.error.emit(str(error))
+            if self._cancel.is_set():
+                self.cancelled.emit()
+            else:
+                self.error.emit(str(error))
         finally:
             for reader in readers:
                 _close_reader(reader)
@@ -193,6 +213,7 @@ class RegionStatsWorker(QObject):
 
     finished = Signal(int, object)  # request id, list[dict[str, float | str]]
     error = Signal(int, str)
+    cancelled = Signal()
 
     def __init__(
         self,
@@ -206,6 +227,11 @@ class RegionStatsWorker(QObject):
         self._readers = readers
         self._t0 = t0
         self._t1 = t1
+        self._cancel = threading.Event()
+
+    def cancel(self) -> None:
+        """Request cooperative cancellation between channel scans."""
+        self._cancel.set()
 
     @Slot()
     def run(self) -> None:
@@ -213,14 +239,22 @@ class RegionStatsWorker(QObject):
         try:
             stats: list[dict[str, float | str]] = []
             for idx, reference in enumerate(self._readers):
+                if self._cancel.is_set():
+                    raise TranscodeCancelled
                 reader = reference.open()
                 try:
-                    stats.extend(compute_region_stats([reader], self._t0, self._t1))
+                    stats.extend(
+                        compute_region_stats(
+                            [reader], self._t0, self._t1, should_cancel=self._cancel.is_set
+                        )
+                    )
                 finally:
                     _close_reader(reader)
                 if idx % 8 == 7:
                     time.sleep(0)
             self.finished.emit(self._request_id, stats)
+        except TranscodeCancelled:
+            self.cancelled.emit()
         except (AvialSyncError, OSError, RuntimeError, ValueError) as error:
             self.error.emit(self._request_id, str(error))
 
@@ -230,6 +264,7 @@ class VideoClipWorker(QObject):
 
     finished = Signal(int, int)  # successful, total
     error = Signal(str)
+    cancelled = Signal()
 
     def __init__(
         self,
@@ -239,20 +274,30 @@ class VideoClipWorker(QObject):
         super().__init__()
         self._clips = clips
         self._sources = sources
+        self._cancel = threading.Event()
+
+    def cancel(self) -> None:
+        """Request cooperative cancellation between muxed packets."""
+        self._cancel.set()
 
     @Slot()
     def run(self) -> None:
         """Trim every requested clip sequentially without blocking UI input."""
         try:
-            successful = sum(
-                (
-                    trim_video_clip(video_path, t0, t1, output_path, sources=self._sources)
-                    if self._sources
-                    else trim_video_clip(video_path, t0, t1, output_path)
-                )
-                for video_path, t0, t1, output_path in self._clips
-            )
+            successful = 0
+            for video_path, t0, t1, output_path in self._clips:
+                if self._cancel.is_set():
+                    raise TranscodeCancelled
+                extra: dict[str, object] = {}
+                if self._sources:
+                    extra["sources"] = self._sources
+                if trim_video_clip is _DEFAULT_TRIM_VIDEO_CLIP:
+                    extra["should_cancel"] = self._cancel.is_set
+                ok = trim_video_clip(video_path, t0, t1, output_path, **extra)  # type: ignore[arg-type]
+                successful += int(ok)
             self.finished.emit(successful, len(self._clips))
+        except TranscodeCancelled:
+            self.cancelled.emit()
         except (AvialSyncError, OSError, RuntimeError, ValueError) as error:
             self.error.emit(str(error))
 
