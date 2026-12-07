@@ -9,7 +9,7 @@
 
 ```
 conda run -n avialsync ruff check .
-conda run -n avialsync mypy src/avialsync/core
+conda run -n avialsync mypy --strict src/avialsync/core
 conda run -n avialsync mypy src/avialsync
 QT_QPA_PLATFORM=offscreen conda run -n avialsync pytest -q --ignore=tests/benchmarks
 ```
@@ -27,7 +27,7 @@ QT_QPA_PLATFORM=offscreen conda run -n avialsync pytest -q --ignore=tests/benchm
       or fixes a listed bug
 - [ ] `DECISIONS.md` entry added if this makes a choice future contributors
       must not silently reverse
-- [ ] New dependency? Licence named here, and it is not GPL/AGPL
+- [ ] New dependency? Licence named here, compatible with AGPL-3.0-or-later, and pip-installable on all 3 OSes
 
 ## Anything reviewers should look at closely
 

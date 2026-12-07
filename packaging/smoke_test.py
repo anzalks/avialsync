@@ -8,6 +8,11 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import TypedDict
+
+
+class _DetachedKwargs(TypedDict, total=False):
+    creationflags: int
 
 
 def bundle_executable(bundle_dir: Path, platform: str = sys.platform) -> Path:
@@ -114,14 +119,19 @@ def smoke_drop_in_plugins(bundle_dir: Path, timeout: float = 60.0) -> None:
         report = Path(home) / "plugins.txt"
         env = os.environ.copy()
         env.update({"HOME": home, "USERPROFILE": home})
-        subprocess.run(
-            [str(executable), "plugin-check", "--output", str(report)],
-            cwd=bundle_dir,
-            env=env,
-            timeout=timeout,
-            capture_output=True,
-            text=True,
-        )
+        try:
+            subprocess.run(
+                [str(executable), "plugin-check", "--output", str(report)],
+                cwd=bundle_dir,
+                env=env,
+                check=True,
+                timeout=timeout,
+                capture_output=True,
+                text=True,
+            )
+        except subprocess.CalledProcessError as error:
+            details = (error.stderr or error.stdout or "no diagnostic output").strip()
+            raise RuntimeError(f"AvialSync plugin-check failed: {details}") from error
         text = report.read_text(encoding="utf-8") if report.is_file() else "(no report written)"
         for name in ("Smoke File Session", "Smoke Package Session"):
             if name not in text:
@@ -134,9 +144,9 @@ def smoke_consoleless_launch(bundle_dir: Path, timeout: float = 30.0) -> None:
     env = os.environ.copy()
     env["QT_QPA_PLATFORM"] = "offscreen"
     env["AVIALSYNC_SMOKE_DEADLINE_S"] = f"{max(5.0, timeout - 5.0):.1f}"
-    extra: dict[str, object] = {}
+    extra: _DetachedKwargs = {}
     if sys.platform == "win32":
-        extra["creationflags"] = getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+        extra["creationflags"] = int(getattr(subprocess, "DETACHED_PROCESS", 0x00000008))
     try:
         subprocess.run(
             [str(executable), "-psn_0_12345", "--smoke-test"],
@@ -147,7 +157,7 @@ def smoke_consoleless_launch(bundle_dir: Path, timeout: float = 30.0) -> None:
             stderr=subprocess.DEVNULL,
             check=True,
             timeout=timeout,
-            **extra,  # type: ignore[arg-type]
+            **extra,
         )
     except subprocess.TimeoutExpired as error:
         raise RuntimeError(

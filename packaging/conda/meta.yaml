@@ -38,7 +38,7 @@ requirements:
     - c3d >=0.6.0
     - numpy
     - polars
-    - xxhash
+    - python-xxhash
     # Reads the video-extraction toolbox's upstream per-(ROI, metric) v6 store.
     - scipy
     # The toolbox's exported per-camera .mat is MATLAB v7.3, which is HDF5;
@@ -49,7 +49,7 @@ requirements:
     - fsspec >=2025.3
     - aiohttp >=3.11
     - tifffile >=2024.9.20
-    - neo
+    - python-neo
     # A floor on neo's own dependency: through 0.16.2 `quantities` reads the
     # `np.ndarray.ptp` method that NumPy 2 removed, so `import neo` raises.
     - quantities >=0.16.3

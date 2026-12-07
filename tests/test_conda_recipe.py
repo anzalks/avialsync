@@ -27,6 +27,12 @@ def test_recipe_version_matches_the_package() -> None:
     assert recipe_version.group(1) == declared
 
 
+CONDA_FORGE_NAMES = {
+    "neo": "python-neo",
+    "xxhash": "python-xxhash",
+}
+
+
 def test_recipe_runtime_covers_every_declared_dependency() -> None:
     """A missing run dependency is an import error on a user's first launch."""
     recipe = _recipe_text().lower()
@@ -37,8 +43,11 @@ def test_recipe_runtime_covers_every_declared_dependency() -> None:
         # before the version specifier, or the marker's own operators split
         # the name and the assertion looks for something like "tzdata; sys".
         requirement = dependency.split(";", 1)[0]
-        name = re.split(r"[<>=!\[]", requirement, maxsplit=1)[0].strip().lower()
-        assert f"- {name}" in run_section, f"{name} missing from the recipe's run section"
+        pypi_name = re.split(r"[<>=!\[]", requirement, maxsplit=1)[0].strip().lower()
+        conda_name = CONDA_FORGE_NAMES.get(pypi_name, pypi_name)
+        assert f"- {conda_name}" in run_section, (
+            f"{conda_name} (for PyPI {pypi_name}) missing from the recipe's run section"
+        )
 
 
 def test_recipe_declares_no_native_media_runtime() -> None:

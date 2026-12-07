@@ -468,17 +468,17 @@ def generate_signal(
             f.write(b"\xef\xbb\xbf")
             f.write(df.write_csv().encode("utf-8"))
     elif variant == "units_row":
-        with open(out_path, "w") as f:
-            f.write("time,ch0,ch1,ch2,ch3\n")
-            f.write("s,V,V,V,V\n")
-            f.write(df.write_csv(include_header=False))
+        with open(out_path, "w", encoding="utf-8") as ft:
+            ft.write("time,ch0,ch1,ch2,ch3\n")
+            ft.write("s,V,V,V,V\n")
+            ft.write(df.write_csv(include_header=False))
     else:
         df.write_csv(out_path)
 
     # Write JSON metadata
     meta = {"variant": variant, "rate": rate, "duration_s": duration_s, "step_event_time": step_t}
-    with open(out_path.with_suffix(".json"), "w") as f:
-        json.dump(meta, f, indent=2)
+    with open(out_path.with_suffix(".json"), "w", encoding="utf-8") as fj:
+        json.dump(meta, fj, indent=2)
 
 
 def generate_dlc_tracking(out_path: pathlib.Path, duration_s: float, fps: float = 30.0) -> None:

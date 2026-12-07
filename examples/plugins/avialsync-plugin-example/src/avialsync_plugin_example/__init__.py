@@ -1,4 +1,4 @@
-"""A minimal external AvialSync Plugin API v1 implementation."""
+"""A minimal external AvialSync Plugin API v2 implementation."""
 
 from collections.abc import Iterator
 from pathlib import Path

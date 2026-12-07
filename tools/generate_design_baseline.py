@@ -50,8 +50,11 @@ def _add_cameras(window: MainWindow, app: QApplication, session: Path) -> None:
         loader = VideoStandardLoader()
         loader.open(video, {})
         window._on_video_opened(str(video), loader, str(video))
-        pane = window.video_grid.panes[-1]
-        wait_until(app, lambda pane=pane: pane.surface._buffer is not None, f"{name} frame")
+        wait_until(
+            app,
+            lambda: window.video_grid.panes[-1].surface._buffer is not None,
+            f"{name} frame",
+        )
     settle(app)
 
 
@@ -68,21 +71,16 @@ def _shoot(window: MainWindow, app: QApplication, out_dir: Path, stem: str) -> N
 
 
 def _shoot_inspector(window: MainWindow, app: QApplication, out_dir: Path) -> None:
-    pages = window.inspector_pages() if hasattr(window, "inspector_pages") else None
     tabs = window._left_tabs
-    count = len(pages) if pages is not None else tabs.count()
+    count = tabs.count()
     for theme_name, theme_id in THEMES:
         theme._apply(app, theme_id, persist=False)
         window.resize(1280, 800)
         settle(app)
         pin_layout(window)
         for index in range(count):
-            if pages is not None:
-                label = pages[index]
-                window.show_inspector_page(label)
-            else:
-                label = tabs.tabText(index)
-                tabs.setCurrentIndex(index)
+            label = tabs.tabText(index)
+            tabs.setCurrentIndex(index)
             settle(app)
             name = label.lower().replace(" ", "_")
             window.grab().save(str(out_dir / f"inspector_{name}_{theme_name}.png"))
@@ -90,7 +88,8 @@ def _shoot_inspector(window: MainWindow, app: QApplication, out_dir: Path) -> No
 
 def generate(out_dir: Path) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
-    app = QApplication.instance() or QApplication(sys.argv)
+    inst = QApplication.instance()
+    app = inst if isinstance(inst, QApplication) else QApplication(sys.argv)
     with tempfile.TemporaryDirectory() as scratch:
         session = write_synthetic_sync_fixture(Path(scratch))
         window = MainWindow()

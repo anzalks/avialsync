@@ -125,8 +125,11 @@ def _prepare_prop_viewers(
         loader.open(video, {})
         window._on_video_opened(str(video), loader, str(video))
         paths[name] = str(video)
-        pane = window.video_grid.panes[-1]
-        wait_until(app, lambda pane=pane: pane.surface._buffer is not None, f"{name} frame")
+        wait_until(
+            app,
+            lambda: window.video_grid.panes[-1].surface._buffer is not None,
+            f"{name} frame",
+        )
     assert calibration_controller.resolve_calibration(window)
     assert len(wheel_display.camera_models(window)) == 3
     window.resize(1680, 920)
@@ -461,18 +464,18 @@ class _SyntheticCalciumSource(ImagingSource):
         vessel = (xx - 76.0) ** 2 + (yy - 74.0) ** 2
         plane = plane - 0.12 * np.exp(-vessel / (2.0 * 5.0**2))  # dark shadow <= black point
         plane[28:31, 28:31] = 1.65  # saturated core >= white point
-        return plane.astype(np.float32)
+        return np.asarray(plane, dtype=np.float32)
 
     def close(self) -> None:
         pass
 
 
 def _capture_ux_surfaces(window: MainWindow, app: QApplication, out_dir: Path) -> None:
-    """Capture Changes ethogram/filters, Heatmap plot mode, and perceptual Imaging viewer."""
-    # 1. Changes page: Ethogram 1-9 strip, kind/text filter, and sample bouts
+    """Capture Edits ethogram/filters, Heatmap plot mode, and perceptual Imaging viewer."""
+    # 1. Edits page: Ethogram 1-9 strip, kind/text filter, and sample bouts
     window.annotation_store.add_range(0.45, 1.30, "Grooming")
     window.annotation_store.add_point(1.85, "Stimulus")
-    _show_tab(window, app, "Changes")
+    _show_tab(window, app, "Edits")
     window.resizeDocks([window.inspector_dock], [460], Qt.Orientation.Horizontal)
     settle(app)
     capture(window, out_dir / "feature_changes_ethogram.png", crop=window._left_tabs)
@@ -533,7 +536,8 @@ def _capture_ux_surfaces(window: MainWindow, app: QApplication, out_dir: Path) -
 
 
 def _generate(out_dir: Path, session: Path) -> None:
-    app = QApplication.instance() or QApplication(sys.argv)
+    inst = QApplication.instance()
+    app = inst if isinstance(inst, QApplication) else QApplication(sys.argv)
     pin_appearance(app)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -579,6 +583,7 @@ def _generate(out_dir: Path, session: Path) -> None:
         window._help_controller.show_preferences()
         settle(app)
         dialog = window._help_controller._preferences_dialog
+        assert dialog is not None
         dialog.grab().save(str(out_dir / "feature_preferences.png"))
         dialog.close()
         settle(app)

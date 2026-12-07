@@ -20,7 +20,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QCursor
-from PySide6.QtWidgets import QApplication, QDialogButtonBox
+from PySide6.QtWidgets import QApplication, QDialogButtonBox, QWidget
 
 from avialsync.core.triggers import TriggerKind
 from avialsync.engine.importer import ImportWorker
@@ -99,7 +99,8 @@ def generate(out_dir: Path = DEFAULT_OUTPUT_DIR) -> None:
 
 
 def _generate(out_dir: Path, session: Path) -> None:
-    app = QApplication.instance() or QApplication(sys.argv)
+    inst = QApplication.instance()
+    app = inst if isinstance(inst, QApplication) else QApplication(sys.argv)
     pin_appearance(app)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -245,95 +246,99 @@ def _capture_all(window: MainWindow, app: QApplication, out_dir: Path, session: 
     settle(app)
     wizards = window.findChildren(SyncWizard)
     if wizards:
-        wizard = wizards[0]
-        wizard.setFocus()
+        sync_wizard = wizards[0]
+        sync_wizard.setFocus()
         settle(app)
-        _select_by_text(wizard._reference_combo, "cam_strobe")
-        wizard._use_all_times_chk.setChecked(False)
+        _select_by_text(sync_wizard._reference_combo, "cam_strobe")
+        sync_wizard._use_all_times_chk.setChecked(False)
         capture(
-            wizard,
+            sync_wizard,
             out_dir / "guide_sync_evidence.png",
-            [wizard._reference_combo, wizard._target_combo],
+            [sync_wizard._reference_combo, sync_wizard._target_combo],
             numbered=True,
         )
-        _select_by_text(wizard._reference_combo, "TTL")
+        _select_by_text(sync_wizard._reference_combo, "TTL")
         settle(app)
         capture(
-            wizard,
+            sync_wizard,
             out_dir / "guide_sync_ttl_threshold.png",
-            [wizard._threshold, wizard._use_all_times_chk, wizard._recorded_strobe],
+            [sync_wizard._threshold, sync_wizard._use_all_times_chk, sync_wizard._recorded_strobe],
             numbered=True,
         )
-        _select_by_text(wizard._reference_combo, "cam_strobe")
+        _select_by_text(sync_wizard._reference_combo, "cam_strobe")
         # The fitting choices sit behind More… (D-176); open it for the shots.
-        wizard.steps.more_toggle.setChecked(True)
+        sync_wizard.steps.more_toggle.setChecked(True)
         settle(app)
-        wizard._strategy_combo.setCurrentIndex(wizard._strategy_combo.findData("auto"))
-        wizard._scroll.ensureWidgetVisible(wizard._strategy_combo)
+        sync_wizard._strategy_combo.setCurrentIndex(sync_wizard._strategy_combo.findData("auto"))
+        sync_wizard._scroll.ensureWidgetVisible(sync_wizard._strategy_combo)
         settle(app)
         capture(
-            wizard,
+            sync_wizard,
             out_dir / "guide_sync_strategy.png",
-            [wizard._strategy_combo, wizard._precision_requirement],
+            [sync_wizard._strategy_combo, sync_wizard._precision_requirement],
             numbered=True,
         )
-        wizard._mode_combo.setCurrentIndex(wizard._mode_combo.findData("manual"))
-        wizard._drift_toggle.setChecked(True)
-        wizard._scroll.ensureWidgetVisible(wizard._manual_fields)
+        sync_wizard._mode_combo.setCurrentIndex(sync_wizard._mode_combo.findData("manual"))
+        sync_wizard._drift_toggle.setChecked(True)
+        sync_wizard._scroll.ensureWidgetVisible(sync_wizard._manual_fields)
         settle(app)
         capture(
-            wizard,
+            sync_wizard,
             out_dir / "guide_sync_manual.png",
-            [wizard._manual_offset, wizard._manual_drift, wizard._manual_button],
+            [sync_wizard._manual_offset, sync_wizard._manual_drift, sync_wizard._manual_button],
             numbered=True,
         )
-        wizard._mode_combo.setCurrentIndex(wizard._mode_combo.findData("events"))
-        _select_by_text(wizard._reference_combo, "cam_strobe")
-        wizard.steps.more_toggle.setChecked(False)
-        wizard._scroll.verticalScrollBar().setValue(0)
+        sync_wizard._mode_combo.setCurrentIndex(sync_wizard._mode_combo.findData("events"))
+        _select_by_text(sync_wizard._reference_combo, "cam_strobe")
+        sync_wizard.steps.more_toggle.setChecked(False)
+        sync_wizard._scroll.verticalScrollBar().setValue(0)
         settle(app)
-        wizard._preview_button.click()
+        sync_wizard._preview_button.click()
         wait_until(
             app,
-            lambda: wizard._thread is None,
+            lambda: sync_wizard._thread is None,
             "the synchronization preview",
         )
-        if wizard.proposal is None:
-            raise RuntimeError(f"Synchronization preview failed: {wizard._summary.text()}")
+        if sync_wizard.proposal is None:
+            raise RuntimeError(f"Synchronization preview failed: {sync_wizard._summary.text()}")
         settle(app)
-        ok_btn = wizard._buttons.button(QDialogButtonBox.StandardButton.Ok)
-        cancel_btn = wizard._buttons.button(QDialogButtonBox.StandardButton.Cancel)
+        ok_btn = sync_wizard._buttons.button(QDialogButtonBox.StandardButton.Ok)
+        cancel_btn = sync_wizard._buttons.button(QDialogButtonBox.StandardButton.Cancel)
         capture(
-            wizard,
+            sync_wizard,
             out_dir / "guide_sync_preview_accept.png",
-            [wizard._status, ok_btn],
+            [sync_wizard._status, ok_btn],
             numbered=True,
         )
-        wizard.resize(760, 560)
-        wizard.steps.more_toggle.setChecked(True)
+        sync_wizard.resize(760, 560)
+        sync_wizard.steps.more_toggle.setChecked(True)
         settle(app)
         capture(
-            wizard,
+            sync_wizard,
             out_dir / "guide_sync_small_screen.png",
-            [wizard._pages.tabBar(), (cancel_btn, ok_btn)],
+            [sync_wizard._pages.tabBar(), (cancel_btn, ok_btn)],
             numbered=True,
         )
-        wizard.close()
+        sync_wizard.close()
         settle(app)
         # Introduce visual pairs in a fresh dialog: changing the method after
         # a TTL preview correctly retains a marked stale plot, which distracts
         # from the controls this tutorial step is explaining.
         window._open_sync_wizard()
-        wizard = window._sync_wizard
-        if wizard is None:
+        landmarks_wizard = window._sync_wizard
+        if landmarks_wizard is None:
             raise RuntimeError("The visual-event alignment dialog did not open.")
-        wizard.resize(1060, 720)
-        wizard._mode_combo.setCurrentIndex(wizard._mode_combo.findData("landmarks"))
-        wizard.steps.more_toggle.setChecked(False)
-        wizard._scroll.ensureWidgetVisible(wizard._landmarks)
+        landmarks_wizard.resize(1060, 720)
+        landmarks_wizard._mode_combo.setCurrentIndex(
+            landmarks_wizard._mode_combo.findData("landmarks")
+        )
+        landmarks_wizard.steps.more_toggle.setChecked(False)
+        landmarks_wizard._scroll.ensureWidgetVisible(landmarks_wizard._landmarks)
         settle(app)
-        capture(wizard, out_dir / "guide_sync_landmarks.png", [wizard._landmarks])
-        wizard.close()
+        capture(
+            landmarks_wizard, out_dir / "guide_sync_landmarks.png", [landmarks_wizard._landmarks]
+        )
+        landmarks_wizard.close()
         settle(app)
 
 
@@ -348,7 +353,7 @@ def _select_by_text(combo, fragment: str) -> None:
 
 def _video_info_widget(window: MainWindow):
     """Return the sidebar's per-video widget, whatever its concrete class."""
-    for child in window.sidebar.findChildren(object):
+    for child in window.sidebar.findChildren(QWidget):
         if hasattr(child, "offset_spin") and hasattr(child, "drift_spin"):
             return child
     return None

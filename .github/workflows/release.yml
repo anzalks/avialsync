@@ -70,14 +70,28 @@ jobs:
           module = re.search(r'^__version__ = "([^"]+)"', module_source, re.MULTILINE)
           if module is None:
               sys.exit("src/avialsync/__init__.py declares no __version__.")
-          if tag != f"v{declared}" or module.group(1) != declared:
+          cff_source = pathlib.Path("CITATION.cff").read_text(encoding="utf-8")
+          cff = re.search(r'^version:\s*"([^"]+)"', cff_source, re.MULTILINE)
+          if cff is None:
+              sys.exit("CITATION.cff declares no version.")
+          recipe_source = pathlib.Path("packaging/conda/meta.yaml").read_text(encoding="utf-8")
+          recipe = re.search(r'^{% set version = "([^"]+)" %}', recipe_source, re.MULTILINE)
+          if recipe is None:
+              sys.exit("packaging/conda/meta.yaml declares no version.")
+          if (
+              tag != f"v{declared}"
+              or module.group(1) != declared
+              or cff.group(1) != declared
+              or recipe.group(1) != declared
+          ):
               sys.exit(
-                  f"Release ref {tag} disagrees with pyproject.toml ({declared}) or "
-                  f"src/avialsync/__init__.py ({module.group(1)}). PyPI and the GitHub "
+                  f"Release ref {tag} disagrees with pyproject.toml ({declared}), "
+                  f"src/avialsync/__init__.py ({module.group(1)}), CITATION.cff ({cff.group(1)}), "
+                  f"or packaging/conda/meta.yaml ({recipe.group(1)}). PyPI and the GitHub "
                   "release must publish one agreed version; use tools/prepare_release.py."
               )
           # PEP 440 pre-release segments must not be advertised as a stable release.
-          prerelease = bool(re.search(r"(a|b|rc)\d+$|\.dev\d+$", declared))
+          prerelease = bool(re.search(r"(?:a|b|rc)\d+|\.dev\d+", declared))
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               output.write(f"version={declared}\n")
               output.write(f"prerelease={str(prerelease).lower()}\n")
@@ -296,11 +310,18 @@ jobs:
             libxcb-xinerama0 libxkbcommon-x11-0
           xvfb-run -a python packaging/smoke_test.py dist/avialsync --qt-platform xcb --timeout 180
 
+      - name: Sign the Windows executable
+        if: runner.os == 'Windows' && env.WINDOWS_CERTIFICATE_PFX != ''
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE_PFX: ${{ secrets.WINDOWS_CERTIFICATE_PFX }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: pwsh packaging/windows/sign.ps1 -Path dist/avialsync/avialsync.exe
       - name: Build Windows installer
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          choco install --no-progress innosetup
+          choco install --no-progress innosetup --version=6.4.3
           $env:AVIALSYNC_VERSION = "${{ github.ref_name }}".TrimStart("v")
           iscc packaging/windows/avialsync.iss
       - name: Sign the Windows installer

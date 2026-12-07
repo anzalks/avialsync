@@ -44,7 +44,9 @@ import argparse
 import math
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 from PIL import Image
@@ -148,7 +150,7 @@ def _to_pillow(image: QImage) -> Image.Image:
     return Image.frombytes(
         "RGB",
         (rgb.width(), rgb.height()),
-        rgb.constBits().tobytes(),
+        bytes(rgb.constBits()),
         "raw",
         "RGB",
         rgb.bytesPerLine(),
@@ -157,7 +159,7 @@ def _to_pillow(image: QImage) -> Image.Image:
 
 def quantize_to_shared_palette(frames: list[Image.Image], colors: int) -> list[Image.Image]:
     """Map every frame onto one shared palette preserving sparse marker chroma."""
-    return quantize_gif_frames(frames, colors=colors)
+    return list(quantize_gif_frames(frames, colors=colors))
 
 
 def write_gif(frames: list[Image.Image], out_path: Path, duration: float, colors: int) -> None:
@@ -338,7 +340,8 @@ def capture(
     from avialsync.ui.app_settings import app_settings
     from avialsync.ui.main_window import MainWindow
 
-    app = QApplication.instance() or QApplication(sys.argv)
+    inst = QApplication.instance()
+    app = inst if isinstance(inst, QApplication) else QApplication(sys.argv)
     pin_appearance(app)
     if marker_radius is not None:
         app_settings().setValue("overlays/marker_radius", int(marker_radius))
@@ -477,7 +480,8 @@ def capture(
         # The Props page opens on its first kind, the ladder; show the saved
         # prop the animation is about.
         kind, _, name = prop.partition(":")
-        window.props_app.panel.select_prop(name, kind)
+        if window.props_app.panel is not None:
+            window.props_app.panel.select_prop(name, kind)
         settle()
 
     # Name each marker, through the same path as View → Overlays. The layer is
@@ -632,13 +636,15 @@ def _apply_layout(window, layout: dict[str, object]) -> None:
     The proportion store re-applies its fractions on every resize, so it is
     told the same sizes, or the next relayout would undo them.
     """
-    window.resizeDocks([window.inspector_dock], [int(layout["dock"])], Qt.Orientation.Horizontal)
+    dock_w = int(cast(int, layout["dock"]))
+    window.resizeDocks([window.inspector_dock], [dock_w], Qt.Orientation.Horizontal)
     for key, splitter in (
         ("content", window._content_splitter),
         ("vertical", window._v_splitter),
         ("media", window._media_splitter),
     ):
-        sizes = [int(size) for size in layout[key]]
+        raw_sizes = cast(Sequence[int], layout[key])
+        sizes = [int(size) for size in raw_sizes]
         splitter.setSizes(sizes)
         window._pane_proportions.set_fractions(splitter, sizes)
 

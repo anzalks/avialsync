@@ -38,7 +38,7 @@ Every source carries its own **Offset** and **Clock drift** in the left panel, b
 
 Scrub to your shared event, adjust **Offset** until the views agree, then check a second event near
 the *end* of the recording. If the two events need different offsets, the clocks are drifting and
-you want **Drift** as well, or better still the evidence-based route below, which measures both.
+you want **Clock drift** as well, or better still the evidence-based route below, which measures both.
 
 To step a source one frame at a time, select it and use **Align → Nudge selected source
 earlier** / **later** (`Ctrl+Shift+Left` / `Ctrl+Shift+Right`). Each press moves its offset by one

@@ -51,14 +51,30 @@ sign_app() {
         -s -k "$MACOS_CERTIFICATE_PASSWORD" "$keychain" > /dev/null
     security list-keychain -d user -s "$keychain" login.keychain-db
 
-    # --deep is deprecated and skips nested code; sign inner Mach-O files
-    # first, then the bundle, so every signature is the outer one's dependency.
-    find "$target/Contents" -type f \( -name '*.dylib' -o -name '*.so' \) -print0 |
-        xargs -0 -r codesign --force --timestamp --options runtime \
-            --sign "$MACOS_SIGNING_IDENTITY"
+    # --deep is deprecated and skips nested code; sign inner Mach-O files and
+    # frameworks bottom-up first, then Contents/MacOS helpers and the outer
+    # bundle with hardened-runtime entitlements.
+    local entitlements
+    entitlements="$(cd "$(dirname "$0")" && pwd)/entitlements.plist"
+    while IFS= read -r -d '' binary; do
+        codesign --force --timestamp --options runtime \
+            --sign "$MACOS_SIGNING_IDENTITY" "$binary"
+    done < <(find "$target/Contents" -type f \( -name '*.dylib' -o -name '*.so' \) -print0)
+    while IFS= read -r -d '' framework; do
+        codesign --force --timestamp --options runtime \
+            --sign "$MACOS_SIGNING_IDENTITY" "$framework"
+    done < <(find "$target/Contents" -depth -type d -name '*.framework' -print0)
+    if [ -d "$target/Contents/MacOS" ]; then
+        while IFS= read -r -d '' executable; do
+            codesign --force --timestamp --options runtime \
+                --entitlements "$entitlements" \
+                --sign "$MACOS_SIGNING_IDENTITY" "$executable"
+        done < <(find "$target/Contents/MacOS" -type f -print0)
+    fi
     codesign --force --timestamp --options runtime \
+        --entitlements "$entitlements" \
         --sign "$MACOS_SIGNING_IDENTITY" "$target"
-    codesign --verify --strict --verbose=2 "$target"
+    codesign --verify --deep --strict --verbose=2 "$target"
 }
 
 notarize_dmg() {

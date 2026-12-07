@@ -199,14 +199,13 @@ ALL project commands must be prefixed with `conda run -n <env>`. Never run proje
 commands (pytest, ruff, mypy, pip, avialsync) without this prefix — the system Python
 may differ from the env Python.
 
-**The env on this machine is `avialview`, and check it before you use it.** This
-paragraph has flipped several times across machines (`avialsync` vs `avialview`),
-which is why you must verify rather than trust it. On this Windows checkout (verified
-2026-11-26), `conda env list` has no `avialsync` env; **`avialview`** holds the
-editable install pointing at `src/avialsync/` in this working tree.
+**The env on this machine is `avialsync`, and check it before you use it.** This
+paragraph has flipped several times across machines (`avialsync` on this macOS
+checkout vs `avialview` on the Windows checkout), which is why you must verify
+rather than trust it.
 
 Verify rather than trust this paragraph:
-`conda run -n avialview python -c "import avialsync; print(avialsync.__file__)"`
+`conda run -n avialsync python -c "import avialsync; print(avialsync.__file__)"`
 must resolve to `src/avialsync/` in this working tree. If it does not, run
 `conda env list` and find the one that does -- and then correct this paragraph in
 the same commit as whatever else you were doing, because the next agent pays for
