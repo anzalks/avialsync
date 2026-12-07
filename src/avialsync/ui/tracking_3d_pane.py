@@ -1489,6 +1489,16 @@ class Tracking3DPane(QWidget):
         else:
             self._pending_orientation = None
 
+    def reset_session_state(self) -> None:
+        """Restore default skeleton, bone mode/thickness, up-axis, and camera view on reset."""
+        self._pending_orientation = None
+        self.set_skeleton([])
+        self.set_bone_mode(BoneMode.AUTO)
+        self.bone_thickness.setValue(0.0)
+        self.canvas.set_up_axis(2, False, automatic=True)
+        self._sync_up_axis_combo()
+        self.canvas.reset_view()
+
     def _refresh_status(self) -> None:
         """Say how many points are loaded, and where their bones came from.
 

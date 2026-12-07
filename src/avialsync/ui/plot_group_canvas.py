@@ -91,6 +91,40 @@ def build_signal_group_bands(all_channels: list[ChannelPlot]) -> list[SignalGrou
     return bands
 
 
+def _sample_channel_onto_grid(
+    x_arr: np.ndarray, y_arr: np.ndarray, grid_x: np.ndarray
+) -> np.ndarray:
+    """Sample one channel onto *grid_x*, collapsing pyramid envelopes and leaving gaps NaN."""
+    sampled = np.full(len(grid_x), np.nan, dtype=np.float64)
+    finite = np.isfinite(x_arr) & np.isfinite(y_arr)
+    if not np.any(finite):
+        return sampled
+    # Split wherever NaN gap separators break the curve so gaps stay uninterpolated.
+    edges = np.flatnonzero(np.diff(np.concatenate(([False], finite, [False]))))
+    bin_half = 0.5 * (grid_x[1] - grid_x[0]) if len(grid_x) > 1 else 0.5
+    for start, stop in edges.reshape(-1, 2):
+        seg_x = x_arr[start:stop]
+        seg_y = y_arr[start:stop]
+        if len(seg_x) > 1 and not bool(np.all(seg_x[1:] >= seg_x[:-1])):
+            order = np.argsort(seg_x, kind="mergesort")
+            seg_x = seg_x[order]
+            seg_y = seg_y[order]
+        unique_x, inv = np.unique(seg_x, return_inverse=True)
+        if len(unique_x) != len(seg_x):
+            counts = np.bincount(inv)
+            mean_y = np.bincount(inv, weights=seg_y) / np.maximum(counts, 1)
+        else:
+            mean_y = seg_y
+        if len(unique_x) == 1:
+            near = np.abs(grid_x - unique_x[0]) <= bin_half
+            sampled[near] = mean_y[0]
+            continue
+        in_span = (grid_x >= unique_x[0]) & (grid_x <= unique_x[-1])
+        if np.any(in_span):
+            sampled[in_span] = np.interp(grid_x[in_span], unique_x, mean_y)
+    return sampled
+
+
 def populate_heatmap_item(
     plot_item: Any,
     channels: tuple[ChannelPlot, ...] | list[ChannelPlot],
@@ -103,26 +137,18 @@ def populate_heatmap_item(
     n_bins = 256
     dur = max(window_duration, 1e-6)
     grid_x = np.linspace(0.0, dur, n_bins)
-    matrix = np.zeros((n_bins, n_rows), dtype=np.float32)
+    use_transparent_zero = heatmap_lut.ndim == 2 and heatmap_lut.shape == (256, 4)
+    matrix = np.zeros((n_bins, n_rows), dtype=np.uint8 if use_transparent_zero else np.float32)
     sampled_rows = np.full((n_rows, n_bins), np.nan, dtype=float)
     valid_row_mask = np.zeros(n_rows, dtype=bool)
 
     for row_idx, ch in enumerate(channels):
         xs, ys = ch.curve.getData()
-        if xs is None or ys is None or len(xs) < 2:
+        if xs is None or ys is None or len(xs) < 1:
             continue
         x_arr = np.asarray(xs, dtype=np.float64)
         y_arr = np.asarray(ys, dtype=np.float64)
-        finite = np.isfinite(x_arr) & np.isfinite(y_arr)
-        if np.count_nonzero(finite) < 2:
-            continue
-        xf = x_arr[finite]
-        yf = y_arr[finite]
-        if not bool(np.all(xf[1:] >= xf[:-1])):
-            order = np.argsort(xf, kind="mergesort")
-            xf = xf[order]
-            yf = yf[order]
-        sampled = np.interp(grid_x, xf, yf, left=np.nan, right=np.nan)
+        sampled = _sample_channel_onto_grid(x_arr, y_arr, grid_x)
         if np.any(np.isfinite(sampled)):
             sampled_rows[row_idx] = sampled
             valid_row_mask[row_idx] = True
@@ -132,13 +158,18 @@ def populate_heatmap_item(
         lo, hi = np.nanpercentile(active, (2.0, 98.0), axis=1)
         denom = np.where(hi > lo + 1e-12, hi - lo, 1.0)
         normed = np.clip((active - lo[:, None]) / denom[:, None], 0.0, 1.0)
-        normed = np.nan_to_num(normed, nan=0.0)
         dest_cols = (n_rows - 1) - np.flatnonzero(valid_row_mask)
-        matrix[:, dest_cols] = normed.T.astype(np.float32)
+        if use_transparent_zero:
+            encoded = np.zeros(normed.shape, dtype=np.uint8)
+            finite_mask = np.isfinite(active)
+            encoded[finite_mask] = 1 + np.round(normed[finite_mask] * 254.0).astype(np.uint8)
+            matrix[:, dest_cols] = encoded.T
+        else:
+            matrix[:, dest_cols] = np.nan_to_num(normed, nan=0.0).T.astype(np.float32)
 
     img = pg.ImageItem(matrix)
     img.setLookupTable(heatmap_lut)
-    img.setLevels([0.0, 1.0])
+    img.setLevels([0, 255] if use_transparent_zero else [0.0, 1.0])
     img.setRect(QRectF(0.0, 0.0, dur, float(n_rows)))
     img.setZValue(1)
     plot_item.addItem(img)

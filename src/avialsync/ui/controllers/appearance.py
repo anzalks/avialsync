@@ -37,7 +37,7 @@ def update_window_title(window: MainWindow) -> None:
     hardcoding an asterisk.
     """
     path = window.session_runtime.path
-    name = path.stem if path is not None else "Untitled"
+    name = path.stem if path is not None else tr("Untitled")
     window.setWindowTitle(tr("{name}[*] — AvialSync").format(name=name))
     window.setWindowModified(window.document.is_dirty)
 

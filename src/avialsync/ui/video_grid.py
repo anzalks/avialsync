@@ -63,6 +63,10 @@ class VideoGrid(GridOverlayMixin, QWidget):
     panes_reordered = Signal(tuple, tuple)
     #: Emitted when the grid's left-drag pan mode changes.
     pan_mode_changed = Signal(bool)
+    #: Emitted when fullscreen/double-click targets a detached camera window.
+    detached_fullscreen_requested = Signal(str)
+    #: Emitted when a detached camera's visibility checkbox changes.
+    detached_visibility_changed = Signal(str, bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -517,6 +521,8 @@ class VideoGrid(GridOverlayMixin, QWidget):
         self._pane_enabled[idx] = visible
         if not visible and self._fullscreen_pane is self.panes[idx]:
             self._fullscreen_pane = None
+        if path in self._detached_paths:
+            self.detached_visibility_changed.emit(path, visible)
         self._relayout()
         self.displayed_panes_changed.emit()
 
@@ -709,21 +715,44 @@ class VideoGrid(GridOverlayMixin, QWidget):
     def toggle_fullscreen(self, path: str | None = None) -> None:
         """Toggle fullscreen for the pane identified by *path*.
 
-        If *path* is None, the first pane is used (for toolbar/shortcut use).
+        If *path* is None, the active fullscreen pane or the first in-grid
+        enabled pane is used (for toolbar/shortcut use).
         """
         if not self.panes:
             return
         if path is not None:
+            if path in self._detached_paths:
+                self.detached_fullscreen_requested.emit(path)
+                return
             try:
                 pane = self.panes[self._paths.index(path)]
             except ValueError:
                 return
+        elif self._fullscreen_pane is not None:
+            pane = self._fullscreen_pane
         else:
-            pane = self.panes[0]
+            in_grid = next(
+                (
+                    p
+                    for idx, (pth, p) in enumerate(zip(self._paths, self.panes, strict=False))
+                    if pth not in self._detached_paths and self._is_pane_enabled(idx)
+                ),
+                None,
+            )
+            if in_grid is None:
+                return
+            pane = in_grid
         self._on_pane_double_clicked(pane)
 
     def _on_pane_double_clicked(self, pane: VideoPane) -> None:
         """Toggle fullscreen for the clicked pane."""
+        try:
+            pane_path = self._paths[self.panes.index(pane)]
+        except ValueError:
+            pane_path = None
+        if pane_path is not None and pane_path in self._detached_paths:
+            self.detached_fullscreen_requested.emit(pane_path)
+            return
         if self._fullscreen_pane is pane:
             self._fullscreen_pane = None
         else:

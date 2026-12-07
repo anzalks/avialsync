@@ -10,7 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QThread, Slot
+from PySide6.QtCore import Qt, QThread, Slot
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -58,6 +58,7 @@ class CameraTimingDialog(QDialog):
         self._window = window
         self._request_id = 0
         self._probed_timing: CameraFrameTiming | None = None
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         self.setWindowTitle(tr("Align Camera Frame Timings"))
         self.setMinimumWidth(480)
 

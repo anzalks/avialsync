@@ -94,6 +94,8 @@ def overlay_toggled(
     window: MainWindow, overlay_id: str, visible: bool, camera: str | None = None
 ) -> None:
     """Apply an overlay change and record it as undoable."""
+    prior_overrides = window.overlay_state.camera_overrides(camera) if camera is not None else {}
+    before_override = prior_overrides.get(overlay_id) if camera is not None else None
     if not window.overlay_state.set_visible(overlay_id, visible, camera):
         return
     layer = layer_for(overlay_id)
@@ -103,6 +105,8 @@ def overlay_toggled(
             visible=visible,
             camera=camera,
             display_name=layer.label if layer else overlay_id,
+            before_override=before_override,
+            has_before_override=camera is not None,
         )
     )
     window._apply_overlay_state()

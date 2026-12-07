@@ -6,11 +6,13 @@ Moved from MainWindow (WINDOW_COMPOSITION_PLAN A5), which keeps a delegator
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QApplication, QMenu
 
+from avialsync.core.commands import ClearCameraOverlayOverridesCommand
 from avialsync.ui.controllers import custom_marker_controller
 from avialsync.ui.i18n import tr
 from avialsync.ui.overlay_registry import OVERLAY_LAYERS
@@ -59,9 +61,7 @@ def show_pane_menu(window: MainWindow, path: str, pos: Any) -> None:
         window._on_overlay_toggled(overlay_id, chosen.isChecked(), camera=path)
         return
     if chosen == act_follow:
-        for layer in OVERLAY_LAYERS:
-            window.overlay_state.clear_override(layer.overlay_id, path)
-        window._apply_overlay_state()
+        _clear_camera_overrides(window, path)
         return
     if chosen == act_fs:
         window.video_grid.toggle_fullscreen(path)
@@ -71,6 +71,24 @@ def show_pane_menu(window: MainWindow, path: str, pos: Any) -> None:
         window._show_video_properties(path)
     elif chosen == act_copy:
         _copy_frame_info(window, path)
+
+
+def _clear_camera_overrides(window: MainWindow, path: str) -> None:
+    before_overrides = window.overlay_state.camera_overrides(path)
+    if not before_overrides:
+        return
+    for layer in OVERLAY_LAYERS:
+        window.overlay_state.clear_override(layer.overlay_id, path)
+    record = getattr(window, "_record", None)
+    if callable(record):
+        record(
+            ClearCameraOverlayOverridesCommand(
+                camera=path,
+                before=before_overrides,
+                display_name=Path(path).name,
+            )
+        )
+    window._apply_overlay_state()
 
 
 def _add_layout_actions(window: MainWindow, menu: QMenu, path: str) -> dict[str, QAction]:

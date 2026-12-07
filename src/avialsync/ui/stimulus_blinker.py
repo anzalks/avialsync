@@ -23,7 +23,7 @@ from avialsync.engine.export_worker import ReaderReference
 from avialsync.ui.app_settings import settings_revision
 from avialsync.ui.i18n import tr
 from avialsync.ui.preferences_dialog import read_setting
-from avialsync.ui.theme import trace_color
+from avialsync.ui.theme import swatch_outline_color, trace_color
 
 if TYPE_CHECKING:
     from avialsync.ui.main_window import MainWindow
@@ -43,6 +43,7 @@ __all__ = [
     "is_ttl_active",
     "populate_blinker_menu",
     "sample_reader_active",
+    "sync_blinker_source",
     "toggle_channel_blinker",
 ]
 
@@ -142,6 +143,15 @@ class StimulusBlinkerStore:
         self._channels.clear()
         self._notify()
 
+    def forget_source(self, source_id: str) -> None:
+        """Remove any selected blinker channels owned by an unloaded *source_id*."""
+        target = str(source_id)
+        remaining = [pair for pair in self._channels if pair[0] != target]
+        if len(remaining) == len(self._channels):
+            return
+        self._channels = remaining
+        self._notify()
+
     def to_list(self) -> list[dict[str, str]]:
         """Serialise for ``SessionState.stimulus_blinkers``."""
         return [{"source_id": src, "channel": ch} for src, ch in self._channels]
@@ -212,6 +222,20 @@ def active_blinkers_at(window: MainWindow, t_master: float) -> list[tuple[int, i
     return colors
 
 
+def sync_blinker_source(window: MainWindow) -> None:
+    """Install the live blinker callback only while at least one channel is selected."""
+    grid = getattr(window, "video_grid", None)
+    if grid is None:
+        return
+    if window.stimulus_blinkers.channels():
+        grid.set_blinker_source(lambda t: active_blinkers_at(window, t))
+        clock = getattr(window, "clock", None)
+        if clock is not None:
+            grid.set_master_time(clock.state.t)
+    else:
+        grid.set_blinker_source(None)
+
+
 def grid_blinkers_for_window(window: MainWindow) -> tuple[GridBlinker, ...]:
     """Snapshot worker-safe :class:`GridBlinker` specs for selected blinker channels."""
     selected = window.stimulus_blinkers.channels()
@@ -259,7 +283,7 @@ def _swatch_icon(rgb: tuple[int, int, int]) -> QIcon:
     painter = QPainter(pixmap)
     try:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.setPen(QColor(0, 0, 0, 170))
+        painter.setPen(swatch_outline_color())
         painter.setBrush(QBrush(QColor(*rgb)))
         painter.drawEllipse(QRectF(1.5, 1.5, 11.0, 11.0))
     finally:

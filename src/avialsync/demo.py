@@ -579,6 +579,9 @@ class DemoLaunch(QObject):
         super().__init__(window)
         self._window = window
         self._show_splash = show_splash
+        self._generation: int | None = getattr(
+            getattr(window, "session_runtime", None), "generation", None
+        )
         self._cancelled = False
         self._shutting_down = False
         self._splash_dialog: DemoSplashDialog | None = None
@@ -624,6 +627,18 @@ class DemoLaunch(QObject):
         self._dialog.raise_()
         self._dialog.activateWindow()
 
+    def _generation_current(self) -> bool:
+        live = getattr(getattr(self._window, "session_runtime", None), "generation", None)
+        return self._generation is None or live == self._generation
+
+    def cancel_for_reset(self) -> None:
+        """Abort an in-flight demo launch when the user resets or opens another session."""
+        self._cancelled = True
+        self._close_splash()
+        self._dialog.close_from_owner()
+        if self._thread.isRunning():
+            self._thread.requestInterruption()
+
     def shutdown(self, timeout_ms: int = 2000) -> None:
         """Stop demo preparation on window close without blocking teardown."""
         self._shutting_down = True
@@ -655,14 +670,14 @@ class DemoLaunch(QObject):
     def _on_finished(self, data: object) -> None:
         """Close progress UI and load the newly available demo files."""
         self._dialog.close_from_owner()
-        if self._cancelled or self._shutting_down:
+        if self._cancelled or self._shutting_down or not self._generation_current():
             return
         if isinstance(data, DemoData):
             QTimer.singleShot(0, self._window, lambda: self._begin_demo_load(data))
 
     def _begin_demo_load(self, data: DemoData) -> None:
         """Enqueue demo media/signals and arm the workspace-guide readiness poll."""
-        if self._cancelled or self._shutting_down:
+        if self._cancelled or self._shutting_down or not self._generation_current():
             return
         load_demo(self._window, data)
         if self._show_splash and can_capture_demo_splash(self._window):
@@ -672,7 +687,7 @@ class DemoLaunch(QObject):
     @Slot()
     def _poll_splash_ready(self) -> None:
         """Wait without blocking until demo cameras and plots render on screen."""
-        if self._cancelled or self._shutting_down:
+        if self._cancelled or self._shutting_down or not self._generation_current():
             self._ready_timer.stop()
             return
         ready = demo_workspace_ready(self._window, DEMO_VIDEO_COUNT, DEMO_CHANNEL_COUNT)

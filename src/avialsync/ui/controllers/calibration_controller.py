@@ -112,8 +112,8 @@ def _read(window: MainWindow, path: Path) -> Calibration:
     return corrected(read_calibration(path), [(h.camera, h.correction) for h in hints])
 
 
-#: Video sets a quiet lookup has already been tried for, per window.
-_QUIET_TRIED: dict[int, tuple[str, ...]] = {}
+#: (generation, video set) a quiet lookup has already been tried for, per window.
+_QUIET_TRIED: dict[int, tuple[int, tuple[str, ...]]] = {}
 
 
 def calibration_quietly(window: MainWindow) -> None:
@@ -131,9 +131,11 @@ def calibration_quietly(window: MainWindow) -> None:
     videos = tuple(rig_paths.open_videos(window.rig_paths))
     if state is not None and set(videos) <= set(state.cameras):
         return
-    if len(videos) < 2 or _QUIET_TRIED.get(id(window)) == videos:
+    gen = int(getattr(getattr(window, "session_runtime", None), "generation", 0))
+    tried_key = (gen, videos)
+    if len(videos) < 2 or _QUIET_TRIED.get(id(window)) == tried_key:
         return
-    _QUIET_TRIED[id(window)] = videos
+    _QUIET_TRIED[id(window)] = tried_key
     folder = rig_paths.pose3d_dir(window.rig_paths)
     link = calibration_ref.locate(folder) if folder is not None else None
     path = state.path if state is not None else link.calibration if link is not None else None

@@ -29,8 +29,11 @@ if TYPE_CHECKING:
 __all__ = [
     "CameraTimingProbeWorker",
     "apply_camera_frame_timing",
+    "restore_camera_timebase_for_evidence",
     "sync_camera_timing_from_evidence",
 ]
+
+_TIMEBASE_UNDO: dict[tuple[int, str], tuple[bool, float | None, bool, float | None, float]] = {}
 
 
 class CameraTimingProbeWorker(QObject):
@@ -62,7 +65,7 @@ class CameraTimingProbeWorker(QObject):
         try:
             if self._timing_path is None:
                 found = discover_camera_timing_file(self._video_path, nominal_fps=self._nominal_fps)
-                self.finished.emit(self._request_id, found)
+                self.finished.emit(self._request_id, _with_probed_folder_epoch(found))
                 return
             timing = read_camera_frame_timing(
                 self._timing_path,
@@ -71,9 +74,20 @@ class CameraTimingProbeWorker(QObject):
                 explicit=True,
                 allow_single_column=self._single_column,
             )
-            self.finished.emit(self._request_id, timing)
+            self.finished.emit(self._request_id, _with_probed_folder_epoch(timing))
         except Exception as exc:  # noqa: BLE001
             self.error.emit(self._request_id, str(exc))
+
+
+def _with_probed_folder_epoch(timing: CameraFrameTiming | None) -> CameraFrameTiming | None:
+    if timing is None or timing.unit != "aol_relative_ms":
+        return timing
+    folder_epoch = shared_aol_folder_epoch(timing.path)
+    return dataclasses.replace(
+        timing,
+        start_epoch=float(folder_epoch) if folder_epoch is not None else timing.start_epoch,
+        folder_epoch_probed=True,
+    )
 
 
 def _build_timing_provenance(
@@ -84,8 +98,17 @@ def _build_timing_provenance(
     effective: float,
     drift: float,
     target_count: int,
+    declared_epoch: float | None = None,
 ) -> SyncProvenance:
     f_start, f_end = timing.frame_span
+    settings: dict[str, Any] = {
+        "frame_timestamps": str(timing.path),
+        "unit": timing.unit,
+        "frame_span": [f_start, f_end],
+        "dropped_frames": timing.dropped_frames,
+    }
+    if declared_epoch is not None:
+        settings["declared_epoch"] = float(declared_epoch)
     return SyncProvenance(
         reference_id=str(timing.path),
         target_id=camera_path,
@@ -104,12 +127,7 @@ def _build_timing_provenance(
         exact_source=prepared.source,
         exact_offset_anchor=effective,
         exact_drift_anchor=drift,
-        settings={
-            "frame_timestamps": str(timing.path),
-            "unit": timing.unit,
-            "frame_span": [f_start, f_end],
-            "dropped_frames": timing.dropped_frames,
-        },
+        settings=settings,
     )
 
 
@@ -205,6 +223,33 @@ def sync_camera_timing_from_evidence(window: MainWindow, source_id: str, evidenc
         _set_camera_timing_inspection(window, source_id, "")
 
 
+def restore_camera_timebase_for_evidence(window: MainWindow, source_id: str, evidence: Any) -> None:
+    """Restore or re-apply ``declared_epochs`` / ``base_offsets`` on Undo and Redo."""
+    settings = getattr(evidence, "settings", None)
+    if isinstance(settings, dict) and settings.get("declared_epoch") is not None:
+        window.timebase.declared_epochs[source_id] = float(settings["declared_epoch"])
+        window.declare_base_offset(source_id, 0.0)
+        return
+    saved = _TIMEBASE_UNDO.get((id(window), source_id))
+    if saved is None:
+        return
+    had_epoch, before_epoch, had_base, before_base, before_session_start = saved
+    if had_epoch and before_epoch is not None:
+        window.timebase.declared_epochs[source_id] = before_epoch
+    else:
+        window.timebase.declared_epochs.pop(source_id, None)
+    if had_base and before_base is not None:
+        window.timebase.base_offsets[source_id] = before_base
+    else:
+        window.timebase.base_offsets.pop(source_id, None)
+    if (
+        before_session_start == 0.0
+        and not window.timebase.declared_epochs
+        and not window.timebase.base_offsets
+    ):
+        window.forget_session_start()
+
+
 def apply_camera_frame_timing(
     window: MainWindow,
     camera_path: str,
@@ -222,27 +267,40 @@ def apply_camera_frame_timing(
     before = window._recorded_mappings.get(camera_path, (0.0, 0.0))
     chosen_offset = before[0] if user_offset is None else float(user_offset)
     drift = before[1]
-
-    if timing is not None and timing.start_epoch is not None:
-        if camera_path not in window.timebase.declared_epochs:
-            epoch = (
-                shared_aol_folder_epoch(timing.path) if timing.unit == "aol_relative_ms" else None
-            ) or timing.start_epoch
-            window.timebase.declared_epochs[camera_path] = float(epoch)
-            window.declare_base_offset(camera_path, 0.0)
-
-    effective = window.effective_offset(camera_path, chosen_offset)
     previous = next(
         (item for item in window._sync_provenance if item.target_id == camera_path), None
     )
     if previous is None:
         previous = _snapshot_loader_provenance(window, camera_path, before[0], before[1])
 
+    newly_declared_epoch: float | None = None
+    if timing is not None and timing.start_epoch is not None:
+        if camera_path not in window.timebase.declared_epochs:
+            _TIMEBASE_UNDO[(id(window), camera_path)] = (
+                False,
+                None,
+                camera_path in window.timebase.base_offsets,
+                window.timebase.base_offsets.get(camera_path),
+                float(window.session_runtime.start_time),
+            )
+            epoch = (
+                shared_aol_folder_epoch(timing.path)
+                if timing.unit == "aol_relative_ms" and not timing.folder_epoch_probed
+                else None
+            ) or timing.start_epoch
+            newly_declared_epoch = float(epoch)
+            window.timebase.declared_epochs[camera_path] = newly_declared_epoch
+            window.declare_base_offset(camera_path, 0.0)
+
+    effective = window.effective_offset(camera_path, chosen_offset)
+
     prepared: PreparedExactMapping | None = None
     provenance: SyncProvenance | None = None
     if timing is not None:
         aligned = align_frames_to_source(timing, source_frames, start_time=effective)
         if aligned is None:
+            if newly_declared_epoch is not None:
+                restore_camera_timebase_for_evidence(window, camera_path, previous)
             return False
         prepared = PreparedExactMapping.prepare(aligned[0], aligned[1])
         provenance = _build_timing_provenance(
@@ -252,6 +310,7 @@ def apply_camera_frame_timing(
             effective=effective,
             drift=drift,
             target_count=int(len(source_frames)),
+            declared_epoch=newly_declared_epoch,
         )
 
     install_sync_mapping(

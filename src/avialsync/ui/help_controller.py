@@ -180,7 +180,8 @@ class HelpController(QObject):
         elif key == "playback/loop_ab":
             reload_loop_ab_preference(self._window)
         elif key == "overlays/point_labels_default":
-            apply_point_labels_default(self._window, repaint=True)
+            if not (self._window._anything_loaded() or self._window.session_runtime.path):
+                apply_point_labels_default(self._window, repaint=True)
         elif key == "storage/autosave_minutes":
             reload_autosave_interval(self._window)
         elif key in {

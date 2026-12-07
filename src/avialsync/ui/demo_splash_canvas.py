@@ -36,6 +36,9 @@ from avialsync.ui.design_tokens import spacing
 from avialsync.ui.i18n import tr
 from avialsync.ui.theme import (
     accent_hue,
+    demo_callout_ink,
+    demo_splash_dim_color,
+    demo_splash_halo_color,
     marker_color,
     on_surface,
     separator_color,
@@ -45,8 +48,8 @@ from avialsync.ui.theme import (
 
 __all__ = ["DemoAnnotatedCanvas", "DemoModeBadge"]
 
-_PICTURE_HALO = QColor(10, 12, 16, 185)
-_SPOTLIGHT_DIM = QColor(8, 10, 14, 132)
+_PICTURE_HALO = demo_splash_halo_color()
+_SPOTLIGHT_DIM = demo_splash_dim_color()
 _ARROW_KEYS = (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down)
 _PALETTE_EVENTS = (
     QEvent.Type.PaletteChange,
@@ -488,7 +491,7 @@ def _paint_number_badge(
     painter.drawEllipse(rect.adjusted(-1.2, -1.2, 1.2, 1.2))
     painter.setBrush(fill)
     painter.drawEllipse(rect)
-    ink = QColor(15, 17, 22) if fill.lightnessF() > 0.56 else QColor(250, 250, 252)
+    ink = demo_callout_ink(fill)
     ink.setAlpha(160 if dimmed else 255)
     font = QFont(painter.font())
     font.setBold(True)

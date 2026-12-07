@@ -68,6 +68,7 @@ def on_tracked_point_moved(window: MainWindow, move: object) -> None:
     """Route a finished drag through the command bus so it can be undone."""
     if not isinstance(move, PointMove):
         return
+    before_shown = window.point_edits.shown_as(move.key) if move.before is not None else ""
     window.document.execute(
         SetTrackedPointCommand(
             source_id=move.key.source_id,
@@ -79,6 +80,7 @@ def on_tracked_point_moved(window: MainWindow, move: object) -> None:
                 window, move.key.source_id, move.key.index
             ),
             shown_as=move.shown_as,
+            before_shown_as=before_shown,
         ),
         window._mutations,
     )
@@ -152,6 +154,7 @@ def restore_predicted_point(window: MainWindow, key: object) -> None:
     before = window.point_edits.get(key)
     if before is None:
         return
+    before_shown = window.point_edits.shown_as(key)
     window.document.execute(
         SetTrackedPointCommand(
             source_id=key.source_id,
@@ -160,6 +163,8 @@ def restore_predicted_point(window: MainWindow, key: object) -> None:
             before=before,
             after=None,
             display_frame=corrections_controller.frame_for(window, key.source_id, key.index),
+            shown_as=before_shown,
+            before_shown_as=before_shown,
         ),
         window._mutations,
     )

@@ -7,7 +7,7 @@ or playback state. Event delivery stays on the window's real Qt receiver.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -157,6 +157,16 @@ class KeyboardActions:
         self.add("Plot zoom in", "View", ctx.plots.zoom_in, "+", repeatable=True)
         self.add("Plot zoom out", "View", ctx.plots.zoom_out, "-", repeatable=True)
         self.add("Keyboard shortcuts (alias)", "View", ctx.show_shortcuts, "?")
+
+
+def refresh_letter_shortcuts(actions: Sequence[QAction], letters: set[str]) -> None:
+    """Rebuild *letters* from every current single-letter shortcut on *actions*."""
+    letters.clear()
+    for action in actions:
+        for sequence in action.shortcuts():
+            shortcut = sequence.toString()
+            if len(shortcut) == 1 and shortcut.isalpha():
+                letters.add(shortcut.lower())
 
 
 def _belongs_to_workspace(owner: QWidget, focus: QWidget | None) -> bool:

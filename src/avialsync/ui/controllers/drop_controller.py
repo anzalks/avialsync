@@ -25,6 +25,7 @@ from avialsync.core.source import (
     VideoSource,
 )
 from avialsync.ui.controllers import wheel_rotation
+from avialsync.ui.job_manager import on_ui_thread
 from avialsync.ui.time_format import TimeDisplayMode
 
 if TYPE_CHECKING:
@@ -95,9 +96,11 @@ def start_drop_scan(window: MainWindow, paths: list[Path]) -> None:
         worker.finished.connect(window._on_drop_scan_finished)
         worker.session_found.connect(window._on_drop_session_found)
         worker.error.connect(window._on_drop_scan_error)
+        worker.cancelled.connect(on_ui_thread(lambda: window.transport.set_status(""), window))
 
         worker.finished.connect(thread.quit)
         worker.error.connect(thread.quit)
+        worker.cancelled.connect(thread.quit)
         # No `worker.deleteLater` here: these signals are emitted in the
         # worker thread, where the worker also lives, so the connection is
         # direct and ~QObject runs inside that thread — severing connections

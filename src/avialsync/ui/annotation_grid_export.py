@@ -37,6 +37,7 @@ class AnnotatedFramesExportWorker(QObject):
 
     finished = Signal(int, str)  # count, folder
     error = Signal(str)
+    cancelled = Signal()
     progress = Signal(int)
 
     def __init__(
@@ -63,6 +64,9 @@ class AnnotatedFramesExportWorker(QObject):
 
     @Slot()
     def run(self) -> None:
+        if self._cancelled:
+            self.cancelled.emit()
+            return
         try:
             self._out_dir.mkdir(parents=True, exist_ok=True)
             reserved: set[Path] = set()
@@ -71,6 +75,9 @@ class AnnotatedFramesExportWorker(QObject):
                 readers: dict[int, RowReader] = {}
                 aspects: list[float] = []
                 for idx, row in enumerate(self._videos):
+                    if self._cancelled:
+                        self.cancelled.emit()
+                        return
                     if isinstance(row, GridImaging):
                         img_row = ImagingRow(row)
                         stack.callback(img_row.close)
@@ -98,6 +105,7 @@ class AnnotatedFramesExportWorker(QObject):
                 total = max(1, len(self._events))
                 for ev_idx, ev_time in enumerate(self._events, start=1):
                     if self._cancelled:
+                        self.cancelled.emit()
                         return
                     frame_labels = GridLabels(
                         title=tr("Annotated frame #{index} · {time:.3f} s").format(
@@ -173,6 +181,12 @@ def start_annotated_frames_export(
                     ExportError(err),
                     doing=tr("Annotated frame images could not be exported"),
                 ),
+                window,
+            )
+        )
+        worker.cancelled.connect(
+            on_ui_thread(
+                lambda: window.transport.set_status(tr("Annotated frame export cancelled")),
                 window,
             )
         )

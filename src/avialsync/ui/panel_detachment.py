@@ -240,9 +240,34 @@ class PanelDetachment:
         self._share_window_actions(dialog)
         self.camera_windows[path] = dialog
         dialog.returned.connect(lambda p: self.camera_windows.pop(p, None))
-        dialog.show()
-        bring_onto_screen(win, dialog)
+        enabled = pane in win.video_grid.visible_panes()
+        if enabled:
+            dialog.show()
+            bring_onto_screen(win, dialog)
+            dialog.raise_()
+        else:
+            dialog.hide()
+
+    def toggle_detached_camera_fullscreen(self, path: str) -> None:
+        """Toggle maximized/normal state on a detached camera window."""
+        dialog = self.camera_windows.get(path)
+        if dialog is None or not isValid(dialog):
+            return
+        if dialog.isMaximized() or dialog.isFullScreen():
+            dialog.showNormal()
+        else:
+            dialog.showMaximized()
         dialog.raise_()
+
+    def sync_detached_camera_visibility(self, path: str, visible: bool) -> None:
+        """Show or hide a detached camera window when its sidebar toggle changes."""
+        dialog = self.camera_windows.get(path)
+        if dialog is None or not isValid(dialog):
+            return
+        dialog.setVisible(visible)
+        if visible:
+            bring_onto_screen(self._window, dialog)
+            dialog.raise_()
 
     def on_camera_removed(self, path: str) -> None:
         """Close any detached camera window when its source is unloaded."""
@@ -294,6 +319,15 @@ class PanelDetachment:
         dialog = self.inspector_windows.get(index)
         if dialog is not None and isValid(dialog):
             dialog.close()
+
+    def activate_popped_inspector_page(self, index: int) -> None:
+        """Raise and focus a popped-out inspector page when selected on the rail."""
+        dialog = self.inspector_windows.get(index)
+        if dialog is not None and isValid(dialog):
+            dialog.show()
+            bring_onto_screen(self._window, dialog)
+            dialog.raise_()
+            dialog.activateWindow()
 
     # ── Bring Panels Back & Shutdown ─────────────────────────────────
 

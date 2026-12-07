@@ -134,7 +134,7 @@ def _launch_gui(args: argparse.Namespace) -> int:
             if event.type() == QEvent.Type.FileOpen and isinstance(event, QFileOpenEvent):
                 target = event.file()
                 if target:
-                    QTimer.singleShot(0, lambda p=Path(target): win.open_path(p))
+                    QTimer.singleShot(0, win, lambda p=Path(target): win.open_path(p))
                     return True
             return super().eventFilter(watched, event)
 
@@ -146,13 +146,13 @@ def _launch_gui(args: argparse.Namespace) -> int:
         DemoLaunch(win, show_splash=not args.smoke_test) if args.command == "demo" else None
     )
     if demo_launch is not None:
-        QTimer.singleShot(0, demo_launch.start)
+        QTimer.singleShot(0, demo_launch, demo_launch.start)
     elif args.command == "open":
         # Deferred so the window is mapped before scanning reports progress.
-        QTimer.singleShot(0, lambda: win.open_path(args.path))
+        QTimer.singleShot(0, win, lambda: win.open_path(args.path))
 
     if args.smoke_test and demo_launch is None:
-        QTimer.singleShot(250, win.close)
+        QTimer.singleShot(250, win, win.close)
     elif args.smoke_test:
         smoke_started = time.monotonic()
         smoke_deadline = float(os.environ.get("AVIALSYNC_SMOKE_DEADLINE_S", "110"))
@@ -183,9 +183,9 @@ def _launch_gui(args: argparse.Namespace) -> int:
                 )
                 app.exit(2)
                 return
-            QTimer.singleShot(50, poll_demo_ready)
+            QTimer.singleShot(50, win, poll_demo_ready)
 
-        QTimer.singleShot(50, poll_demo_ready)
+        QTimer.singleShot(50, win, poll_demo_ready)
     return int(app.exec())
 
 

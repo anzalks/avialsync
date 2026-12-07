@@ -86,7 +86,7 @@ class ShortcutsDialog(QDialog):
                 rows.append((cat, key_text, label, act))
 
         table = ThemedTable(len(rows), 3)
-        table.setHorizontalHeaderLabels(["Category", "Key", "Action"])
+        table.setHorizontalHeaderLabels([tr("Category"), tr("Key"), tr("Action")])
         header = table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
@@ -99,7 +99,7 @@ class ShortcutsDialog(QDialog):
         table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
 
         for row, (cat, key, action_label, act) in enumerate(rows):
-            cat_item = QTableWidgetItem(cat)
+            cat_item = QTableWidgetItem(tr(cat))
             cat_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             cat_item.setFlags(cat_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
             table.setItem(row, 0, cat_item)
@@ -127,7 +127,7 @@ class ShortcutsDialog(QDialog):
 
         btn_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         btn_box.rejected.connect(self.close)
-        reset = btn_box.addButton("Reset selected", QDialogButtonBox.ButtonRole.ResetRole)
+        reset = btn_box.addButton(tr("Reset selected"), QDialogButtonBox.ButtonRole.ResetRole)
         reset.clicked.connect(self._reset_selected)
         layout.addWidget(btn_box)
 

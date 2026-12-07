@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import QThread
 
 from avialsync.ui.i18n import tr
+from avialsync.ui.job_manager import on_ui_thread
 
 if TYPE_CHECKING:
     from avialsync.ui.main_window import MainWindow
@@ -55,6 +56,7 @@ def generate_proxy(window: MainWindow) -> None:
         worker.progress.connect(window.activity_bar.set_progress)
         worker.finished.connect(window._on_proxy_finished)
         worker.error.connect(window._on_proxy_error)
+        worker.cancelled.connect(on_ui_thread(lambda: on_proxy_cancelled(window), window))
 
     # Registered rather than hand-wired. `JobManager` connects
     # `started -> run` and quits the thread on `finished`/`error`, and a
@@ -63,10 +65,14 @@ def generate_proxy(window: MainWindow) -> None:
     window._run_job(worker, label=f"Generating proxy for {video_path.name}", configure=_wire)
 
 
-def on_proxy_finished(window: MainWindow, proxy: str) -> None:
-    """Offer the finished proxy, rather than leaving it on disk unmentioned."""
+def _end_proxy_activity(window: MainWindow) -> None:
     window.activity_bar.end()
     window._active_cancel = None
+
+
+def on_proxy_finished(window: MainWindow, proxy: str) -> None:
+    """Offer the finished proxy, rather than leaving it on disk unmentioned."""
+    _end_proxy_activity(window)
     window.notifications.show_success(
         tr("Proxy ready: {name} (720p 8-bit, for scrubbing)").format(name=Path(proxy).name),
         action_label=tr("Open Proxy"),
@@ -74,8 +80,12 @@ def on_proxy_finished(window: MainWindow, proxy: str) -> None:
     )
 
 
+def on_proxy_cancelled(window: MainWindow) -> None:
+    """Clear activity indicators when proxy generation is cancelled."""
+    _end_proxy_activity(window)
+
+
 def on_proxy_error(window: MainWindow, error: str) -> None:
     """End the activity and report the failure, raw text behind "Show details"."""
-    window.activity_bar.end()
-    window._active_cancel = None
+    _end_proxy_activity(window)
     window.notifications.show_error(tr("Could not generate the proxy"), details=error)

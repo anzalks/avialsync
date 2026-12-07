@@ -422,12 +422,15 @@ def export_stimulus_grid(window: MainWindow) -> None:
     from avialsync.ui import stimulus_grid_sources as sources
 
     dialog, rows = sources.build_stimulus_dialog(window)
-    dialog.scan_requested.connect(lambda w: _run_stimulus_dialog_worker(window, dialog, w))
-    dialog.preview_requested.connect(lambda w: _run_stimulus_dialog_worker(window, dialog, w))
-    dialog.request_preview()
-    if dialog.exec() != QDialog.DialogCode.Accepted:
-        return
-    annotation_grid_export.run_selected_grid_export(window, dialog, rows)
+    try:
+        dialog.scan_requested.connect(lambda w: _run_stimulus_dialog_worker(window, dialog, w))
+        dialog.preview_requested.connect(lambda w: _run_stimulus_dialog_worker(window, dialog, w))
+        dialog.request_preview()
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        annotation_grid_export.run_selected_grid_export(window, dialog, rows)
+    finally:
+        dialog.deleteLater()
 
 
 def start_stimulus_grid_export(

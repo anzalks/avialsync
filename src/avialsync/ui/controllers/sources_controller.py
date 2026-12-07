@@ -19,7 +19,7 @@ from avialsync.core.commands import (
     SetSourceVisibleCommand,
     SetTrackingVisibleCommand,
 )
-from avialsync.ui import prop_tracking_channels, tracking_timing, video_levels
+from avialsync.ui import prop_tracking_channels, source_records, tracking_timing, video_levels
 from avialsync.ui.controllers import wheel_display
 
 if TYPE_CHECKING:
@@ -52,6 +52,7 @@ def on_video_remove_requested(window: MainWindow, path: str) -> None:
     window._video_source_bounds.pop(path, None)
     window._video_time_mappings.pop(path, None)
     window.transport.set_source_coverage(path, 0.0, 0.0, "video")
+    source_records.cleanup_removed_video(window, path)
     window._recompute_bounds()
     window._refresh_empty_state()
 
@@ -62,7 +63,7 @@ def on_sensor_remove_requested(window: MainWindow, path: str) -> None:
 
     invalidate(window, path)
     window._record(RemoveSourceCommand(window._source_record(path, "sensor")))
-    inspection = window._inspections.get(path)
+    inspection = window._inspections.pop(path, None)
     if inspection is not None:
         inspection.release_cache_pin()
     cache_dir = window._sensor_cache_dirs.pop(path, None)
@@ -83,6 +84,7 @@ def on_sensor_remove_requested(window: MainWindow, path: str) -> None:
     window.sidebar.remove_sensor(path)
     window.message_store.remove_source(path)
     window.transport.set_source_coverage(path, 0.0, 0.0, "data")
+    source_records.cleanup_removed_sensor(window, path)
     window._recompute_bounds()
 
 

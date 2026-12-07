@@ -6,7 +6,7 @@ import dataclasses
 from collections.abc import Sequence
 
 from PySide6.QtCore import QEvent, Qt, QThread, Signal, Slot
-from PySide6.QtGui import QAction, QKeyEvent, QResizeEvent, QShowEvent
+from PySide6.QtGui import QAction, QCloseEvent, QKeyEvent, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -156,9 +156,11 @@ class SyncWizard(QDialog):
         sync_preferences.restore(self)
         sync_form.update_fields(self)
         self._configure_reference()
+        self._focus_connected = False
         app = QApplication.instance()
         if isinstance(app, QApplication):
             app.focusChanged.connect(self._focus_changed)
+            self._focus_connected = True
 
     def set_coverage(self, sources: list[SourceCoverage]) -> None:
         """Show where the loaded recordings sit before anything is fitted."""
@@ -605,8 +607,24 @@ class SyncWizard(QDialog):
         self._worker = None
         sync_form.update_fields(self)
 
+    def _disconnect_app_focus(self) -> None:
+        if not self._focus_connected:
+            return
+        self._focus_connected = False
+        app = QApplication.instance()
+        if isinstance(app, QApplication):
+            try:
+                app.focusChanged.disconnect(self._focus_changed)
+            except (RuntimeError, TypeError):
+                pass
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        self._disconnect_app_focus()
+        super().closeEvent(event)
+
     def done(self, result: int) -> None:
         """Cancel a preview still running when the wizard closes: nothing reads it."""
+        self._disconnect_app_focus()
         sync_preferences.save(self)
         self._closed = True
         if self._worker is not None:

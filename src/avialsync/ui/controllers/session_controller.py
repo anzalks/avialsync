@@ -442,7 +442,7 @@ def reset_session(window: MainWindow, *, discard_recovery: bool = True) -> None:
     # `reset`, never `stop`: stop halts the 60 Hz tick that calls MasterClock.advance.
     window.panel_detachment.reattach_all_for_close()
     window.video_grid.clear_camera_views()
-    window.tracking_3d_pane.set_view_orientation({})
+    window.tracking_3d_pane.reset_session_state()
     window.player.reset()
     for path in list(window.video_grid.pane_paths()):
         window.video_grid.remove_pane(path)

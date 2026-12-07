@@ -8,7 +8,8 @@ from typing import cast
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import Qt, Signal, Slot
+from PySide6.QtCore import QEvent, Qt, Signal, Slot
+from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -31,8 +32,10 @@ from avialsync.engine.stimulus_grid_export import MAX_GRID_EVENTS
 from avialsync.engine.stimulus_grid_worker import StimulusEventScanWorker, StimulusTimelineWorker
 from avialsync.ui.i18n import tr
 from avialsync.ui.playback_rates import PLAYBACK_RATE_STEPS, rate_label
+from avialsync.ui.plot_theme import apply_canvas_palette
 from avialsync.ui.stimulus_grid_rows import GridRowsPanel
 from avialsync.ui.tables import ThemedTable
+from avialsync.ui.theme import stimulus_preview_colors
 
 _MAX_DISPLAYED_EVENTS = 500
 
@@ -80,6 +83,7 @@ class StimulusGridDialog(QDialog):
         self._events: np.ndarray = np.empty(0, dtype=np.float64)
         self._selected_indices: set[int] = set()
         self._scan_worker: StimulusEventScanWorker | None = None
+        self._timeline_worker: StimulusTimelineWorker | None = None
         self._updating_events = False
         self._preview: (
             tuple[tuple[float, float], np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None
@@ -165,6 +169,7 @@ class StimulusGridDialog(QDialog):
         self.timeline.setMinimumHeight(170)
         self.timeline.setLabel("bottom", tr("Master time"), units="s")
         self.timeline.setLabel("left", tr("Sensor value"))
+        apply_canvas_palette(self.timeline, self.palette())
         layout.addWidget(self.timeline)
 
         self.event_table = ThemedTable(0, 2, self)
@@ -280,10 +285,15 @@ class StimulusGridDialog(QDialog):
 
     def request_preview(self) -> None:
         """Ask the registered job owner for a cached overview of this channel."""
+        if self._timeline_worker is not None:
+            self._timeline_worker.cancel()
+            self._timeline_worker = None
         channel = self.channel_option()
         if channel is not None:
             index = self.channel_combo.currentIndex()
-            self.preview_requested.emit(StimulusTimelineWorker(index, channel.reference))
+            worker = StimulusTimelineWorker(index, channel.reference)
+            self._timeline_worker = worker
+            self.preview_requested.emit(worker)
 
     @Slot(int, object)
     def set_preview(self, index: int, result: object) -> None:
@@ -656,19 +666,29 @@ class StimulusGridDialog(QDialog):
 
     def _refresh_timeline(self) -> None:
         self.timeline.clear()
+        apply_canvas_palette(self.timeline, self.palette())
+        low_c, high_c, thresh_c, sel_c = stimulus_preview_colors(self.palette())
         channel = self.channel_option()
         if channel is None:
             selected = self.selected_events()
+            selected_set = set(selected)
             if len(self._events) > 0:
                 lo, hi = float(np.min(self._events)), float(np.max(self._events))
                 span = max(1.0, hi - lo)
                 self.timeline.setXRange(lo - 0.05 * span, hi + 0.05 * span, padding=0.0)
                 for ev in self._events[:_MAX_DISPLAYED_EVENTS]:
-                    is_first = bool(selected) and abs(float(ev) - selected[0]) < 1e-9
-                    width = 2 if is_first else 1
-                    colour = "#ef665d" if float(ev) in selected else "#65b39b"
+                    ev_val = float(ev)
+                    is_selected = ev_val in selected_set
+                    is_first = bool(selected) and abs(ev_val - selected[0]) < 1e-9
+                    width = 2.5 if is_first else (1.6 if is_selected else 1.0)
+                    style = Qt.PenStyle.SolidLine if is_selected else Qt.PenStyle.DotLine
+                    colour = sel_c if is_selected else high_c
                     self.timeline.addItem(
-                        pg.InfiniteLine(pos=float(ev), angle=90, pen=pg.mkPen(colour, width=width))
+                        pg.InfiniteLine(
+                            pos=ev_val,
+                            angle=90,
+                            pen=pg.mkPen(colour, width=width, style=style),
+                        )
                     )
             return
         reader = channel.reader
@@ -685,11 +705,13 @@ class StimulusGridDialog(QDialog):
             low_values[gap_mask] = np.nan
             high_values[gap_mask] = np.nan
             mid_values = 0.5 * (low_values + high_values)
-            self.timeline.plot(preview_times, low_values, pen=pg.mkPen("#3d806c", width=1))
-            self.timeline.plot(preview_times, high_values, pen=pg.mkPen("#65b39b", width=1))
+            self.timeline.plot(preview_times, low_values, pen=pg.mkPen(low_c, width=1))
+            self.timeline.plot(preview_times, high_values, pen=pg.mkPen(high_c, width=1))
             self.timeline.setXRange(bounds[0], bounds[1], padding=0.01)
         threshold = pg.InfiniteLine(
-            pos=self.threshold_spin.value(), angle=0, pen=pg.mkPen("#d78342", width=1)
+            pos=self.threshold_spin.value(),
+            angle=0,
+            pen=pg.mkPen(thresh_c, width=1.2, style=Qt.PenStyle.DashLine),
         )
         self.timeline.addItem(threshold)
         selected = self.selected_events()
@@ -717,14 +739,35 @@ class StimulusGridDialog(QDialog):
                     symbol="t1",
                     size=10,
                     pen=None,
-                    brush="#ef665d",
+                    brush=sel_c,
                 )
                 self.timeline.addItem(markers)
             self.timeline.addItem(
-                pg.InfiniteLine(pos=selected[0], angle=90, pen=pg.mkPen("#ef665d", width=2))
+                pg.InfiniteLine(
+                    pos=selected[0],
+                    angle=90,
+                    pen=pg.mkPen(sel_c, width=2.5, style=Qt.PenStyle.SolidLine),
+                )
             )
 
-    def reject(self) -> None:
+    def _cancel_workers(self) -> None:
         if self._scan_worker is not None:
             self._scan_worker.cancel()
-        super().reject()
+            self._scan_worker = None
+        if self._timeline_worker is not None:
+            self._timeline_worker.cancel()
+            self._timeline_worker = None
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.ApplicationPaletteChange):
+            if hasattr(self, "timeline"):
+                self._refresh_timeline()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        self._cancel_workers()
+        super().closeEvent(event)
+
+    def done(self, result: int) -> None:
+        self._cancel_workers()
+        super().done(result)

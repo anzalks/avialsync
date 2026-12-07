@@ -218,8 +218,9 @@ class PaintCanvas(MarkerOverlayMixin):
         """Return active stimulus blinker colours at the current master instant."""
         if self._blinker is None or not self._stimulus_blinker_visible:
             return []
-        query_t = self._blinker_master_t if self._blinker_master_t is not None else self.t
-        return list(self._blinker(query_t))
+        if self._blinker_master_t is None:
+            return []
+        return list(self._blinker(self._blinker_master_t))
 
     def set_master_time(self, t_master: float) -> None:
         """Track sub-frame master clock ticks and repaint when a TTL blinker flips state."""

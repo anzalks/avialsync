@@ -317,6 +317,10 @@ class OverlayState:
         """Whether *camera* differs from the global setting for this layer."""
         return overlay_id in self._per_camera.get(camera, {})
 
+    def camera_overrides(self, camera: str) -> dict[str, bool]:
+        """Return a copy of explicit per-camera overrides for *camera*."""
+        return dict(self._per_camera.get(camera, {}))
+
     # ── writing ──────────────────────────────────────────────────────
 
     def set_visible(self, overlay_id: str, visible: bool, camera: str | None = None) -> bool:

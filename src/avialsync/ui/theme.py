@@ -1238,3 +1238,33 @@ def install_accent_tick_style(app: QApplication) -> None:
     from avialsync.ui.tick_style import install_accent_tick_style as _install
 
     _install(app)
+
+
+def stimulus_preview_colors(palette: QPalette) -> tuple[QColor, QColor, QColor, QColor]:
+    """Return ``(trace_low, trace_high, threshold, selected_event)`` for stimulus timelines."""
+    canvas = palette.color(QPalette.ColorRole.Base)
+    high = trace_color(palette, 0)
+    low = _toward(high, canvas, 0.32)
+    threshold = status_color(palette, "warning")
+    selected = trace_color(palette, 1)
+    return low, high, threshold, selected
+
+
+def swatch_outline_color() -> QColor:
+    """Translucent neutral border keeping colour swatches legible on light and dark menus."""
+    return QColor(0, 0, 0, 170)
+
+
+def demo_splash_halo_color() -> QColor:
+    """Translucent dark halo backing callout strokes over a captured workspace screenshot."""
+    return QColor(10, 12, 16, 185)
+
+
+def demo_splash_dim_color() -> QColor:
+    """Translucent veil dimming non-spotlighted regions on the demo guide screenshot."""
+    return QColor(8, 10, 14, 132)
+
+
+def demo_callout_ink(fill: QColor) -> QColor:
+    """High-contrast badge numeral ink against *fill*."""
+    return QColor(15, 17, 22) if fill.lightnessF() > 0.56 else QColor(250, 250, 252)

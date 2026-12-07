@@ -51,6 +51,7 @@ from avialsync.ui.reprojected_pose_export import (
 from avialsync.ui.reprojection_markers_dialog import open_reprojection_markers_dialog
 
 if TYPE_CHECKING:
+    from avialsync.engine.display_pipeline import DisplayLevels
     from avialsync.ui.main_window import MainWindow
 
 logger = logging.getLogger(__name__)
@@ -274,6 +275,7 @@ def _retraining_job_for(window: MainWindow, item: ExportItem) -> object | None:
     """Capture references and edits; assemble pose labels on the worker."""
     from avialsync.engine.changes_export_worker import RetrainingJob, RetrainingSnapshot
     from avialsync.engine.export_worker import ReaderReference
+    from avialsync.engine.segmented_media import is_segmented
 
     points = corrections_controller.points_for(window, item.source_id)
     edits = window.point_edits.for_source(item.source_id)
@@ -298,20 +300,16 @@ def _retraining_job_for(window: MainWindow, item: ExportItem) -> object | None:
         if schema is not None and schema.multi_animal
         else None
     )
-    levels = next(
-        (
-            pane.display_levels()
-            for path, pane in zip(
-                window.video_grid.pane_paths(), window.video_grid.panes, strict=False
-            )
-            if path == item.video
-        ),
-        None,
+    levels = _levels_for_video(window, item.video)
+    raw_media = window.video_grid.media_path_for(item.video)
+    media_override = (
+        Path(raw_media)
+        if raw_media and (is_segmented(raw_media) or not Path(item.video).is_file())
+        else None
     )
     return RetrainingJob(
         target=item.target,
-        # The source, never its proxy: a proxy is downscaled and lossy, and the
-        # labels are in the source's pixel coordinates.
+        # The source, never its proxy; joined manifests (.segments.json) use media_path.
         video=Path(item.video),
         video_stem=Path(item.video).stem,
         scorer=item.scorer,
@@ -319,9 +317,19 @@ def _retraining_job_for(window: MainWindow, item: ExportItem) -> object | None:
         frames=[],
         profile=item.profile,
         point_labels=point_labels,
+        display_levels=levels,
         snapshot=snapshot,
-        **({"display_levels": levels} if levels is not None else {}),
+        media_path=media_override,
     )
+
+
+def _levels_for_video(window: MainWindow, video: str) -> DisplayLevels:
+    from avialsync.engine.display_pipeline import DisplayLevels
+
+    for path, pane in zip(window.video_grid.pane_paths(), window.video_grid.panes, strict=False):
+        if path == video:
+            return pane.display_levels()
+    return DisplayLevels()
 
 
 def _annotation_job(window: MainWindow, item: ExportItem) -> object | None:

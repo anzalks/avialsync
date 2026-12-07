@@ -234,6 +234,8 @@ class GridOverlayMixin:
 
     def set_master_time(self, t_master: float) -> None:
         """Advance stimulus TTL blinker evaluation on every pane at master time *t_master*."""
+        if self._blinker is None:
+            return
         for pane in self.panes:
             canvas = getattr(pane, "paint_canvas", None)
             if canvas is not None and hasattr(canvas, "set_master_time"):

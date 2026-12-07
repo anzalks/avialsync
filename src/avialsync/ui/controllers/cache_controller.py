@@ -40,6 +40,7 @@ def loaded_sources(state: SessionState) -> list[str]:
         *(entry.path for entry in state.videos),
         *(entry.path for entry in state.sensors),
         *(entry.path for entry in state.triggers),
+        *(entry.path for entry in state.imaging),
     ]
 
 

@@ -185,11 +185,17 @@ class WindowMutationTarget:
                     {ChannelKey(source_id, ch): vis for ch, vis in visibility.items()}
                 )
 
-    def set_overlay_visible(self, overlay_id: str, camera: str | None, visible: bool) -> None:
-        """Show or hide a registered overlay layer, globally or for one camera."""
+    def set_overlay_visible(
+        self, overlay_id: str, camera: str | None, visible: bool | None
+    ) -> None:
+        """Show or hide a registered overlay layer, or clear a camera override with None."""
         window = self._window
         with self.replaying():
-            window.overlay_state.set_visible(overlay_id, visible, camera)
+            if visible is None:
+                if camera is not None:
+                    window.overlay_state.clear_override(overlay_id, camera)
+            else:
+                window.overlay_state.set_visible(overlay_id, visible, camera)
             window._apply_overlay_state()
 
     def set_tracking_visible(self, source_id: str, surface: str, visible: bool) -> None:
@@ -418,13 +424,14 @@ class WindowMutationTarget:
         """
         window = self._window
         with self.replaying():
+            from avialsync.ui import prop_tracking_channels, tracking_timing
+            from avialsync.ui.camera_timing_apply import (
+                restore_camera_timebase_for_evidence,
+                sync_camera_timing_from_evidence,
+            )
+
+            restore_camera_timebase_for_evidence(window, source_id, evidence)
             sync_lifecycle.invalidate(window, source_id)
-            # The command carries the residual the sidebar shows; the pane and
-            # the coverage registry want the whole mapping. Exact arrays come
-            # back as the frozen buffers the accepted fit made, so restoring a
-            # million-frame mapping shares them rather than copying.
-            # `asarray` hands back the very array a float64 one already is,
-            # which is what lets `adopt` recognise it as frozen.
             raw_master = np.asarray(getattr(evidence, "exact_master", []), dtype=np.float64)
             raw_source = np.asarray(getattr(evidence, "exact_source", []), dtype=np.float64)
             install_sync_mapping(
@@ -447,10 +454,12 @@ class WindowMutationTarget:
             ]
             if evidence is not None:
                 window._sync_provenance.append(evidence)
-            from avialsync.ui.camera_timing_apply import sync_camera_timing_from_evidence
-
             sync_camera_timing_from_evidence(window, source_id, evidence)
+            tracking_timing.calibrate_overlay_timing(window, source_id)
+            prop_tracking_channels.refresh_derived_for_source(window, source_id)
             window.refresh_alignment_badges()
+            window._refresh_action_availability()
+            window.player.seek(window.clock.state.t, exact=True)
 
     # ── whole workspace (Reset Session only) ─────────────────────────
 

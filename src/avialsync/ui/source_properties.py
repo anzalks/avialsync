@@ -156,7 +156,7 @@ class VideoPropertiesPanel(_PropertiesBase):
     """Collapsible properties panel for one video source."""
 
     def __init__(self, loader: Any, parent: QWidget | None = None) -> None:
-        super().__init__("Video Properties", parent)
+        super().__init__(tr("Video Properties"), parent)
         self._loader = loader
         self._pane: Any = None  # VideoPane ref for live decode state
         self._populate()
@@ -264,7 +264,7 @@ class SensorPropertiesPanel(_PropertiesBase):
         channel_infos: list[Any] | None = None,
         parent: QWidget | None = None,
     ) -> None:
-        super().__init__("Sensor Properties", parent)
+        super().__init__(tr("Sensor Properties"), parent)
         self._inspection = inspection
         self._channel_infos = list(channel_infos or [])
         self._populate(self._channel_infos)

@@ -53,10 +53,12 @@ class InspectorNav(QWidget):
     """A vertically scrolling page rail and the page it selects."""
 
     currentChanged = Signal(int)  # noqa: N815 -- the QTabWidget signal it replaces
+    popped_page_activated = Signal(int)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._buttons: list[QToolButton] = []
+        self._original_pages: list[QWidget] = []
         self._group = QButtonGroup(self)
         self._group.setExclusive(True)
         self._group.idClicked.connect(self.setCurrentIndex)
@@ -125,6 +127,7 @@ class InspectorNav(QWidget):
         self._group.addButton(button, index)
         self._rail_layout.insertWidget(self._rail_layout.count() - 1, button)
         self._buttons.append(button)
+        self._original_pages.append(page)
         if index == 0:
             button.setChecked(True)
         self._fit_rail_width()
@@ -143,7 +146,10 @@ class InspectorNav(QWidget):
         return self._stack.widget(index)
 
     def indexOf(self, page: QWidget) -> int:  # noqa: N802
-        return self._stack.indexOf(page)
+        idx = self._stack.indexOf(page)
+        if idx >= 0:
+            return idx
+        return self._original_pages.index(page) if page in self._original_pages else -1
 
     def tabText(self, index: int) -> str:  # noqa: N802
         return self._buttons[index].text()
@@ -157,13 +163,22 @@ class InspectorNav(QWidget):
         return self._buttons[index]
 
     def setCurrentIndex(self, index: int) -> None:  # noqa: N802
-        if not 0 <= index < self.count() or index == self.currentIndex():
-            if 0 <= index < self.count():
-                self._buttons[index].setChecked(True)
+        if not 0 <= index < self.count():
+            return
+        is_popped = (
+            index < len(self._original_pages)
+            and self._stack.widget(index) is not self._original_pages[index]
+        )
+        if index == self.currentIndex():
+            self._buttons[index].setChecked(True)
+            if is_popped:
+                self.popped_page_activated.emit(index)
             return
         self._stack.setCurrentIndex(index)
         self._buttons[index].setChecked(True)
         self.rail_scroll.ensureWidgetVisible(self._buttons[index])
+        if is_popped:
+            self.popped_page_activated.emit(index)
         self.currentChanged.emit(index)
 
     def setCurrentWidget(self, page: QWidget) -> None:  # noqa: N802

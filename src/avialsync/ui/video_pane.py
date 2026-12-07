@@ -201,6 +201,7 @@ class DecodeWorker(QObject):
     failed = Signal(str)
     # request id, frame index, pts seconds, RGB array
     frame_ready = Signal(int, int, float, object)
+    decode_failed = Signal(int)
     #: The pixel format of the first decoded frame, so the UI can offer
     #: controls sized to what the recording actually is.
     format_detected = Signal(object)
@@ -280,6 +281,7 @@ class DecodeWorker(QObject):
             # request re-seeks from scratch. Swallowing it here keeps a damaged
             # region of a file from taking the pane down with it.
             logger.warning("Could not decode %s at %.6fs", self._path, source_time, exc_info=error)
+            self.decode_failed.emit(request_id)
             return
         self.frame_ready.emit(request_id, index, self._reader.time_at_index(index), rgb)
 
@@ -902,6 +904,7 @@ class VideoPane(VideoTimingMixin, QWidget):
         worker.opened.connect(self._on_opened)
         worker.failed.connect(self._on_open_failed)
         worker.frame_ready.connect(self._on_frame_ready)
+        worker.decode_failed.connect(self._on_decode_failed)
         worker.format_detected.connect(self._on_format_detected)
         worker.levels_measured.connect(self.levels_measured)
         thread.started.connect(worker.open)
@@ -997,6 +1000,12 @@ class VideoPane(VideoTimingMixin, QWidget):
         self.time_pos = pts
         self.frame_presented.emit(pts)
         self._queue_osd_update(pts, self._displayed_rate(pts))
+
+    @Slot(int)
+    def _on_decode_failed(self, request_id: int) -> None:
+        """Settle an exact seek whose target frame failed to decode."""
+        if request_id == self._seek_id:
+            self.is_seeking = False
 
     def displayed_frame_rate_now(self) -> float:
         """Return the frame rate of the frame currently on screen."""

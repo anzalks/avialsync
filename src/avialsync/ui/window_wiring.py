@@ -88,12 +88,22 @@ def connect_transport_and_panes(window: MainWindow) -> None:
     window.view_toolbar.flag_requested.connect(window._on_annotate_requested)
     window.transport.jump_requested.connect(window._on_jump_requested)
 
-    # Camera selection and the picture’s context menu.
+    # Camera selection, detachment sync, and the picture’s context menu.
     window.video_grid.pane_activated.connect(window._select_video)
     window.video_grid.pane_right_clicked.connect(window._on_pane_right_clicked)
+    window.video_grid.detached_fullscreen_requested.connect(
+        window.panel_detachment.toggle_detached_camera_fullscreen
+    )
+    window.video_grid.detached_visibility_changed.connect(
+        window.panel_detachment.sync_detached_camera_visibility
+    )
+    window._left_tabs.popped_page_activated.connect(
+        window.panel_detachment.activate_popped_inspector_page
+    )
 
     # Plot annotate-at, visible readout sync, and timeline marker dragging
-    window.video_grid.set_blinker_source(lambda t: stimulus_blinker.active_blinkers_at(window, t))
+    window.stimulus_blinkers.observe(lambda: stimulus_blinker.sync_blinker_source(window))
+    stimulus_blinker.sync_blinker_source(window)
     window.plot_pane.set_blinker_predicate(window.stimulus_blinkers.is_selected)
     window.plot_pane.blinker_toggle_requested.connect(
         lambda key: stimulus_blinker.toggle_channel_blinker(window, key)

@@ -193,7 +193,9 @@ def plot_derived_prop_channels(window: MainWindow, prop_name: str, *, quiet: boo
         window, prop, target=Path("."), selected_features=(), include_derived=True
     )
     if job is None:
-        if not quiet:
+        if quiet:
+            cleanup_derived_prop_channels(window, prop.name)
+        else:
             window.notifications.show_warning(
                 tr("Load a camera video or 3D tracking source to time derived prop channels.")
             )
@@ -286,7 +288,9 @@ def schedule_derived_prop_refresh(window: MainWindow, prop_name: str) -> None:
     QTimer.singleShot(0, window, _flush)
 
 
-def refresh_derived_for_source(window: MainWindow, source_id: str) -> None:
+def refresh_derived_for_source(
+    window: MainWindow, source_id: str, *, force_all: bool = False
+) -> None:
     """Recompute any plotted derived prop channels whose motion or clock depends on *source_id*."""
     tracked: dict[str, Path] = getattr(window.props_app, "_derived_cache_dirs", {})
     has_any = bool(tracked) or (
@@ -305,7 +309,7 @@ def refresh_derived_for_source(window: MainWindow, source_id: str) -> None:
             continue
         binding = getattr(prop, "binding", None)
         bound_sid = getattr(binding, "source_id", None)
-        if bound_sid == source_id or is_camera or is_pose_3d:
+        if force_all or bound_sid == source_id or is_camera or is_pose_3d:
             schedule_derived_prop_refresh(window, prop.name)
 
 

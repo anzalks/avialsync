@@ -128,6 +128,8 @@ class MarkerOverlayMixin(PointEditMixin):
     ) -> None:
         """Supply active stimulus TTL blinker RGB colours at master time."""
         self._blinker = source
+        if source is None:
+            self._last_blinker_colors = ()
         self.update()
 
     def set_prop_source(self, source: Callable[[float], list[PropDrawing]] | None) -> None:

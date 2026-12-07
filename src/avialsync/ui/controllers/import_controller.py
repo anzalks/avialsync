@@ -23,6 +23,7 @@ from avialsync.core.source import TimeSeriesSource
 from avialsync.engine.drop_worker import loader_is_frame_indexed
 from avialsync.ui.controllers import identity_controller
 from avialsync.ui.i18n import tr
+from avialsync.ui.job_manager import on_ui_thread
 from avialsync.ui.sync_lifecycle import restore_adjustment
 from avialsync.ui.tracking_timing import calibrate_overlay_timing, teardown_for_rebind
 
@@ -184,6 +185,9 @@ def start_import(window: MainWindow, path: Path, loader_cls: type, config: dict[
         worker.progress.connect(window.activity_bar.set_progress)
         worker.finished.connect(window._on_import_finished)
         worker.error.connect(window._on_import_error)
+        worker.cancelled.connect(
+            on_ui_thread(lambda: on_import_cancelled(window, path.name), window)
+        )
         # JobManager releases the worker after the thread finishes. It must
         # NOT be `deleteLater`-ed from its own `finished`:
         # that signal is emitted in the worker thread, the worker lives there
@@ -680,9 +684,19 @@ def _selected_tracking_channels(window: MainWindow, source_id: str) -> set[str] 
     return set(card.checked_channels()) if card is not None else None
 
 
-def on_import_error(window: MainWindow, err_msg: str) -> None:
+def _end_import_activity(window: MainWindow) -> None:
     window.activity_bar.end()
     window._active_cancel = None
+
+
+def on_import_cancelled(window: MainWindow, name: str) -> None:
+    """Reset import activity indicators when an import is cancelled."""
+    _end_import_activity(window)
+    window.transport.set_status(tr("Cancelled import of {name}").format(name=name))
+
+
+def on_import_error(window: MainWindow, err_msg: str) -> None:
+    _end_import_activity(window)
     window.transport.set_status("Data import failed", "error")
 
     # Name the format that actually failed. This said "Failed to import CSV"

@@ -372,6 +372,7 @@ class PlotPane(QWidget):
             return
         if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.ApplicationPaletteChange):
             self._apply_palette()
+            self._refresh_mode_view()
 
     def closeEvent(self, event: QCloseEvent) -> None:
         """Cancel a standalone pane's outstanding page before Qt destroys it."""
@@ -759,11 +760,11 @@ class PlotPane(QWidget):
         self._link_x_axes()
         self.graphics_layout.setUpdatesEnabled(True)
         self._configure_shared_x_range()
+        self._flush_pending_pins()
         self._set_sweep_for_time(
             self._warp.to_master(self._sweep_control.last_master_time), force=True
         )
         self._apply_presentation()
-        self._flush_pending_pins()
         self.sources_changed.emit([ch.reader for ch in self.channels])
         self._emit_visible_sources()
         self._interactions.redraw_annotations()

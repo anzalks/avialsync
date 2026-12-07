@@ -106,13 +106,15 @@ def _decimate_for_overlay(
 
 
 def _viridis_lut() -> np.ndarray:
+    """Build a 256-entry RGBA Viridis table with index 0 transparent for missing/gap bins."""
     positions = np.linspace(0.0, 1.0, len(_VIRIDIS_STOPS))
-    grid = np.linspace(0.0, 1.0, 256)
-    lut = np.empty((256, 3), dtype=np.uint8)
+    grid = np.linspace(0.0, 1.0, 255)
+    lut = np.zeros((256, 4), dtype=np.uint8)
     for col in range(3):
-        lut[:, col] = np.clip(np.interp(grid, positions, _VIRIDIS_STOPS[:, col]), 0, 255).astype(
+        lut[1:, col] = np.clip(np.interp(grid, positions, _VIRIDIS_STOPS[:, col]), 0, 255).astype(
             np.uint8
         )
+    lut[1:, 3] = 255
     return lut
 
 
@@ -557,6 +559,7 @@ def _rebuild_one_channel(
     if xs is not None and ys is not None:
         rebuilt.curve.setData(xs, ys)
         rebuilt.page_t0 = page_t0
+        rebuilt._loaded_page_key = getattr(ch, "_loaded_page_key", None)  # type: ignore[attr-defined]
         if rebuilt.y_range is not None:
             rebuilt.plot_item.setYRange(*rebuilt.y_range, padding=0)
         else:
@@ -614,6 +617,15 @@ def rebuild_rows_across_stacks(pane: PlotPane) -> None:
         pane.graphics_layout.setUpdatesEnabled(True)
     pane._redraw_sweep_overlays()
     if pane.sweep_start is not None:
+        needs_page = pane._page_worker is not None or any(
+            ch.visible
+            and (
+                ch.page_t0 != pane.sweep_start
+                or ch.curve.getData()[0] is None
+                or len(ch.curve.getData()[0]) == 0
+            )
+            for ch in pane.channels
+        )
         pane._set_sweep_for_time(
-            pane._warp.to_master(pane._sweep_control.last_master_time), force=False
+            pane._warp.to_master(pane._sweep_control.last_master_time), force=needs_page
         )

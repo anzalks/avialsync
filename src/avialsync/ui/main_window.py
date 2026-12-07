@@ -138,7 +138,11 @@ from avialsync.ui.plot_pane import PlotPane
 from avialsync.ui.props_app import PropsApp
 from avialsync.ui.readout_panel import ReadoutPanel
 from avialsync.ui.shortcut_overrides import apply_overrides
-from avialsync.ui.source_records import anything_loaded, source_record
+from avialsync.ui.source_records import (
+    anything_loaded,
+    reset_transient_dialogs_and_readouts,
+    source_record,
+)
 from avialsync.ui.time_format import TimeDisplayMode
 from avialsync.ui.tracking_3d_pane import Tracking3DPane
 from avialsync.ui.transport import Transport
@@ -703,19 +707,14 @@ class MainWindow(QMainWindow):
         # Setup global shortcuts (must come after _setup_menu so _all_actions exists)
         self._setup_shortcuts()
 
-        # User rebindings, layered over the defaults just established. Applied
-        # last so a stored choice wins, and after the defaults are recorded so
-        # Reset has something to restore.
+        # User rebindings, layered over the defaults just established.
         apply_overrides(list(self._all_actions))
+        window_shortcuts.refresh_letter_shortcuts(self._all_actions, self._letter_shortcuts)
 
         # Name anything interactive that has not named itself. A sweep rather
         # than ninety manual calls, because the ninety-first widget is the one
-        # that gets added without one.
-        #
-        # This pass covers the chrome only: the application starts empty, so
-        # there are no video panes, plot rows, source entries or quality badges
-        # here to name yet. `_sweep_accessibility` runs again as those appear,
-        # and `install_show_time_sweep` catches every dialog when it is shown.
+        # that gets added without one. `_sweep_accessibility` runs again as
+        # panes appear, and `install_show_time_sweep` names dialogs on Show.
         apply_accessibility(self)
         app = QApplication.instance()
         if app is not None:
@@ -1180,6 +1179,7 @@ class MainWindow(QMainWindow):
     def reset_transient_ui_state(self) -> None:
         """Clear transient playback, bout, plot-mode, and suspect-cache state."""
         self._suspect_cache = None
+        reset_transient_dialogs_and_readouts(self)
         self.reprojection_selection.clear()
         self.prop_tracking_selection.clear()
         self.stimulus_blinkers.clear()
@@ -1866,6 +1866,7 @@ class MainWindow(QMainWindow):
 
         dlg = ShortcutsDialog(groups, self)
         dlg.exec()
+        window_shortcuts.refresh_letter_shortcuts(self._all_actions, self._letter_shortcuts)
 
     # ── Snapshot export ──────────────────────────────────────────────
 

@@ -47,14 +47,14 @@ class JobsPanel(QGroupBox):
     """Running jobs above, recently finished below."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__("Background Tasks", parent)
+        super().__init__(tr("Background Tasks"), parent)
         self._history: list[FinishedJob] = []
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(spacing("s"), spacing("s"), spacing("s"), spacing("s"))
 
         self._table = ThemedTable(0, 3)
-        self._table.setHorizontalHeaderLabels(["Task", "State", "Time"])
+        self._table.setHorizontalHeaderLabels([tr("Task"), tr("State"), tr("Time")])
         header = self._table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
