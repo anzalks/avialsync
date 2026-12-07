@@ -169,12 +169,26 @@ def test_csv_loader_local_fixed_offset_tz_and_cross_batch_midnight(
 ) -> None:
     """H-04: fixed-offset local tzinfo works with Polars and midnight unwraps across batches."""
     fixed_cest = dt.timezone(dt.timedelta(hours=2), name="CEST")
-    fake_now = dt.datetime(2026, 6, 1, 12, 0, 0, tzinfo=fixed_cest)
 
     class _FakeDateTime(dt.datetime):
         @classmethod
-        def now(cls, tz: dt.tzinfo | None = None) -> dt.datetime:
-            return fake_now if tz is None else fake_now.astimezone(tz)
+        def now(cls, tz: dt.tzinfo | None = None) -> _FakeDateTime:
+            base = cls(2026, 6, 1, 12, 0, 0, tzinfo=fixed_cest)
+            return base if tz is None else base.astimezone(tz)
+
+        def astimezone(self, tz: dt.tzinfo | None = None) -> _FakeDateTime:
+            target = fixed_cest if tz is None else tz
+            converted = super().astimezone(target)
+            return _FakeDateTime(
+                converted.year,
+                converted.month,
+                converted.day,
+                converted.hour,
+                converted.minute,
+                converted.second,
+                converted.microsecond,
+                tzinfo=target,
+            )
 
     monkeypatch.setattr(dt, "datetime", _FakeDateTime)
     monkeypatch.setattr(Path, "is_symlink", lambda _self: False)
