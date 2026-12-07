@@ -130,6 +130,7 @@ def test_plot_mode_canvas_syncs_on_hide_clear_pause_and_annotations(
     assert pane._mode_view._image_item is None
     assert pane._mode_view._curves == []
     if isValid(pane):
+        pane.shutdown()
         pane.close()
 
 
@@ -154,4 +155,5 @@ def test_plot_pane_deferred_pinned_channels_apply_on_load(
     assert by_name["sig1"].pinned_in_layout is True
     assert by_name["sig0"].pinned is False
     if isValid(pane):
+        pane.shutdown()
         pane.close()

@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import datetime as dt
+import wave
 from pathlib import Path
 
-import av
 import h5py
 import neo
 import numpy as np
@@ -340,24 +340,11 @@ def test_joined_parts_and_vicon_mkv_frame_count_and_corrupt_c3d(tmp_path: Path) 
 
     # MKV containers often declare stream.frames == 0 in the header.
     mkv = tmp_path / "trial.1.mkv"
-    container = av.open(str(mkv), mode="w")
-    stream = container.add_stream("mpeg4", rate=25)
-    assert isinstance(stream, av.VideoStream)
-    stream.width, stream.height, stream.pix_fmt = 32, 32, "yuv420p"
-    stream.time_base = stream.codec_context.time_base
-    for idx in range(6):
-        frame = av.VideoFrame(32, 32, "rgb24")
-        frame = frame.reformat(format="yuv420p")
-        frame.pts = idx
-        for pkt in stream.encode(frame):
-            container.mux(pkt)
-    for pkt in stream.encode():
-        container.mux(pkt)
-    container.close()
+    write_video(mkv, frame_times=cfr_times(6, fps=25), width=64, height=64)
 
     fps, frames, width, height = _video_metadata(mkv)
     assert frames == 6
-    assert (width, height) == (32, 32)
+    assert (width, height) == (64, 64)
     assert fps > 0
 
     # JoinedTimeSeriesSource advances frames_before using seen rows even if frame_count == 0.
@@ -452,21 +439,14 @@ def test_nwb_video_and_imaging_edge_cases(tmp_path: Path) -> None:
         )
 
     # 6. Audio-only container raises SourceOpenError on VideoStandardLoader.open().
-    audio_mkv = tmp_path / "audio_only.mkv"
-    ac = av.open(str(audio_mkv), mode="w")
-    astream = ac.add_stream("pcm_s16le", rate=8000)
-    aframe = av.AudioFrame.from_ndarray(
-        np.zeros((1, 160), dtype=np.int16), format="s16", layout="mono"
-    )
-    aframe.sample_rate = 8000
-    aframe.pts = 0
-    for pkt in astream.encode(aframe):  # type: ignore[attr-defined]
-        ac.mux(pkt)
-    for pkt in astream.encode(None):  # type: ignore[attr-defined]
-        ac.mux(pkt)
-    ac.close()
+    audio_wav = tmp_path / "audio_only.wav"
+    with wave.open(str(audio_wav), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(8000)
+        wf.writeframes(b"\x00\x00" * 160)
     with pytest.raises(SourceOpenError, match="No video stream"):
-        VideoStandardLoader().open(audio_mkv, {})
+        VideoStandardLoader().open(audio_wav, {})
 
     # 7. Malformed OME-XML in TIFF does not raise ET.ParseError or leak open handles,
     #    and HDF5ImagingLoader rejects negative frame indices with SourceOpenError.

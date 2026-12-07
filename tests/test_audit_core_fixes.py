@@ -235,15 +235,17 @@ def test_pyramid_value_at_gap_boundaries_and_mapped_exact_chunks(tmp_path: Path)
     values = np.array([1.0, 2.0, 3.0, 40.0, 50.0, 60.0], dtype=np.float64)
     PyramidBuilder(pdir, "ch").build_and_save(times, values)
     reader = PyramidReader(pdir, "ch")
-
-    # Exact timestamp right before a gap IS a recorded sample.
-    assert reader.value_at(0.02) == pytest.approx(3.0)
-    # Both halves of the (0.02, 10.0) gap return NaN.
-    assert np.isnan(reader.value_at(1.0))
-    assert np.isnan(reader.value_at(9.5))
-    # Interior non-gap comparisons on both halves.
-    assert reader.value_at(0.012) == pytest.approx(2.0)
-    assert reader.value_at(0.018) == pytest.approx(3.0)
+    try:
+        # Exact timestamp right before a gap IS a recorded sample.
+        assert reader.value_at(0.02) == pytest.approx(3.0)
+        # Both halves of the (0.02, 10.0) gap return NaN.
+        assert np.isnan(reader.value_at(1.0))
+        assert np.isnan(reader.value_at(9.5))
+        # Interior non-gap comparisons on both halves.
+        assert reader.value_at(0.012) == pytest.approx(2.0)
+        assert reader.value_at(0.018) == pytest.approx(3.0)
+    finally:
+        reader.close()
 
     edir = tmp_path / "exact_pyr"
     edir.mkdir()
@@ -255,18 +257,21 @@ def test_pyramid_value_at_gap_boundaries_and_mapped_exact_chunks(tmp_path: Path)
     assert tmap.exact_source_bounds() == (1.0, 3.0)
 
     mapped = MappedChannelReader(PyramidReader(edir, "sig"), tmap)
-    assert np.isnan(mapped.value_at(99.0))
-    assert mapped.value_at(102.0) == pytest.approx(20.0)
+    try:
+        assert np.isnan(mapped.value_at(99.0))
+        assert mapped.value_at(102.0) == pytest.approx(20.0)
 
-    chunks = list(mapped.iter_raw_chunks(chunk_size=2))
-    all_master_t = np.concatenate([c[0] for c in chunks])
-    np.testing.assert_allclose(all_master_t, [101.0, 102.0, 103.0])
+        chunks = list(mapped.iter_raw_chunks(chunk_size=2))
+        all_master_t = np.concatenate([c[0] for c in chunks])
+        np.testing.assert_allclose(all_master_t, [101.0, 102.0, 103.0])
 
-    gap_chunks = list(mapped.iter_raw_chunks_with_gaps(chunk_size=2, t0=100.0, t1=104.0))
-    np.testing.assert_allclose(
-        np.concatenate([c[0] for c in gap_chunks]),
-        [101.0, 102.0, 103.0],
-    )
+        gap_chunks = list(mapped.iter_raw_chunks_with_gaps(chunk_size=2, t0=100.0, t1=104.0))
+        np.testing.assert_allclose(
+            np.concatenate([c[0] for c in gap_chunks]),
+            [101.0, 102.0, 103.0],
+        )
+    finally:
+        mapped.source_reader.close()
 
 
 def test_timeline_and_timewarp_edge_cases() -> None:
