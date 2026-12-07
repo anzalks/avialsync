@@ -284,6 +284,16 @@ class NWBImagingSource(VideoSource):
         # The proxy declares no wall clock; the session places it.
         return None
 
+    def origin(self) -> float:
+        """The NWB timestamp corresponding to proxy time 0.0 (negative when rebased)."""
+        return self._origin
+
+    def exact_time_mapping(self) -> tuple[np.ndarray, np.ndarray] | None:
+        """Map negative-origin MP4 proxy timestamps back to their recorded NWB times."""
+        if self._origin >= 0.0 or self._frame_times is None or len(self._frame_times) < 2:
+            return None
+        return self._frame_times + self._origin, self._frame_times
+
     def time_bounds(self) -> tuple[float, float]:
         times = self._frame_times
         if times is None or len(times) == 0:

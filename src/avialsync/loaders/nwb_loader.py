@@ -270,13 +270,18 @@ def _signal_chunks(
 
 
 def _chronological(times: np.ndarray) -> np.ndarray | None:
-    """Return the order that makes *times* strictly increasing, or ``None`` if it is.
+    """Return the order that makes *times* finite and strictly increasing, or ``None`` if it is.
 
     Duplicates keep the last sample written, as the ingest contract requires.
     """
-    if len(times) < 2 or bool(np.all(np.diff(times) > 0)):
+    if len(times) == 0:
         return None
-    order = np.argsort(times, kind="stable")
+    if bool(np.all(np.isfinite(times))) and (len(times) < 2 or bool(np.all(np.diff(times) > 0))):
+        return None
+    finite = np.flatnonzero(np.isfinite(times))
+    if len(finite) == 0:
+        return finite
+    order = finite[np.argsort(times[finite], kind="stable")]
     ordered = times[order]
     keep = np.ones(len(order), dtype=bool)
     keep[:-1] = ordered[1:] != ordered[:-1]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import struct
 import warnings
 import xml.etree.ElementTree as ET
 from collections.abc import Iterator
@@ -241,7 +242,7 @@ class ViconC3DLoader(TimeSeriesSource):
                     labels = [
                         str(label).strip() for label in reader.point_labels[: reader.point_used]
                     ]
-            except (OSError, ValueError) as error:
+            except (OSError, ValueError, EOFError, IndexError, KeyError, struct.error) as error:
                 raise SourceOpenError(
                     f"Could not read Vicon tracking labels from {path.name}: {error}"
                 ) from error
@@ -299,7 +300,7 @@ class ViconC3DLoader(TimeSeriesSource):
                 self._first_frame = int(reader.first_frame)
                 self._last_frame = int(reader.last_frame)
                 labels = [str(label).strip() for label in reader.point_labels[: reader.point_used]]
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, EOFError, IndexError, KeyError, struct.error) as error:
             raise SourceOpenError(
                 f"Could not read C3D tracking data {path.name}: {error}"
             ) from error
@@ -380,44 +381,49 @@ class ViconC3DLoader(TimeSeriesSource):
         next_target = 0
         previous: np.ndarray | None = None
 
-        with self._path.open("rb") as handle:
-            reader = _c3d_reader(handle)
-            for frame_number, points, _analog in reader.read_frames():
-                frame_offset = int(frame_number) - self._first_frame
-                if frame_offset < 0:
-                    continue
-                while next_target < self._frame_count and targets[next_target] <= frame_offset:
-                    left = int(np.floor(targets[next_target]))
-                    fraction = float(targets[next_target] - left)
-                    if fraction == 0.0 or previous is None:
-                        positions = np.asarray(points[:, :3], dtype=np.float64)
-                        valid = np.asarray(np.isfinite(positions).all(axis=1), dtype=np.bool_)
-                        if points.shape[1] > 3:
-                            valid &= np.asarray(points[:, 3], dtype=np.float64) >= 0.0
-                    else:
-                        positions = (
-                            np.asarray(previous[:, :3], dtype=np.float64) * (1.0 - fraction)
-                            + np.asarray(points[:, :3], dtype=np.float64) * fraction
-                        )
-                        valid = np.asarray(np.isfinite(positions).all(axis=1), dtype=np.bool_)
-                        if points.shape[1] > 3:
-                            valid &= (previous[:, 3] >= 0.0) & (points[:, 3] >= 0.0)
-                    if self._role == "overlay2d":
-                        sample = self._project(positions, valid)
-                    elif self._role == "pose3d":
-                        sample = np.full((len(self._points), 3), np.nan, dtype=np.float64)
-                        sample[valid] = positions[valid]
-                    else:
-                        sample = np.full((len(self._points), 5), np.nan, dtype=np.float64)
-                        sample[valid, :3] = positions[valid]
-                        sample[:, 3:] = self._project(positions, valid.copy())
-                    buffer.append(sample)
-                    next_target += 1
-                    if len(buffer) == _CHUNK_SIZE:
-                        yield self._make_chunk(buffer, buffer_start, point_channels)
-                        buffer_start += len(buffer)
-                        buffer.clear()
-                previous = np.asarray(points)
+        try:
+            with self._path.open("rb") as handle:
+                reader = _c3d_reader(handle)
+                for frame_number, points, _analog in reader.read_frames():
+                    frame_offset = int(frame_number) - self._first_frame
+                    if frame_offset < 0:
+                        continue
+                    while next_target < self._frame_count and targets[next_target] <= frame_offset:
+                        left = int(np.floor(targets[next_target]))
+                        fraction = float(targets[next_target] - left)
+                        if fraction == 0.0 or previous is None:
+                            positions = np.asarray(points[:, :3], dtype=np.float64)
+                            valid = np.asarray(np.isfinite(positions).all(axis=1), dtype=np.bool_)
+                            if points.shape[1] > 3:
+                                valid &= np.asarray(points[:, 3], dtype=np.float64) >= 0.0
+                        else:
+                            positions = (
+                                np.asarray(previous[:, :3], dtype=np.float64) * (1.0 - fraction)
+                                + np.asarray(points[:, :3], dtype=np.float64) * fraction
+                            )
+                            valid = np.asarray(np.isfinite(positions).all(axis=1), dtype=np.bool_)
+                            if points.shape[1] > 3:
+                                valid &= (previous[:, 3] >= 0.0) & (points[:, 3] >= 0.0)
+                        if self._role == "overlay2d":
+                            sample = self._project(positions, valid)
+                        elif self._role == "pose3d":
+                            sample = np.full((len(self._points), 3), np.nan, dtype=np.float64)
+                            sample[valid] = positions[valid]
+                        else:
+                            sample = np.full((len(self._points), 5), np.nan, dtype=np.float64)
+                            sample[valid, :3] = positions[valid]
+                            sample[:, 3:] = self._project(positions, valid.copy())
+                        buffer.append(sample)
+                        next_target += 1
+                        if len(buffer) == _CHUNK_SIZE:
+                            yield self._make_chunk(buffer, buffer_start, point_channels)
+                            buffer_start += len(buffer)
+                            buffer.clear()
+                    previous = np.asarray(points)
+        except (OSError, ValueError, EOFError, IndexError, KeyError, struct.error) as error:
+            raise SourceOpenError(
+                f"Could not read C3D frames from {self._path.name}: {error}"
+            ) from error
 
         while next_target < self._frame_count:
             buffer.append(np.full((len(self._points), sample_width), np.nan, dtype=np.float64))

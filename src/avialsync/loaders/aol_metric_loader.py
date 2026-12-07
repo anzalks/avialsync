@@ -13,6 +13,7 @@ exports under a `data_root`-style folder are handled here.
 """
 
 import logging
+import math
 import re
 from collections.abc import Iterator
 from pathlib import Path
@@ -158,6 +159,13 @@ class AOLMetricLoader(TimeSeriesSource):
 
     def open(self, path: Path, config: dict[str, Any]) -> None:
         """Load the single `roi_metric_data` array and resolve column names."""
+        raw_fps = config.get("fps")
+        if raw_fps is not None:
+            fps_val = float(raw_fps)
+            if not math.isfinite(fps_val) or fps_val <= 0.0:
+                raise SourceOpenError(
+                    f"Frame rate (fps) must be positive and finite, got {raw_fps!r}."
+                )
         self._path = path
         self._config = config
 
@@ -264,6 +272,8 @@ class AOLMetricLoader(TimeSeriesSource):
             raise MissingColumnError(str(exc), list(self._channel_names)) from exc
 
         fps = float(self._config.get("fps", 30.0))
+        if not math.isfinite(fps) or fps <= 0.0:
+            raise SourceOpenError(f"Frame rate (fps) must be positive and finite, got {fps!r}.")
         start_epoch = float(self._config.get("start_epoch", 0.0))
         n_rows = self._data.shape[0]
 

@@ -111,7 +111,15 @@ def _video_metadata(path: Path) -> tuple[float, int, int, int]:
             stream = container.streams.video[0]
             rate = stream.average_rate or stream.base_rate or stream.guessed_rate
             fps = float(rate) if rate is not None else 0.0
-            return fps, int(stream.frames), int(stream.width), int(stream.height)
+            frames = int(stream.frames or 0)
+            width, height = int(stream.width), int(stream.height)
+            if frames <= 0:
+                frames = sum(
+                    1
+                    for packet in container.demux(stream)
+                    if packet.size > 0 and packet.pts is not None
+                )
+            return fps, frames, width, height
     except (av.FFmpegError, IndexError, OSError, TypeError, ValueError) as error:
         raise SourceOpenError(f"Could not inspect paired video {path.name}: {error}") from error
 

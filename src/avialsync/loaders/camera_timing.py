@@ -62,6 +62,7 @@ class CameraFrameTiming:
     start_epoch: float | None = None
     dropped_frames: int = 0
     unit: str = "s"
+    folder_epoch_probed: bool = False
 
     @property
     def frame_count(self) -> int:

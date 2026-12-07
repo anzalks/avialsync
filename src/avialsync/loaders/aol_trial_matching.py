@@ -22,6 +22,7 @@ class TrialMatch:
 def derive_utc_offset(trials: list[MicroscopeTrial], day: dt.date) -> int | None:
     """Infer a shared 15-minute-zone offset from folder times and UTC STARTTIME."""
     offsets: set[int] = set()
+    reference_delta: float | None = None
     for trial in trials:
         if trial.start_epoch <= 0:
             continue
@@ -31,6 +32,18 @@ def derive_utc_offset(trials: list[MicroscopeTrial], day: dt.date) -> int | None
         except (ValueError, OverflowError):
             continue
         delta = local_clock.timestamp() - trial.start_epoch
+        if reference_delta is None:
+            while delta < -43200.0:
+                delta += 86400.0
+            while delta > 50400.0:
+                delta -= 86400.0
+            reference_delta = delta
+        else:
+            # Wrap trials whose local HH-MM-SS folder crossed midnight relative to *day*.
+            while delta - reference_delta < -43200.0:
+                delta += 86400.0
+            while delta - reference_delta > 43200.0:
+                delta -= 86400.0
         offsets.add(round(delta / 900.0) * 900)
     return next(iter(offsets)) if len(offsets) == 1 else None
 
@@ -80,7 +93,17 @@ def day_directory(saved_root: Path, camera_local_epoch: float) -> Path:
 #: so a whole second is jitter, not evidence of a different start.
 TRIGGER_JITTER_S = 1.0
 
-_STAMP_FORMAT = "%d-%m-%Y;%H:%M:%S.%f"
+_STAMP_FORMATS = ("%d-%m-%Y;%H:%M:%S.%f", "%d-%m-%Y;%H:%M:%S")
+
+
+def parse_aol_stamp(token: str) -> dt.datetime | None:
+    """Parse an AOL camera wall-clock token with or without fractional seconds."""
+    for fmt in _STAMP_FORMATS:
+        try:
+            return dt.datetime.strptime(token, fmt).replace(tzinfo=dt.UTC)
+        except ValueError:
+            continue
+    return None
 
 
 def first_frame_stamp(timing: Path) -> float | None:
@@ -97,9 +120,10 @@ def first_frame_stamp(timing: Path) -> float | None:
                 fields = line.split()
                 if len(fields) < 3 or fields[0].startswith("#"):
                     continue
-                stamp = dt.datetime.strptime(fields[2], _STAMP_FORMAT)
-                return stamp.replace(tzinfo=dt.UTC).timestamp()
-    except (OSError, ValueError):
+                stamp = parse_aol_stamp(fields[2])
+                if stamp is not None:
+                    return stamp.timestamp()
+    except OSError:
         pass
     from avialsync.loaders.camera_timing import read_camera_frame_timing
 

@@ -55,7 +55,10 @@ def _parts(config: dict[str, Any]) -> list[dict[str, Any]]:
 
 def part_stamp(path: Path) -> dict[str, Any]:
     """What changes when a part's file does: in the config, so a cache follows it."""
-    stat = path.stat()
+    try:
+        stat = path.stat()
+    except OSError as error:
+        raise SourceOpenError(f"Cannot inspect joined stream part {path.name}: {error}") from error
     return {"size": stat.st_size, "mtime": stat.st_mtime_ns}
 
 
@@ -214,9 +217,20 @@ class JoinedTimeSeriesSource(TimeSeriesSource):
 
     def open(self, path: Path, config: dict[str, Any]) -> None:
         """Open every part: their headers say which channels the joined stream has."""
+        self.close()
         self._parts = _parts(config)
         self._loader = _loader_class(str(config.get("part_loader", "")))
-        self._readers = [self._open_part(part) for part in self._parts]
+        readers: list[TimeSeriesSource] = []
+        try:
+            for part in self._parts:
+                readers.append(self._open_part(part))
+        except BaseException:
+            for reader in readers:
+                close_fn = getattr(reader, "close", None)
+                if callable(close_fn):
+                    close_fn()
+            raise
+        self._readers = readers
         self._names = _one_spelling([[c.name for c in r.channels()] for r in self._readers])
         known: dict[str, ChannelInfo] = {}
         for reader in self._readers:
@@ -224,6 +238,14 @@ class JoinedTimeSeriesSource(TimeSeriesSource):
                 name = self._names.get(channel.name, channel.name)
                 known.setdefault(name, replace(channel, name=name))
         self._channels = list(known.values())
+
+    def close(self) -> None:
+        """Close all underlying part readers."""
+        for reader in self._readers:
+            close_fn = getattr(reader, "close", None)
+            if callable(close_fn):
+                close_fn()
+        self._readers = []
 
     def _open_part(self, part: dict[str, Any]) -> TimeSeriesSource:
         assert self._loader is not None
@@ -278,15 +300,19 @@ class JoinedTimeSeriesSource(TimeSeriesSource):
             else:
                 start = float(part["start"])
             seen = 0
+            max_frame_span = 0
             for chunk in _chunks(reader, asked):
                 times = next(iter(chunk.values()))[0]
                 seen += len(times)
+                if indexed and fps > 0 and len(times):
+                    max_frame_span = max(max_frame_span, round(float(times[-1]) * fps) + 1)
                 missing = np.full(len(times), np.nan, dtype=np.float64)
                 yield {
                     name: (start + times, chunk[present[name]][1] if name in present else missing)
                     for name in wanted
                 }
-            frames_before += int(config.get("frame_count") or seen)
+            declared_frames = int(config.get("frame_count") or 0)
+            frames_before += max(declared_frames, seen, max_frame_span)
 
 
 def _one_spelling(parts: list[list[str]]) -> dict[str, str]:

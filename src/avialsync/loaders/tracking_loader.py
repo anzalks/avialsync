@@ -1,6 +1,8 @@
 """Tracking Data (DLC/LightningPose) Loader."""
 
+import csv
 import logging
+import math
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -39,6 +41,29 @@ class TrackingLoader(TimeSeriesSource):
     def is_frame_indexed(self) -> bool:
         return True
 
+    @staticmethod
+    def _has_non_numeric_frame_column(path: Path, header_rows: int) -> bool:
+        """Return True when the first non-empty data row has a non-numeric column 0."""
+        try:
+            with path.open(encoding="utf-8", errors="replace", newline="") as handle:
+                reader = csv.reader(handle)
+                for _ in range(header_rows):
+                    if next(reader, None) is None:
+                        return False
+                for row in reader:
+                    if not row or not any(cell.strip() for cell in row):
+                        continue
+                    first = row[0].strip()
+                    if not first:
+                        return False
+                    try:
+                        return not math.isfinite(float(first))
+                    except ValueError:
+                        return True
+        except (OSError, csv.Error):
+            return False
+        return False
+
     @classmethod
     def can_open(cls, path: Path) -> float:
         if path.suffix.lower() != ".csv":
@@ -46,7 +71,10 @@ class TrackingLoader(TimeSeriesSource):
         # Both header shapes -- single-animal (scorer/bodyparts/coords) and
         # multi-animal (with `individuals` between the first two) -- are this
         # loader's, and telling them apart is the header parser's job.
-        return 1.0 if read_pose_header(path) is not None else 0.0
+        header = read_pose_header(path)
+        if header is None or cls._has_non_numeric_frame_column(path, header.rows):
+            return 0.0
+        return 1.0
 
     def open(self, path: Path, config: dict[str, Any]) -> None:
         self._path = path
@@ -58,6 +86,20 @@ class TrackingLoader(TimeSeriesSource):
                 f"{path.name} has no DeepLabCut or LightningPose header block; "
                 "its first rows are not scorer/[individuals/]bodyparts/coords."
             )
+        if self._has_non_numeric_frame_column(path, header.rows):
+            raise SourceOpenError(
+                f"{path.name} stores image paths or labels rather than frame indices in column 0 "
+                "(such as a DeepLabCut CollectedData training label CSV)."
+            )
+        raw_fps = config.get("fps")
+        rate_hz: float | None = None
+        if raw_fps is not None:
+            fps_val = float(raw_fps)
+            if not math.isfinite(fps_val) or fps_val <= 0.0:
+                raise SourceOpenError(
+                    f"Frame rate (fps) must be positive and finite, got {raw_fps!r}."
+                )
+            rate_hz = fps_val
         self._header = header
         # Column zero is the frame index, and in a multi-animal file a point is
         # named for its individual as well as its body part -- see
@@ -80,7 +122,6 @@ class TrackingLoader(TimeSeriesSource):
         suffixes = tuple(f"_{coord}" for coord in wanted) if wanted else None
         derived = tuple(f"_{coord}" for coord in self._pose.derived)
 
-        rate_hz = float(config.get("fps", 0.0)) or None
         self._schema_channels = []
         # Only columns the header actually names: a ragged trailing column has a
         # placeholder name that keeps the reader's column list distinct and is
@@ -123,6 +164,8 @@ class TrackingLoader(TimeSeriesSource):
             )
 
         fps = float(self._config.get("fps", 30.0))
+        if not math.isfinite(fps) or fps <= 0.0:
+            raise SourceOpenError(f"Frame rate (fps) must be positive and finite, got {fps!r}.")
         channel_names = [channel.name for channel in self._schema_channels]
 
         # Read in batches skipping this file's own header rows -- three, or four
@@ -130,7 +173,8 @@ class TrackingLoader(TimeSeriesSource):
         # ``coords`` filter so unused derived columns are never materialised or
         # pyramided.
         header_rows = self._header.rows if self._header is not None else 3
-        reader = (
+        chunk_size = int(self._config.get("batch_size", 50000))
+        reader = iter(
             pl.scan_csv(
                 self._path,
                 skip_rows=header_rows,
@@ -140,15 +184,35 @@ class TrackingLoader(TimeSeriesSource):
                 ignore_errors=True,
             )
             .select(["frame_index", *channel_names])
-            .collect_batches(chunk_size=50000)
+            .collect_batches(chunk_size=chunk_size)
         )
 
         row_offset = 0
-        for batch in reader:
-            t = batch["frame_index"].cast(pl.Float64).to_numpy() / fps
+        pending_time: float | None = None
+        pending_values: dict[str, float] | None = None
+        batch = next(reader, None)
+        while batch is not None:
+            next_batch = next(reader, None)
+            t = batch["frame_index"].cast(pl.Float64, strict=False).to_numpy() / fps
             values = {
-                channel: batch[channel].cast(pl.Float64).to_numpy() for channel in channel_names
+                channel: batch[channel].cast(pl.Float64, strict=False).to_numpy()
+                for channel in channel_names
             }
+            finite_t = np.isfinite(t)
+            if not np.all(finite_t):
+                t = t[finite_t]
+                values = {channel: arr[finite_t] for channel, arr in values.items()}
+
+            if pending_time is not None and pending_values is not None:
+                t = np.concatenate((np.asarray([pending_time], dtype=np.float64), t))
+                carried = pending_values
+                values = {
+                    channel: np.concatenate((np.asarray([carried[channel]], dtype=np.float64), arr))
+                    for channel, arr in values.items()
+                }
+                pending_time = None
+                pending_values = None
+
             # Check monotonicity
             if len(t) > 1:
                 dt = np.diff(t)
@@ -167,6 +231,22 @@ class TrackingLoader(TimeSeriesSource):
                 t = t[mask]
                 values = {channel: value[mask] for channel, value in values.items()}
 
-            if len(t):
+            if next_batch is not None and len(t):
+                pending_time = float(t[-1])
+                pending_values = {channel: float(arr[-1]) for channel, arr in values.items()}
+                if len(t) > 1:
+                    yield {channel: (t[:-1], value[:-1]) for channel, value in values.items()}
+            elif len(t):
                 yield {channel: (t, value) for channel, value in values.items()}
+
             row_offset += len(batch)
+            batch = next_batch
+
+        if pending_time is not None and pending_values is not None:
+            yield {
+                channel: (
+                    np.asarray([pending_time], dtype=np.float64),
+                    np.asarray([val], dtype=np.float64),
+                )
+                for channel, val in pending_values.items()
+            }

@@ -165,8 +165,11 @@ def _raw_series(
     contents: nwb_format.FileContents,
     table: Any,
     extent: tuple[int, int],
+    corners: list[tuple[int, int]] | None = None,
 ) -> SeriesInfo | None:
     """An image series on the segmentation's plane whose frame covers every mask."""
+    if corners is not None and any(top < 0 or left < 0 for top, left in corners):
+        return None
     plane = _link_target(table, "imaging_plane")
     if plane is None:
         return None
@@ -218,7 +221,7 @@ def find_roi_grids(path: Path, contents: nwb_format.FileContents | None = None) 
             except SourceOpenError:
                 continue
             extent = _extent(crops, corners)
-            raw = _raw_series(handle, contents, table, extent)
+            raw = _raw_series(handle, contents, table, extent, corners)
             response = None if raw else _response_series(handle, contents, str(table.name))
             source = raw or response
             if source is None:
@@ -297,7 +300,9 @@ class NWBRoiGridSource(ImagingSource):
                 if is_dataset(table.get("id"))
                 else np.arange(len(self._crops), dtype=np.int64)
             )
-            raw = _raw_series(self._handle, contents, table, _extent(self._crops, self._corners))
+            raw = _raw_series(
+                self._handle, contents, table, _extent(self._crops, self._corners), self._corners
+            )
             if raw is not None:
                 self._mode, self._info = "raw", raw
                 self._columns = np.arange(len(self._crops))
@@ -309,14 +314,26 @@ class NWBRoiGridSource(ImagingSource):
                         f"{table_path} has no image series or ROI response to show."
                     )
                 self._mode, self._info = "response", response
-                region = np.asarray(self._handle[response.path]["rois"][()], dtype=np.int64)
+                region = np.asarray(self._handle[response.path]["rois"][()], dtype=np.int64).ravel()
+                response_cols = len(response.channel_names())
+                if len(region) == 0 or len(region) > response_cols:
+                    raise SourceOpenError(
+                        f"{response.path} ROI region indices ({len(region)}) do not match "
+                        f"its {response_cols} column(s)."
+                    )
+                if any(int(row) < 0 or int(row) >= len(self._crops) for row in region):
+                    raise SourceOpenError(
+                        f"{response.path} references an out-of-range ROI index in {table_path}."
+                    )
                 # Column j of the response is ROI region[j]; tiles follow the
                 # response's column order, so tile j is column j.
-                self._crops = [self._crops[row] for row in region]
-                self._corners = [self._corners[row] for row in region]
+                self._crops = [self._crops[int(row)] for row in region]
+                self._corners = [self._corners[int(row)] for row in region]
                 self._columns = np.arange(len(region))
                 roi_names = [
-                    f"roi{int(table_ids[row])}" if 0 <= row < len(table_ids) else f"roi{int(row)}"
+                    f"roi{int(table_ids[int(row)])}"
+                    if 0 <= int(row) < len(table_ids)
+                    else f"roi{int(row)}"
                     for row in region
                 ]
             times = nwb_read.read_times(self._handle, self._info, 0, self._info.length)

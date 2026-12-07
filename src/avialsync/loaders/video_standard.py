@@ -349,9 +349,8 @@ class VideoStandardLoader(VideoSource):
 
             try:
                 stream = container.streams.video[0]
-            except IndexError:
-                self._codec = "unknown"
-                return
+            except IndexError as error:
+                raise SourceOpenError(f"No video stream found in {path}") from error
 
             codec_context = stream.codec_context
             self._codec = codec_context.name or "unknown"

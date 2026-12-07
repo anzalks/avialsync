@@ -54,7 +54,12 @@ from typing import Any
 
 import numpy as np
 
-from avialsync.core.errors import MissingColumnError, NonMonotonicTimeError, SourceOpenError
+from avialsync.core.errors import (
+    FileUnreadableError,
+    MissingColumnError,
+    NonMonotonicTimeError,
+    SourceOpenError,
+)
 from avialsync.core.source import ChannelInfo, TimeSeriesSource
 
 logger = logging.getLogger(__name__)
@@ -123,8 +128,11 @@ class AOLEncoderLoader(TimeSeriesSource):
         self._clock_read = False
 
         # Validate first line
-        with open(path, encoding="utf-8") as f:
-            line = f.readline().strip()
+        try:
+            with open(path, encoding="utf-8") as f:
+                line = f.readline().strip()
+        except (OSError, UnicodeError) as exc:
+            raise FileUnreadableError(f"Could not read encoder log {path}: {exc}") from exc
 
         parts = line.split()
         if len(parts) < 4:
@@ -227,7 +235,11 @@ class AOLEncoderLoader(TimeSeriesSource):
         clock = _MidnightUnwrapper()
         turns = _TurnUnwrapper() if ch == ANGLE_CHANNEL else None
 
-        with open(path, encoding="utf-8") as f:
+        try:
+            f_ctx = open(path, encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            raise FileUnreadableError(f"Could not read encoder log {path}: {exc}") from exc
+        with f_ctx as f:
             for line_no, line in enumerate(f, start=1):
                 line = line.strip()
                 if not line:
@@ -350,7 +362,11 @@ class _CounterClock:
         walls: list[float] = []
         counters: list[float] = []
         clock = _MidnightUnwrapper()
-        with open(path, encoding="utf-8") as f:
+        try:
+            f_ctx = open(path, encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            raise FileUnreadableError(f"Could not read encoder log {path}: {exc}") from exc
+        with f_ctx as f:
             for line_no, line in enumerate(f, start=1):
                 parts = line.split()
                 if len(parts) < 4:

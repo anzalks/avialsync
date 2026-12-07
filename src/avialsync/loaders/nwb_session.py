@@ -121,7 +121,7 @@ class NWBSessionSource(SessionSource):
         there is no clock to name them on.
         """
         table = next((t for t in contents.interval_tables if t.path == "/intervals/trials"), None)
-        if table is None or not epoch:
+        if table is None or epoch is None:
             return []
         try:
             with nwb_format.open_file(path) as handle:

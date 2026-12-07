@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -265,6 +266,13 @@ class AOLEksLoader(TimeSeriesSource):
 
     def open(self, path: Path, config: dict[str, Any]) -> None:
         """Read headers and identify x/y/z and optional prop kinematic channels."""
+        raw_fps = config.get("fps")
+        if raw_fps is not None:
+            fps_val = float(raw_fps)
+            if not math.isfinite(fps_val) or fps_val <= 0.0:
+                raise SourceOpenError(
+                    f"Frame rate (fps) must be positive and finite, got {raw_fps!r}."
+                )
         self._path = path
         self._config = config
         all_cols = _read_header_cols(path)
@@ -373,6 +381,8 @@ class AOLEksLoader(TimeSeriesSource):
         use_time_s: bool,
     ) -> Iterator[dict[str, tuple[np.ndarray, np.ndarray]]]:
         fps = float(self._config.get("fps", 30.0))
+        if not math.isfinite(fps) or fps <= 0.0:
+            raise SourceOpenError(f"Frame rate (fps) must be positive and finite, got {fps!r}.")
         start_epoch = float(self._config.get("start_epoch", 0.0))
         row_offset = 0
         pending_time: float | None = None

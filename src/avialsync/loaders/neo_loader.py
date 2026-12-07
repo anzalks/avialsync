@@ -161,6 +161,39 @@ def _fit_length(batch: np.ndarray, expected: int) -> np.ndarray:
     return padded
 
 
+def _rate_hz(quantity: Any) -> float:
+    """Convert a neo ``sampling_rate`` quantity to Hz regardless of its unit (e.g. kHz)."""
+    rescale = getattr(quantity, "rescale", None)
+    if callable(rescale):
+        return float(rescale("Hz").magnitude)
+    return float(getattr(quantity, "magnitude", quantity))
+
+
+def _seconds(quantity: Any) -> float:
+    """Convert a neo scalar time quantity to seconds regardless of its unit (e.g. ms)."""
+    rescale = getattr(quantity, "rescale", None)
+    if callable(rescale):
+        return float(rescale("s").magnitude)
+    return float(getattr(quantity, "magnitude", quantity))
+
+
+def _seconds_array(quantity: Any) -> np.ndarray:
+    """Convert a neo vector time quantity to float64 seconds regardless of its unit."""
+    rescale = getattr(quantity, "rescale", None)
+    if callable(rescale):
+        return np.asarray(rescale("s").magnitude, dtype=np.float64)
+    return np.asarray(getattr(quantity, "magnitude", quantity), dtype=np.float64)
+
+
+def _close_neo_io(io_obj: Any) -> None:
+    close = getattr(io_obj, "close", None)
+    if callable(close):
+        try:
+            close()
+        except (OSError, RuntimeError, ValueError, AttributeError) as exc:
+            logger.debug("Ignoring neo raw-IO close failure: %s", exc)
+
+
 class NeoLoader(TimeSeriesSource):
     """Loads electrophysiology data using the neo library."""
 
@@ -288,11 +321,15 @@ class NeoLoader(TimeSeriesSource):
         if path.suffix.lower() not in SUPPORTED_EXTENSIONS:
             return 0.0
 
+        io_obj = None
         try:
-            if neo.io.get_io(str(path)) is not None:
+            io_obj = neo.io.get_io(str(path))
+            if io_obj is not None:
                 return 1.0
         except Exception:  # noqa: BLE001 - neo raises broadly when it declines a file
             logger.debug("Neo rejected candidate %s", path, exc_info=True)
+        finally:
+            _close_neo_io(io_obj)
 
         return 0.0
 
@@ -311,6 +348,7 @@ class NeoLoader(TimeSeriesSource):
                 its channels share a clock, which enables the bulk read path.
             ``events``: when true, import TTL event channels instead of signals.
         """
+        self.close()
         self._path = path
         self._config = config
 
@@ -323,13 +361,16 @@ class NeoLoader(TimeSeriesSource):
         # the real cause; nothing downstream will see it again.
         probe_error: Exception | None = None
         if not configured_root:
+            probe_io = None
             try:
-                neo.io.get_io(str(resolved_path))
+                probe_io = neo.io.get_io(str(resolved_path))
             except Exception as error:  # noqa: BLE001 - probing whether neo accepts the path as given
                 probe_error = error
                 root = self._find_dataset_root(path)
                 if root:
                     resolved_path = root
+            finally:
+                _close_neo_io(probe_io)
 
         # An Open Ephys recording is checked before neo sees it: neo validates
         # every event stream while parsing the whole recording's header, so one
@@ -354,8 +395,10 @@ class NeoLoader(TimeSeriesSource):
                 self._block = self._io.read_block()
                 self._lazy = False
         except SourceOpenError:
+            self.close()
             raise
         except Exception as error:  # noqa: BLE001 - neo raises anything its readers raise
+            self.close()
             raise SourceOpenError(self._open_failure(resolved_path, error, probe_error)) from error
 
         self._schema_channels = []
@@ -370,10 +413,17 @@ class NeoLoader(TimeSeriesSource):
             self._build_signal_schema(config.get("stream_id"))
 
         if not self._schema_channels:
+            self.close()
             raise SourceOpenError(
                 f"Neo found no importable channels in {path}"
                 + (f" for stream {config['stream_id']!r}." if "stream_id" in config else ".")
             )
+
+    def close(self) -> None:
+        """Close any underlying Neo IO handle."""
+        _close_neo_io(self._io)
+        self._io = None
+        self._block = None
 
     @staticmethod
     def _open_failure(path: Path, error: Exception, probe_error: Exception | None) -> str:
@@ -416,8 +466,8 @@ class NeoLoader(TimeSeriesSource):
                     stream_id
                 ):
                     continue
-                rate = float(asig.sampling_rate.magnitude)
-                start = float(asig.t_start.magnitude)
+                rate = _rate_hz(asig.sampling_rate)
+                start = _seconds(asig.t_start)
                 length = int(asig.shape[0])
                 clocks.add((seg_idx, start, rate, length))
 
@@ -544,7 +594,7 @@ class NeoLoader(TimeSeriesSource):
         assert self._block is not None
         event = self._block.segments[seg_idx].events[ev_idx]
         loaded = event.load() if hasattr(event, "load") else event
-        times = np.asarray(loaded.times.magnitude, dtype=np.float64)
+        times = _seconds_array(loaded.times)
         return times, None, getattr(loaded, "labels", None)
 
     def _rescale_durations(self, raw_durations: Any) -> np.ndarray | None:
@@ -719,8 +769,8 @@ class NeoLoader(TimeSeriesSource):
         seg_idx, asig_idx, col = self._channel_map[ch]
         asig = self._signal(seg_idx, asig_idx)
         length = int(asig.shape[0])
-        rate = float(asig.sampling_rate.magnitude)
-        t_start = float(asig.t_start.magnitude)
+        rate = _rate_hz(asig.sampling_rate)
+        t_start = _seconds(asig.t_start)
 
         for start in range(0, length, _CHUNK_SAMPLES):
             stop = min(start + _CHUNK_SAMPLES, length)
@@ -744,12 +794,23 @@ class NeoLoader(TimeSeriesSource):
             selected = np.asarray([str(value) == label for value in labels], dtype=bool)
             times = times[selected]
             durations = None if durations is None else durations[selected]
+        finite = np.isfinite(times)
+        times = times[finite]
+        durations = None if durations is None else np.asarray(durations, dtype=np.float64)[finite]
         if len(times) == 0:  # pragma: no cover - empty channels are filtered at open()
             return
 
         order = np.argsort(times, kind="stable")
         rise = times[order]
-        widths = self._pulse_widths(rise, None if durations is None else durations[order])
+        ordered_durations = None if durations is None else durations[order]
+        if len(rise) > 1 and bool(np.any(np.diff(rise) == 0)):
+            unique_rise, starts = np.unique(rise, return_index=True)
+            if ordered_durations is not None:
+                tick = self._acquisition_tick()
+                clean_dur = np.where(np.isfinite(ordered_durations), ordered_durations, tick)
+                ordered_durations = np.maximum.reduceat(clean_dur, starts)
+            rise = unique_rise
+        widths = self._pulse_widths(rise, ordered_durations)
         fall = rise + widths
 
         samples = np.empty(2 * len(rise), dtype=np.float64)
@@ -791,9 +852,9 @@ class NeoLoader(TimeSeriesSource):
         """Return one sample period of the fastest stream, as a minimum pulse width."""
         assert self._block is not None
         rates = [
-            float(asig.sampling_rate.magnitude)
+            _rate_hz(asig.sampling_rate)
             for segment in self._block.segments
             for asig in segment.analogsignals
-            if float(asig.sampling_rate.magnitude) > 0
+            if _rate_hz(asig.sampling_rate) > 0
         ]
         return 1.0 / max(rates) if rates else 1e-6

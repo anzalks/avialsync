@@ -53,12 +53,26 @@ def roi_file_parts(path: Path) -> tuple[int, int, int] | None:
     return roi, repeat, timepoints
 
 
+def _safe_is_dir(path: Path) -> bool:
+    try:
+        return path.is_dir()
+    except OSError:
+        return False
+
+
+def _safe_is_file(path: Path) -> bool:
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
 def _roi_files(path: Path) -> list[tuple[int, int, int, Path]]:
     found: list[tuple[int, int, int, Path]] = []
     try:
         for child in path.iterdir():
             parts = roi_file_parts(child)
-            if parts is not None and child.is_file():
+            if parts is not None and _safe_is_file(child):
                 found.append((*parts, child))
     except OSError:
         return []
@@ -67,7 +81,7 @@ def _roi_files(path: Path) -> list[tuple[int, int, int, Path]]:
 
 def is_microscope_trial(path: Path) -> bool:
     """Cheaply identify a trial by its files, then its HDF5 signature."""
-    if not path.is_dir() or not (path / "params.mat").is_file() or not _roi_files(path):
+    if not _safe_is_dir(path) or not _safe_is_file(path / "params.mat") or not _roi_files(path):
         return False
     try:
         with h5py.File(path / "params.mat", "r") as handle:
@@ -141,7 +155,7 @@ def _checked_files(
         if shape is None:
             warnings.append(f"Ignored {source.name}: it has no volume dataset.")
             continue
-        if len(shape) != 4 or shape[1] != declared_t:
+        if len(shape) != 4 or any(size <= 0 for size in shape) or shape[1] != declared_t:
             warnings.append(
                 f"Ignored {source.name}: its volume axes or declared timepoints differ."
             )
@@ -191,7 +205,12 @@ def read_trial(path: Path, *, verify: bool = True) -> MicroscopeTrial:
     rate_origin = "uniform over the recorded trial duration"
     if duration is None or duration <= 0:
         log_rate = logged_rate(folder)
-        if line_time is not None and len(line_time) > 1:
+        if (
+            line_time is not None
+            and len(line_time) > 1
+            and bool(np.all(np.isfinite(line_time)))
+            and float(line_time[-1] - line_time[0]) > 0
+        ):
             duration = float((line_time[-1] - line_time[0]) * _LINE_TICK_S)
             rate_origin = "uniform over the line clock's span"
         elif log_rate is not None:
@@ -206,16 +225,26 @@ def read_trial(path: Path, *, verify: bool = True) -> MicroscopeTrial:
     roi_count = len({entry[0] for entry in files})
     expected = timepoints * roi_count * lines
     timing_ok = line_time is not None and len(line_time) == expected and len(repeats) <= 1
+    roi_frame_times: np.ndarray | None = None
+    frame_times: np.ndarray | None = None
+    timing_source = rate_origin
     if timing_ok:
         assert line_time is not None
         tick, tick_origin = _line_tick(line_time, duration if duration_recorded else None)
         rows = line_time.reshape(timepoints, roi_count, lines) * tick
-        roi_frame_times = rows.mean(axis=2)
-        frame_times = rows.mean(axis=(1, 2))
-        # One mosaic frame carries one time; its tiles were scanned this far either side.
-        skew_ms = 1000.0 * float(np.max(np.ptp(roi_frame_times, axis=1))) / 2.0
-        timing_source = f"line clock{tick_origin}, frame midpoint (tiles ±{skew_ms:.0f} ms)"
-    else:
+        candidate_roi_times = rows.mean(axis=2)
+        candidate_frame_times = rows.mean(axis=(1, 2))
+        if (
+            bool(np.all(np.isfinite(candidate_roi_times)))
+            and bool(np.all(np.isfinite(candidate_frame_times)))
+            and (len(candidate_frame_times) < 2 or bool(np.all(np.diff(candidate_frame_times) > 0)))
+        ):
+            roi_frame_times = candidate_roi_times
+            frame_times = candidate_frame_times
+            # One mosaic frame carries one time; its tiles were scanned this far either side.
+            skew_ms = 1000.0 * float(np.max(np.ptp(roi_frame_times, axis=1))) / 2.0
+            timing_source = f"line clock{tick_origin}, frame midpoint (tiles ±{skew_ms:.0f} ms)"
+    if frame_times is None:
         frame_times = np.arange(timepoints, dtype=np.float64) * duration / timepoints
         roi_frame_times = None
         timing_source = rate_origin
@@ -249,7 +278,10 @@ def read_trial(path: Path, *, verify: bool = True) -> MicroscopeTrial:
 
 def analysis_file(folder: Path) -> Path | None:
     """The trial's lab mosaic analysis, when it has one."""
-    files = sorted((folder / "roi_activity").glob("hybrid_mosaic_*_activity.mat"))
+    try:
+        files = sorted((folder / "roi_activity").glob("hybrid_mosaic_*_activity.mat"))
+    except OSError:
+        return None
     return files[0] if files else None
 
 

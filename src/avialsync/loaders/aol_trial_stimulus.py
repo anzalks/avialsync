@@ -18,6 +18,7 @@ two enabled, disagreeing settings is reported and given none.
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -75,12 +76,18 @@ def read_stimulus(folder: Path) -> StimulusSchedule | None:
                     continue
                 if _scalar(group, "EnableInFuncProtocol") <= 0:
                     continue
+                delay = _scalar(group, "Delay")
+                width = _scalar(group, "PulseWidth")
+                count_raw = _scalar(group, "N_Stims")
+                period = _scalar(group, "Period")
+                if not all(math.isfinite(val) for val in (delay, width, count_raw, period)):
+                    continue
                 schedules.add(
                     StimulusSchedule(
-                        delay=_scalar(group, "Delay"),
-                        width=_scalar(group, "PulseWidth"),
-                        count=int(_scalar(group, "N_Stims")),
-                        period=_scalar(group, "Period"),
+                        delay=delay,
+                        width=width,
+                        count=int(count_raw),
+                        period=period,
                     )
                 )
     except (OSError, KeyError, ValueError):

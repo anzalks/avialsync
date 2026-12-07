@@ -44,7 +44,7 @@ def in_place_series(
     group = handle[info.path]
     data = group.get("data")
     located = _mappable(data, path)
-    if located is None or data.ndim not in (1, 2):
+    if located is None or data.ndim not in (1, 2) or data.shape[0] != info.length:
         return None
     if data.ndim == 2 and data.shape[1] != len(names) or data.ndim == 1 and len(names) != 1:
         return None
@@ -114,11 +114,15 @@ def _times(path: Path, group: Any, info: SeriesInfo) -> Any:
 
 
 def _increasing(times: np.ndarray) -> bool:
-    """Whether *times* strictly increase; the copy path sorts them otherwise."""
+    """Whether *times* are all finite and strictly increase; the copy path sorts them otherwise."""
     previous = -np.inf
     for start in range(0, len(times), _CHECK_CHUNK):
         block = np.asarray(times[start : start + _CHECK_CHUNK])
-        if block[0] <= previous or (len(block) > 1 and not bool(np.all(np.diff(block) > 0))):
+        if (
+            not bool(np.all(np.isfinite(block)))
+            or block[0] <= previous
+            or (len(block) > 1 and not bool(np.all(np.diff(block) > 0)))
+        ):
             return False
         previous = float(block[-1])
     return True

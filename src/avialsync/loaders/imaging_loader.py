@@ -196,7 +196,7 @@ def _scanimage_layout(handle: tifffile.TiffFile, pages: int) -> tuple[str, tuple
     if not data:
         data = tifffile.matlabstr2py(handle.pages.first.software) or {}
     saved = data.get("SI.hChannels.channelSave", 1)
-    channels = len(np.ravel(saved)) if not isinstance(saved, int | float) else 1
+    channels = max(1, len(np.ravel(saved))) if not isinstance(saved, int | float) else 1
     volumes = bool(data.get("SI.hFastZ.enable", False))
     slices = int(
         data.get("SI.hStackManager.actualNumSlices", data.get("SI.hStackManager.numSlices", 1))
@@ -218,6 +218,8 @@ class HDF5ImagingLoader(ImagingSource):
         self._dataset: h5py.Dataset | None = None
         self._selection: list[Any] = []
         self._axes = ""
+        self._frame_count = 0
+        self._channel_count = 1
 
     @classmethod
     def display_name(cls) -> str:
@@ -249,6 +251,7 @@ class HDF5ImagingLoader(ImagingSource):
                 attrs["frame_times"] = table
             times, origin = _times(count, config, attrs)
             self._dataset, self._selection, self._axes = dataset, selection, axes
+            self._frame_count, self._channel_count = count, channels
             return ImagingMetadata(
                 count,
                 height,
@@ -269,6 +272,9 @@ class HDF5ImagingLoader(ImagingSource):
         except (OSError, KeyError, TypeError, ValueError) as error:
             self.close()
             raise SourceOpenError(f"Could not read HDF5 imaging stack: {error}") from error
+        except BaseException:
+            self.close()
+            raise
 
     @staticmethod
     def _dataset_for(handle: h5py.File, config: dict[str, Any]) -> tuple[h5py.Dataset, str]:
@@ -320,13 +326,18 @@ class HDF5ImagingLoader(ImagingSource):
         dataset = self._dataset
         if dataset is None:
             raise SourceOpenError("HDF5 imaging source is closed.")
+        if not 0 <= index < self._frame_count:
+            raise SourceOpenError(f"HDF5 imaging frame {index} is out of range.")
+        if not 0 <= channel < self._channel_count:
+            raise SourceOpenError(f"HDF5 imaging stack has no channel {channel}.")
         selection = list(self._selection)
         selection[self._axes.index("T")] = index
         if "C" in self._axes:
             selection[self._axes.index("C")] = channel
-        elif channel != 0:
-            raise SourceOpenError(f"HDF5 imaging stack has no channel {channel}.")
-        plane = np.asarray(dataset[tuple(selection)])
+        try:
+            plane = np.asarray(dataset[tuple(selection)])
+        except (OSError, RuntimeError, ValueError, KeyError) as error:
+            raise SourceOpenError(f"Could not read HDF5 imaging frame {index}: {error}") from error
         if [axis for axis in self._axes if axis in "YX"] == ["X", "Y"]:
             plane = plane.T
         if plane.ndim != 2:
@@ -339,6 +350,8 @@ class HDF5ImagingLoader(ImagingSource):
             self._file.close()
         self._file = None
         self._dataset = None
+        self._frame_count = 0
+        self._channel_count = 1
 
 
 class TIFFImagingLoader(ImagingSource):
@@ -420,6 +433,9 @@ class TIFFImagingLoader(ImagingSource):
         except (OSError, IndexError, ValueError, tifffile.TiffFileError) as error:
             self.close()
             raise SourceOpenError(f"Could not read TIFF imaging stack: {error}") from error
+        except BaseException:
+            self.close()
+            raise
 
     @staticmethod
     def _series_for(handle: tifffile.TiffFile, config: dict[str, Any]) -> Any:
@@ -443,7 +459,10 @@ class TIFFImagingLoader(ImagingSource):
     @staticmethod
     def _ome_timing(ome: str, axes: str, depth: int, count: int) -> dict[str, Any]:
         """Return per-plane times, or a constant increment, from OME-XML."""
-        root = ET.fromstring(ome)
+        try:
+            root = ET.fromstring(ome)
+        except ET.ParseError:
+            return {}
         pixels = next((node for node in root.iter() if node.tag.endswith("Pixels")), None)
         timing: dict[str, Any] = {}
         plane_times = _ome_plane_times(pixels, axes, depth, count)

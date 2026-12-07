@@ -107,13 +107,25 @@ def find_aol_partner(camera_local_epoch: float) -> PartnerSearch:
     if not roots:
         return PartnerSearch(None, "Set the AOL microscope saved-data folder in Preferences.")
     day = day_directory(roots[0], camera_local_epoch)
-    if not day.is_dir():
+    try:
+        day_exists = day.is_dir()
+    except OSError:
+        day_exists = False
+    if not day_exists:
         return PartnerSearch(None, f"No microscope folder exists for {day}.")
     trials = []
-    for experiment in sorted(day.glob("experiment_*")):
-        if not experiment.is_dir():
+    try:
+        experiments = sorted(day.glob("experiment_*"))
+    except OSError:
+        experiments = []
+    for experiment in experiments:
+        try:
+            if not experiment.is_dir():
+                continue
+            folders = sorted(experiment.iterdir())
+        except OSError:
             continue
-        for folder in sorted(experiment.iterdir()):
+        for folder in folders:
             if is_microscope_trial(folder):
                 trials.append(read_trial(folder, verify=False))
     if not trials:

@@ -1,6 +1,8 @@
 """CSV Time Series Loader."""
 
 import datetime
+import logging
+import os
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -16,6 +18,8 @@ from avialsync.core.errors import (
     SourceOpenError,
 )
 from avialsync.core.source import ChannelInfo, TimeSeriesSource
+
+logger = logging.getLogger(__name__)
 
 #: A sample must contain at least this many rows before a rate is claimed.
 _RATE_SAMPLE_MINIMUM = 8
@@ -219,16 +223,50 @@ class CSVLoader(TimeSeriesSource):
         # declared return type is the value actually handed to schema_overrides.
         return pl.Float64() if category == "numeric" else pl.Utf8()
 
-    def _timezone_name(self) -> str:
-        """Resolve the wizard's explicit timezone to an IANA-compatible name."""
+    def _resolve_tzinfo(self) -> datetime.tzinfo:
+        """Resolve the configured timezone to a ``tzinfo`` object (IANA or fixed offset)."""
         configured = str(self._config.get("timezone", "UTC"))
         if configured != "local":
-            return configured
+            try:
+                return ZoneInfo(configured)
+            except ZoneInfoNotFoundError as error:
+                raise SourceOpenError(
+                    "The selected timezone is unavailable on this system."
+                ) from error
         local_zone = datetime.datetime.now().astimezone().tzinfo
-        name = getattr(local_zone, "key", None) or (local_zone.tzname(None) if local_zone else None)
-        if not name:
+        key = getattr(local_zone, "key", None)
+        if isinstance(key, str) and key:
+            try:
+                return ZoneInfo(key)
+            except ZoneInfoNotFoundError:
+                pass
+        localtime = Path("/etc/localtime")
+        try:
+            if localtime.is_symlink():
+                target = os.readlink(localtime)
+                if "zoneinfo/" in target:
+                    iana = target.split("zoneinfo/", 1)[1].strip("/")
+                    return ZoneInfo(iana)
+        except (OSError, ZoneInfoNotFoundError):
+            pass
+        if local_zone is not None:
+            return local_zone
+        raise SourceOpenError("Could not resolve the selected local timezone.")
+
+    def _timezone_name(self) -> str:
+        """Resolve the wizard's explicit timezone to a Polars-compatible IANA or ``±HH:MM`` name."""
+        zone = self._resolve_tzinfo()
+        if isinstance(zone, ZoneInfo):
+            return zone.key
+        offset = zone.utcoffset(datetime.datetime.now())
+        if offset is None:
             raise SourceOpenError("Could not resolve the selected local timezone.")
-        return name
+        total_seconds = int(offset.total_seconds())
+        sign = "+" if total_seconds >= 0 else "-"
+        abs_seconds = abs(total_seconds)
+        hours = abs_seconds // 3600
+        minutes = (abs_seconds % 3600) // 60
+        return f"{sign}{hours:02d}:{minutes:02d}"
 
     def _normalize_time(self, t_series: pl.Series) -> np.ndarray:
         time_format = self._config.get("time_format", "numeric")
@@ -269,20 +307,18 @@ class CSVLoader(TimeSeriesSource):
             if time_format not in ("time_of_day", ""):
                 strp_fmt = time_format
 
-            if strp_fmt:
-                time_series = t_series.str.to_time(format=strp_fmt)
-            else:
-                time_series = t_series.str.to_time()
+            try:
+                if strp_fmt:
+                    time_series = t_series.str.to_time(format=strp_fmt)
+                else:
+                    time_series = t_series.str.to_time()
+            except Exception as error:
+                raise SourceOpenError(f"Could not parse time-of-day timestamps: {error}") from error
 
             ns_since_midnight = time_series.cast(pl.Int64).cast(pl.Float64).to_numpy()
             sec_since_midnight = ns_since_midnight / 1e9
 
-            try:
-                zone = ZoneInfo(self._timezone_name())
-            except ZoneInfoNotFoundError as error:
-                raise SourceOpenError(
-                    "The selected timezone is unavailable on this system."
-                ) from error
+            zone = self._resolve_tzinfo()
             anchor_epoch = datetime.datetime(
                 anchor_date.year,
                 anchor_date.month,
@@ -291,17 +327,23 @@ class CSVLoader(TimeSeriesSource):
             ).timestamp()
             t_arr = sec_since_midnight + anchor_epoch
 
-            if len(t_arr) > 1:
-                dt = np.diff(t_arr)
+            finite = np.isfinite(t_arr)
+            if np.count_nonzero(finite) > 1:
+                fin_idx = np.flatnonzero(finite)
+                dt = np.diff(t_arr[fin_idx])
                 rollovers = (dt < -43200).astype(int)
-                days_added = np.concatenate([[0], np.cumsum(rollovers)])
-                t_arr += days_added * 86400.0
+                days_at_fin = np.concatenate([[0], np.cumsum(rollovers)])
+                days_all = np.zeros(len(t_arr), dtype=np.float64)
+                for pos, idx in enumerate(fin_idx):
+                    next_idx = fin_idx[pos + 1] if pos + 1 < len(fin_idx) else len(t_arr)
+                    days_all[idx:next_idx] = days_at_fin[pos]
+                t_arr = t_arr + days_all * 86400.0
 
             return t_arr
 
         else:
             # numeric / epoch
-            t_arr = t_series.cast(pl.Float64).to_numpy()
+            t_arr = t_series.cast(pl.Float64, strict=False).to_numpy()
             unit = self._epoch_unit_from_format(time_format)
             if unit == "ms":
                 t_arr = t_arr / 1e3
@@ -331,61 +373,94 @@ class CSVLoader(TimeSeriesSource):
 
         channel_names = [channel.name for channel in self._schema_channels]
         default_batch = max(1_000, min(50_000, 8_000_000 // max(1, len(channel_names))))
-        reader = pl.scan_csv(
-            self._path,
-            separator=separator,
-            has_header=has_headers,
-            schema_overrides={time_col: self._timestamp_dtype()},
-            decimal_comma=euro_decimal or (separator == ";"),
-        ).collect_batches(chunk_size=int(self._config.get("batch_size", default_batch)))
+        category = self._classify_format(self._config.get("time_format", "numeric"))
+        try:
+            reader = pl.scan_csv(
+                self._path,
+                separator=separator,
+                has_header=has_headers,
+                schema_overrides={time_col: self._timestamp_dtype()},
+                decimal_comma=euro_decimal or (separator == ";"),
+            ).collect_batches(chunk_size=int(self._config.get("batch_size", default_batch)))
+        except Exception as error:
+            raise FileUnreadableError(f"Failed to read CSV {self._path}: {error}") from error
 
         row_offset = 0
+        tod_offset = 0.0
         pending_time: float | None = None
         pending_values: dict[str, float] | None = None
-        for batch in reader:
-            t = self._normalize_time(batch[time_col])
-            values = {name: batch[name].cast(pl.Float64).to_numpy() for name in channel_names}
-            if sentinel is not None:
-                # A new array, not an assignment: polars hands back a read-only
-                # view of any column without nulls, and writing into it failed
-                # the whole import -- with the wizard's default sentinel, every
-                # import of a gap-free file.
+        try:
+            for batch in reader:
+                t = self._normalize_time(batch[time_col])
                 values = {
-                    name: np.where(value_array == sentinel, np.nan, value_array)
-                    for name, value_array in values.items()
+                    name: batch[name].cast(pl.Float64, strict=False).to_numpy()
+                    for name in channel_names
                 }
-
-            if pending_time is not None and pending_values is not None:
-                t = np.concatenate((np.asarray([pending_time], dtype=np.float64), t))
-                carried = pending_values
-                values = {
-                    name: np.concatenate(
-                        (np.asarray([carried[name]], dtype=np.float64), value_array)
+                finite_t = np.isfinite(t)
+                if not np.all(finite_t):
+                    dropped = int(np.count_nonzero(~finite_t))
+                    logger.warning(
+                        "Skipping %d CSV row(s) with missing or non-finite timestamps in %s",
+                        dropped,
+                        self._path.name,
                     )
-                    for name, value_array in values.items()
-                }
+                    t = t[finite_t]
+                    values = {name: arr[finite_t] for name, arr in values.items()}
+                if len(t) == 0:
+                    row_offset += len(batch)
+                    continue
+                if category == "time_of_day":
+                    t = t + tod_offset
+                    while pending_time is not None and t[0] < pending_time - 43200.0:
+                        tod_offset += 86400.0
+                        t = t + 86400.0
+                if sentinel is not None:
+                    # A new array, not an assignment: polars hands back a read-only
+                    # view of any column without nulls, and writing into it failed
+                    # the whole import -- with the wizard's default sentinel, every
+                    # import of a gap-free file.
+                    values = {
+                        name: np.where(value_array == sentinel, np.nan, value_array)
+                        for name, value_array in values.items()
+                    }
 
-            if len(t) > 1:
-                dt = np.diff(t)
-                if np.any(dt < 0):
-                    index = int(np.flatnonzero(dt < 0)[0])
-                    raise NonMonotonicTimeError(
-                        f"Non-monotonic time detected at row {row_offset + index + 1}",
-                        row=row_offset + index + 1,
-                    )
-                keep = np.ones(len(t), dtype=bool)
-                keep[:-1] = dt > 0
-                t = t[keep]
-                values = {name: value_array[keep] for name, value_array in values.items()}
+                if pending_time is not None and pending_values is not None:
+                    t = np.concatenate((np.asarray([pending_time], dtype=np.float64), t))
+                    carried = pending_values
+                    values = {
+                        name: np.concatenate(
+                            (np.asarray([carried[name]], dtype=np.float64), value_array)
+                        )
+                        for name, value_array in values.items()
+                    }
 
-            if len(t):
-                pending_time = float(t[-1])
-                pending_values = {
-                    name: float(value_array[-1]) for name, value_array in values.items()
-                }
                 if len(t) > 1:
-                    yield {name: (t[:-1], value_array[:-1]) for name, value_array in values.items()}
-            row_offset += len(batch)
+                    dt = np.diff(t)
+                    if np.any(dt < 0):
+                        index = int(np.flatnonzero(dt < 0)[0])
+                        raise NonMonotonicTimeError(
+                            f"Non-monotonic time detected at row {row_offset + index + 1}",
+                            row=row_offset + index + 1,
+                        )
+                    keep = np.ones(len(t), dtype=bool)
+                    keep[:-1] = dt > 0
+                    t = t[keep]
+                    values = {name: value_array[keep] for name, value_array in values.items()}
+
+                if len(t):
+                    pending_time = float(t[-1])
+                    pending_values = {
+                        name: float(value_array[-1]) for name, value_array in values.items()
+                    }
+                    if len(t) > 1:
+                        yield {
+                            name: (t[:-1], value_array[:-1]) for name, value_array in values.items()
+                        }
+                row_offset += len(batch)
+        except (SourceOpenError, NonMonotonicTimeError, MissingColumnError, FileUnreadableError):
+            raise
+        except Exception as error:
+            raise FileUnreadableError(f"Failed to read CSV {self._path}: {error}") from error
 
         if pending_time is not None and pending_values is not None:
             yield {

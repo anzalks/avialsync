@@ -32,6 +32,13 @@ from avialsync.loaders.aol_trial_matching import CameraRecording
 _CAMERA_EXTRAS = frozenset({"camera_module_timing_report.mat"})
 
 
+def _safe_is_dir(path: Path) -> bool:
+    try:
+        return path.is_dir()
+    except OSError:
+        return False
+
+
 def _places(experiment: Path, roots: Sequence[Path]) -> list[Path]:
     """Where a camera experiment's microscope experiment may be.
 
@@ -42,7 +49,7 @@ def _places(experiment: Path, roots: Sequence[Path]) -> list[Path]:
     base = date.parent.parent
     places = [base / date.name / experiment.name]
     try:
-        siblings = sorted(child for child in base.iterdir() if child.is_dir())
+        siblings = sorted(child for child in base.iterdir() if _safe_is_dir(child))
     except OSError:
         siblings = []
     places += [sibling / date.name / experiment.name for sibling in siblings]

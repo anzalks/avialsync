@@ -13,6 +13,7 @@ standard video loader.
 import datetime
 import logging
 import math
+import os
 import statistics
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -46,6 +47,7 @@ from avialsync.loaders.aol_pairing import (
     configure_aol,
     find_aol_partner,
 )
+from avialsync.loaders.aol_trial_matching import parse_aol_stamp
 
 logger = logging.getLogger(__name__)
 
@@ -211,6 +213,20 @@ def _has_bodypart(name: str, bodyparts: list[str]) -> bool:
     return any(part == name or part.endswith(f"_{name}") for part in bodyparts)
 
 
+def _safe_is_dir(path: Path) -> bool:
+    try:
+        return path.is_dir()
+    except OSError:
+        return False
+
+
+def _safe_is_file(path: Path) -> bool:
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
 def is_aol_session(path: Path) -> bool:
     """Return True if the directory has AOL session signature files.
 
@@ -218,16 +234,17 @@ def is_aol_session(path: Path) -> bool:
     - One or more camera .mp4 files (or a labeled_videos/ subdir)
     - At least one *-relative times.txt file
     """
-    if not path.is_dir():
+    if not _safe_is_dir(path):
         return False
 
-    has_timing = any(path.glob("*-relative times.txt"))
-    has_video = (
-        any(
-            child.is_file() and child.suffix.lower() in _CAMERA_SUFFIXES for child in path.iterdir()
-        )
-        or (path / "labeled_videos").is_dir()
-    )
+    try:
+        has_timing = any(path.glob("*-relative times.txt"))
+        has_video = any(
+            _safe_is_file(child) and child.suffix.lower() in _CAMERA_SUFFIXES
+            for child in path.iterdir()
+        ) or _safe_is_dir(path / "labeled_videos")
+    except OSError:
+        return False
 
     return has_timing and has_video
 
@@ -413,12 +430,15 @@ def build_manifest(session_dir: Path) -> AOLManifest:
     _add_root_videos(session_dir, manifest)
     if not manifest.videos:
         labeled_dir = session_dir / "labeled_videos"
-        if labeled_dir.is_dir():
-            labeled_videos = sorted(
-                child
-                for child in labeled_dir.iterdir()
-                if child.is_file() and child.suffix.lower() in _CAMERA_SUFFIXES
-            )
+        if _safe_is_dir(labeled_dir):
+            try:
+                labeled_videos = sorted(
+                    child
+                    for child in labeled_dir.iterdir()
+                    if _safe_is_file(child) and child.suffix.lower() in _CAMERA_SUFFIXES
+                )
+            except OSError:
+                labeled_videos = []
             if labeled_videos:
                 logger.info(
                     "No raw camera MP4s in %s; falling back to %d labeled video(s).",
@@ -430,14 +450,26 @@ def build_manifest(session_dir: Path) -> AOLManifest:
 
     # ── Discover EKS tracking files (excluding AvialSync sidecars/exports) ──
     pose_3d = session_dir / "pose-3d"
-    if pose_3d.is_dir():
-        for sub in pose_3d.iterdir():
-            if sub.is_dir():
-                for csv_file in sub.glob("*_eks*.csv"):
+    if _safe_is_dir(pose_3d):
+        try:
+            pose_subs = list(pose_3d.iterdir())
+        except OSError:
+            pose_subs = []
+        for sub in pose_subs:
+            if _safe_is_dir(sub):
+                try:
+                    sub_csvs = list(sub.glob("*_eks*.csv"))
+                except OSError:
+                    sub_csvs = []
+                for csv_file in sub_csvs:
                     if not _is_exported_or_sidecar_csv(csv_file):
                         manifest.eks_files.append(csv_file)
 
-    for csv_file in session_dir.glob("*_eks*.csv"):
+    try:
+        root_eks = list(session_dir.glob("*_eks*.csv"))
+    except OSError:
+        root_eks = []
+    for csv_file in root_eks:
         if not _is_exported_or_sidecar_csv(csv_file):
             manifest.eks_files.append(csv_file)
 
@@ -463,43 +495,47 @@ def build_manifest(session_dir: Path) -> AOLManifest:
 
     # ── Discover encoder log ─────────────────────────────────────────
     encoder = session_dir / "encoder_log.txt"
-    if encoder.is_file():
+    if _safe_is_file(encoder):
         manifest.encoder_file = encoder
 
     # ── Discover per-camera timing files ─────────────────────────────
-    for timing_file in sorted(session_dir.glob("*-relative times.txt")):
+    try:
+        timing_candidates = sorted(session_dir.glob("*-relative times.txt"))
+    except OSError:
+        timing_candidates = []
+    for timing_file in timing_candidates:
         # Extract camera name: "FaceCam-relative times.txt" → "FaceCam"
         cam_name = timing_file.name.replace("-relative times.txt", "")
         manifest.timing_files[cam_name] = timing_file
 
-        # Parse first line to extract absolute UTC epoch start time
+        # Parse first non-comment stamp line to extract absolute UTC epoch start time
         try:
-            with open(timing_file, encoding="utf-8") as f:
-                first_line = f.readline().strip()
-                if first_line:
-                    parts = first_line.split()
-                    if len(parts) >= 3:
-                        # Format: "1 0.000 08-05-2026;09:35:26.3120"
-                        ts = parts[2]
-                        dt = datetime.datetime.strptime(ts, "%d-%m-%Y;%H:%M:%S.%f").replace(
-                            tzinfo=datetime.UTC
-                        )
-                        epoch = dt.timestamp()
-                        manifest.camera_start_epochs[cam_name] = epoch
+            dt_parsed: datetime.datetime | None = None
+            with open(timing_file, encoding="utf-8", errors="replace") as f:
+                for raw_line in f:
+                    parts = raw_line.split()
+                    if len(parts) < 3 or parts[0].startswith("#"):
+                        continue
+                    dt_parsed = parse_aol_stamp(parts[2])
+                    if dt_parsed is not None:
+                        break
+            if dt_parsed is not None:
+                epoch = dt_parsed.timestamp()
+                manifest.camera_start_epochs[cam_name] = epoch
 
-                        # Match video file to this camera
-                        for video in manifest.videos:
-                            label = (
-                                _camera_label_from_labeled(video)
-                                if video.parent.name == "labeled_videos"
-                                else video.stem
-                            )
-                            if label == cam_name:
-                                manifest.video_start_epochs[str(video)] = epoch
+                # Match video file to this camera
+                for video in manifest.videos:
+                    label = (
+                        _camera_label_from_labeled(video)
+                        if video.parent.name == "labeled_videos"
+                        else video.stem
+                    )
+                    if label == cam_name:
+                        manifest.video_start_epochs[str(video)] = epoch
 
-                        # Use the first parsed date as the global encoder anchor date
-                        if manifest.anchor_date is None:
-                            manifest.anchor_date = dt.strftime("%Y-%m-%d")
+                # Use the first parsed date as the global encoder anchor date
+                if manifest.anchor_date is None:
+                    manifest.anchor_date = dt_parsed.strftime("%Y-%m-%d")
         except Exception as e:
             logger.warning("Failed to parse timing file %s: %s", timing_file.name, e)
 
@@ -574,14 +610,22 @@ def _collect_2d_tracks(session_dir: Path, camera_labels: list[str]) -> list[AOL2
     than guessed at, so a mislabelled export never lands on the wrong video.
     """
     predictions = session_dir / "predictions"
-    if not predictions.is_dir():
+    if not _safe_is_dir(predictions):
         return []
 
     by_camera: dict[str, AOL2DTrack] = {}
-    for model_dir in sorted(predictions.iterdir()):
-        if not model_dir.is_dir():
+    try:
+        model_dirs = sorted(predictions.iterdir())
+    except OSError:
+        return []
+    for model_dir in model_dirs:
+        if not _safe_is_dir(model_dir):
             continue
-        for csv_file in sorted(model_dir.glob("*.csv")):
+        try:
+            csv_files = sorted(model_dir.glob("*.csv"))
+        except OSError:
+            continue
+        for csv_file in csv_files:
             stem = csv_file.stem.lower()
             if not stem.endswith("_eks") or stem.endswith("_eks_input"):
                 continue
@@ -636,7 +680,15 @@ def _collect_extracted_metrics(
     exports: list[AOLVideoExtraction] = []
     from_store: list[AOLMetricFile] = []
 
-    for mat_file in sorted(session_dir.rglob("*.mat")):
+    mat_files: list[Path] = []
+    for root, dirs, filenames in os.walk(session_dir, onerror=lambda _err: None):
+        dirs.sort()
+        root_path = Path(root)
+        for fname in sorted(filenames):
+            if fname.lower().endswith(".mat"):
+                mat_files.append(root_path / fname)
+
+    for mat_file in mat_files:
         meta = read_sidecar(mat_file)
         if meta is not None:
             metrics = meta.get("metrics")
@@ -701,11 +753,15 @@ def _match_camera(stem: str, camera_labels: list[str]) -> str | None:
 
 def _add_root_videos(session_dir: Path, manifest: AOLManifest) -> None:
     """Add root-level camera MP4s to the manifest."""
+    try:
+        entries = list(session_dir.iterdir())
+    except OSError:
+        entries = []
     candidates = sorted(
         (
             child
-            for child in session_dir.iterdir()
-            if child.is_file()
+            for child in entries
+            if _safe_is_file(child)
             and not child.name.startswith(".")
             and child.suffix.lower() in _CAMERA_SUFFIXES
         ),
