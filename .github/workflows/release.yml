@@ -262,6 +262,12 @@ jobs:
     env:
       PIP_CONSTRAINT: ${{ github.workspace }}/requirements/ci-py3.11.txt
       PIP_BUILD_CONSTRAINT: ${{ github.workspace }}/requirements/ci-py3.11.txt
+      # Step-level `if:` evaluates before step-level `env:`, so secret presence
+      # must be reduced to job-level booleans here while raw secrets stay scoped
+      # to the individual signing/notarization steps below.
+      HAS_WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE_PFX != '' }}
+      HAS_MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE_P12 != '' }}
+      HAS_MACOS_NOTARY: ${{ secrets.MACOS_NOTARY_APPLE_ID != '' }}
     needs: smoke_test
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -311,7 +317,7 @@ jobs:
           xvfb-run -a python packaging/smoke_test.py dist/avialsync --qt-platform xcb --timeout 180
 
       - name: Sign the Windows executable
-        if: runner.os == 'Windows' && env.WINDOWS_CERTIFICATE_PFX != ''
+        if: runner.os == 'Windows' && env.HAS_WINDOWS_CERTIFICATE == 'true'
         shell: pwsh
         env:
           WINDOWS_CERTIFICATE_PFX: ${{ secrets.WINDOWS_CERTIFICATE_PFX }}
@@ -327,7 +333,7 @@ jobs:
       - name: Sign the Windows installer
         # Secrets are unavailable to forks and are not configured yet, so this
         # is skipped rather than failed: an unsigned release still builds.
-        if: runner.os == 'Windows' && env.WINDOWS_CERTIFICATE_PFX != ''
+        if: runner.os == 'Windows' && env.HAS_WINDOWS_CERTIFICATE == 'true'
         shell: pwsh
         env:
           WINDOWS_CERTIFICATE_PFX: ${{ secrets.WINDOWS_CERTIFICATE_PFX }}
@@ -338,7 +344,7 @@ jobs:
         # Before the smoke test and the disk image: the .app must be signed
         # first so the image ships the signed copy, and notarization then has
         # something with a Developer ID signature to accept.
-        if: runner.os == 'macOS' && env.MACOS_CERTIFICATE_P12 != ''
+        if: runner.os == 'macOS' && env.HAS_MACOS_CERTIFICATE == 'true'
         env:
           MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
@@ -348,9 +354,7 @@ jobs:
         # Without Developer ID credentials, nested frameworks keep vendor Team
         # IDs while the main executable is ad-hoc, causing LaunchServices/amfid
         # on Apple Silicon to reject the .app even after Gatekeeper approval.
-        if: runner.os == 'macOS' && env.MACOS_CERTIFICATE_P12 == ''
-        env:
-          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+        if: runner.os == 'macOS' && env.HAS_MACOS_CERTIFICATE != 'true'
         run: bash packaging/macos/sign_notarize.sh adhoc dist/AvialSync.app
       - name: Smoke test the macOS application bundle
         if: runner.os == 'macOS'
@@ -364,7 +368,7 @@ jobs:
       - name: Notarize and staple the macOS disk image
         # Stapling is what lets a downloaded image open without a network
         # round trip, so it must follow the image rather than the .app.
-        if: runner.os == 'macOS' && env.MACOS_NOTARY_APPLE_ID != ''
+        if: runner.os == 'macOS' && env.HAS_MACOS_NOTARY == 'true'
         env:
           MACOS_NOTARY_APPLE_ID: ${{ secrets.MACOS_NOTARY_APPLE_ID }}
           MACOS_NOTARY_PASSWORD: ${{ secrets.MACOS_NOTARY_PASSWORD }}

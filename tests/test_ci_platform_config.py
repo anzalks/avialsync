@@ -255,19 +255,49 @@ def test_signing_is_wired_but_optional() -> None:
 
     BLUEPRINT.md Phase 5 asks for signing "stubbed behind secrets-present
     conditionals": forks and an unconfigured repository must still produce a
-    release, unsigned.
+    release, unsigned. GitHub Actions evaluates a step's ``if:`` *before* its
+    step-level ``env:`` block, so any ``env.<VAR>`` tested in ``if:`` must live
+    at workflow or job ``env:`` scope (as boolean presence flags, keeping raw
+    secret values scoped to the signing steps themselves).
     """
-    release_workflow = WORKFLOW_PATHS[1].read_text(encoding="utf-8")
+    import re
 
+    release_text = WORKFLOW_PATHS[1].read_text(encoding="utf-8")
     for guard in (
-        "runner.os == 'Windows' && env.WINDOWS_CERTIFICATE_PFX != ''",
-        "runner.os == 'macOS' && env.MACOS_CERTIFICATE_P12 != ''",
-        "runner.os == 'macOS' && env.MACOS_NOTARY_APPLE_ID != ''",
+        "runner.os == 'Windows' && env.HAS_WINDOWS_CERTIFICATE == 'true'",
+        "runner.os == 'macOS' && env.HAS_MACOS_CERTIFICATE == 'true'",
+        "runner.os == 'macOS' && env.HAS_MACOS_CERTIFICATE != 'true'",
+        "runner.os == 'macOS' && env.HAS_MACOS_NOTARY == 'true'",
     ):
-        assert guard in release_workflow, guard
-    assert "sign.ps1 -Path installer-output/AvialSync-Setup.exe" in release_workflow
-    assert "sign_notarize.sh sign dist/AvialSync.app" in release_workflow
-    assert "sign_notarize.sh notarize installer-output/AvialSync.dmg" in release_workflow
+        assert guard in release_text, guard
+    assert "sign.ps1 -Path dist/avialsync/avialsync.exe" in release_text
+    assert "sign.ps1 -Path installer-output/AvialSync-Setup.exe" in release_text
+    assert "sign_notarize.sh sign dist/AvialSync.app" in release_text
+    assert "sign_notarize.sh notarize installer-output/AvialSync.dmg" in release_text
+
+    release = yaml.safe_load(release_text)
+    pkg_env = release["jobs"]["packages"]["env"]
+    assert pkg_env["HAS_WINDOWS_CERTIFICATE"] == "${{ secrets.WINDOWS_CERTIFICATE_PFX != '' }}"
+    assert pkg_env["HAS_MACOS_CERTIFICATE"] == "${{ secrets.MACOS_CERTIFICATE_P12 != '' }}"
+    assert pkg_env["HAS_MACOS_NOTARY"] == "${{ secrets.MACOS_NOTARY_APPLE_ID != '' }}"
+    for key, val in pkg_env.items():
+        if "secrets." in str(val):
+            assert "!=" in str(val) or "==" in str(val), (
+                f"job-level env {key} exposes a raw secret to non-signing steps"
+            )
+
+    for workflow_path in WORKFLOW_PATHS:
+        wf = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
+        wf_env = set((wf.get("env") or {}).keys())
+        for job_name, job in wf["jobs"].items():
+            visible_env = wf_env | set((job.get("env") or {}).keys())
+            for step in job.get("steps", []):
+                condition = str(step.get("if") or "")
+                for var in re.findall(r"\benv\.([A-Za-z_][A-Za-z0-9_]*)\b", condition):
+                    assert var in visible_env, (
+                        f"{workflow_path} ({job_name} -> {step.get('name')}): "
+                        f"step if references env.{var}, which is not defined at workflow/job scope"
+                    )
 
 
 def test_macos_is_signed_before_the_image_is_built_and_notarized_after() -> None:
