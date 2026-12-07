@@ -51,7 +51,8 @@ def generate_screenshots(out_dir: Path = DEFAULT_OUTPUT_DIR) -> None:
 
 
 def _generate_screenshots(out_dir: Path, session: Path) -> None:
-    app = QApplication.instance() or QApplication(sys.argv)
+    inst = QApplication.instance()
+    app = inst if isinstance(inst, QApplication) else QApplication(sys.argv)
     out_dir.mkdir(parents=True, exist_ok=True)
     pin_appearance(app)
 
@@ -74,10 +75,9 @@ def _generate_screenshots(out_dir: Path, session: Path) -> None:
     video_loader = VideoStandardLoader()
     video_loader.open(video_path, {})
     window._on_video_opened(str(video_path), video_loader, str(video_path))
-    pane = window.video_grid.panes[-1]
     wait_until(
         app,
-        lambda: pane.surface._buffer is not None,
+        lambda: window.video_grid.panes[-1].surface._buffer is not None,
         "the first decoded video frame",
     )
 

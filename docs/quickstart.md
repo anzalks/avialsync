@@ -32,6 +32,8 @@ progress; later runs validate and reuse the application-data cache. Once the dem
 **Demo Mode** workspace guide highlights each region of the window with interactive callouts and links
 directly to the Read the Docs user guide.
 
+![The non-modal Demo Mode workspace guide highlighting each region of the live demo window](_static/screenshots/feature_demo_splash.png)
+
 ## Open files
 
 Start AvialSync. Drag files onto the main window, or use the **Open Files** buttons at the top of

@@ -103,6 +103,16 @@ dropped exposures, browse to a different `.txt`/`.csv` timing file (with automat
 `s` / `ms` / `µs` / `ns` units), or switch back to **Video container timestamps only**. Every change
 is undoable with `Ctrl+Z` and saved in `.avv` sessions.
 
+![Align Camera Frame Timings inspecting an auto-detected per-camera CSV timing file and dropped exposures](../_static/screenshots/guide_camera_timing_dialog.png)
+
+1. **Camera** — which loaded camera recording to inspect or update.
+2. **Timing source** — use an associated frame-timing text/CSV file or fall back to **Video container
+   timestamps only**.
+3. **Timing file** — path to the active timing file, with **Browse…** to pick another file and
+   **Auto-detect** to re-scan the camera's folder.
+4. **Timestamp unit** — **Automatic** infers `s`, `ms`, `µs`, or `ns` from headers and step sizes, or
+   pin a specific unit explicitly.
+
 ### Tell it how to read the reference
 
 ![The TTL threshold, event-timestamps checkbox, and exposure-strobe checkbox](../_static/screenshots/guide_sync_ttl_threshold.png)

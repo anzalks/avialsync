@@ -195,6 +195,8 @@ right and restarts at the left edge when the window completes.
   small groups and a 2D Viridis raster for dense ROI or electrode banks), **Overlaid** traces on one
   shared axis, and a 2D Viridis **Heatmap** carpet.
 
+![Plot pane in Grouped mode with a pinned TTL reference row and synchronized Δt / Hz measure callout](../_static/screenshots/feature_plot_grouped_measure.png)
+
 ![Plot pane in 2D Viridis Heatmap mode with the Mode selector in the strip below the plots](../_static/screenshots/feature_plot_heatmap.png)
 - The single slider below the plots sets the visible span and controls every row together. Rows do
   not zoom or scroll independently — they share one time axis because comparing them is the point.
@@ -270,7 +272,7 @@ and hidden wheel bars, physical props, 3D reprojection, 3D reprojection skeleton
 the camera name,
 the timecode and format readout, the channel-coloured stimulus blinker circle (**Stimulus blinker**
 and **Stimulus Blinker Channels**, also toggled by right-clicking any plotted channel and choosing
-**Show Stimulus Blinker on Video**), and the 5× corner magnifier loupe shown while placing or dragging
+**Show Stimulus Blinker on Video**), and the 3× corner magnifier loupe shown while placing or dragging
 markers, with **Show All** and **Hide All** at the bottom. Anything a
 plugin draws appears here too — nothing is drawn over your footage that you cannot account for.
 

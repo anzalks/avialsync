@@ -40,6 +40,7 @@ from avialsync.ui.main_window import MainWindow
 from avialsync.ui.wheel_dialogs import WheelSetup, _WheelSetupDialog
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _feature_surface_shots import capture_extended_feature_surfaces  # noqa: E402
 from generate_guide_screenshots import _load_session  # noqa: E402
 from screenshot_kit import (  # noqa: E402
     capture,
@@ -599,6 +600,7 @@ def _generate(out_dir: Path, session: Path) -> None:
         _show_tab(window, app, "Props")
         models, paths = _prepare_prop_viewers(window, app, session)
         _capture_props(window, app, out_dir, models, paths)
+        capture_extended_feature_surfaces(window, app, out_dir, session, models, paths)
     finally:
         pin_appearance(app)
         window.close()

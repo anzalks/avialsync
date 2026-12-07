@@ -33,6 +33,13 @@ Those timestamps decide whether a recording is treated as CFR or VFR, where a fr
 which frame is named at any moment. They are cached in the per-user cache folder after the first read, so
 opening it again does not walk the file a second time.
 
+When a camera recording has an associated text or CSV frame-timing sidecar beside it (such as
+`<camera>-relative times.txt` or a `frame_number,timestamp` `.txt`/`.csv` table), AvialSync detects
+it automatically on video load and maps recorded frame numbers and hardware exposure drops onto the
+master timeline; **Align → Align Camera Frame Timings…** inspects, switches, or reverts that timing
+file undoably (see [Per-camera frame-timing text or CSV
+files](tutorials/synchronization.md#per-camera-frame-timing-text-or-csv-files)).
+
 ### AOL camera sessions and microscope trials
 
 An AOL camera session can contain `.mp4` or `.avi` cameras beside matching
@@ -158,7 +165,7 @@ body part becomes a channel; any complete `name_x` / `name_y` / `name_z` triplet
 point in the 3D pane.
 
 Correcting a point by hand writes `pose_csv_avialfix.csv` (for a `pose.csv`) beside the original — a plain
-`frame,bodypart,x,y` table with a commented header, readable with
+`frame,bodypart,x,y,shown_as` table with a commented header, readable with
 `pd.read_csv(path, comment="#")`. **The pose file itself is never modified**, so deleting the
 corrections file restores exactly what the model predicted. Corrections can be exported either as a
 corrected copy of the pose CSV, which anything that read the original will read unchanged, or as a

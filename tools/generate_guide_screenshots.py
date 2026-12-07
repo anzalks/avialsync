@@ -26,8 +26,11 @@ from avialsync.core.triggers import TriggerKind
 from avialsync.engine.importer import ImportWorker
 from avialsync.engine.trigger_worker import TriggerReadWorker
 from avialsync.loaders.csv_loader import CSVLoader
+from avialsync.loaders.tracking_loader import TrackingLoader
 from avialsync.loaders.trigger_csv import LEVEL, TriggerCSVSource
 from avialsync.loaders.video_standard import VideoStandardLoader
+from avialsync.ui.batch_import_dialog import BatchImportDialog
+from avialsync.ui.camera_timing_dialog import CameraTimingDialog
 from avialsync.ui.import_wizard import ImportWizard
 from avialsync.ui.main_window import MainWindow
 from avialsync.ui.sync_wizard import SyncWizard
@@ -117,6 +120,8 @@ def _generate(out_dir: Path, session: Path) -> None:
 
     try:
         _capture_all(window, app, out_dir, session)
+        _capture_batch_import(window, app, out_dir, session)
+        _capture_camera_timing(window, app, out_dir, session)
         _capture_messages(window, app, out_dir, session)
     finally:
         # Ownership is explicit: each pane owns a decode thread, and Qt aborts
@@ -339,6 +344,80 @@ def _capture_all(window: MainWindow, app: QApplication, out_dir: Path, session: 
             landmarks_wizard, out_dir / "guide_sync_landmarks.png", [landmarks_wizard._landmarks]
         )
         landmarks_wizard.close()
+        settle(app)
+
+
+def _capture_batch_import(
+    window: MainWindow, app: QApplication, out_dir: Path, session: Path
+) -> None:
+    """Capture the BatchImportDialog drop-review table with role routing."""
+    pose_csv = session / "camera_1_DLC.csv"
+    lines = [
+        "scorer,DLC,DLC,DLC,DLC,DLC,DLC",
+        "bodyparts,snout,snout,snout,paw,paw,paw",
+        "coords,x,y,likelihood,x,y,likelihood",
+        *(f"{idx},{160 + idx},{180},{0.98},{210 + idx},{215},{0.96}" for idx in range(30)),
+    ]
+    pose_csv.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    video_path = session / "camera_1.mp4"
+    dialog = BatchImportDialog(
+        [
+            (video_path, VideoStandardLoader, {}),
+            (session / "signal_base.csv", CSVLoader, {}),
+            (
+                pose_csv,
+                TrackingLoader,
+                {"role": "overlay2d", "overlay_video": str(video_path)},
+            ),
+        ],
+        window,
+        video_paths=[str(video_path)],
+        registry=window._registry,
+    )
+    try:
+        dialog.resize(1060, 300)
+        dialog._table.setColumnWidth(2, 230)
+        dialog.show()
+        settle(app)
+        capture(dialog, out_dir / "guide_batch_import_review.png")
+    finally:
+        dialog.close()
+        pose_csv.unlink(missing_ok=True)
+        settle(app)
+
+
+def _capture_camera_timing(
+    window: MainWindow, app: QApplication, out_dir: Path, session: Path
+) -> None:
+    """Capture Align -> Align Camera Frame Timings inspecting a detected CSV sidecar."""
+    timing_csv = session / "camera_1_timestamps.csv"
+    rows = ["frame_number,timestamp"]
+    frame_no = 0
+    for stored_idx in range(120):
+        if stored_idx in (41, 87):
+            frame_no += 1  # simulate two dropped hardware exposures
+        rows.append(f"{frame_no},{frame_no / 30.0:.6f}")
+        frame_no += 1
+    timing_csv.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    dialog = CameraTimingDialog(window)
+    try:
+        dialog.resize(620, 360)
+        dialog.show()
+        wait_until(
+            app,
+            lambda: dialog._probed_timing is not None,
+            "the camera frame-timing sidecar probe",
+        )
+        settle(app)
+        capture(
+            dialog,
+            out_dir / "guide_camera_timing_dialog.png",
+            [dialog.camera_combo, dialog.source_combo, dialog._file_row_widget, dialog.unit_combo],
+            numbered=True,
+        )
+    finally:
+        dialog.close()
+        timing_csv.unlink(missing_ok=True)
         settle(app)
 
 

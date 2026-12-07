@@ -60,7 +60,7 @@ pane draws. Nothing in AvialSync knows this lab's format.*
   live video, snapshots, and grids; see the
   [illustrated export demo](https://avialsync.readthedocs.io/en/latest/tutorials/annotating-and-exporting.html#export-an-event-aligned-video-grid-with-its-ttl-trace).
 - Correction of a wrong pose estimate by hand — aided by low-confidence hollow rings, motion trails,
-  a `5×` pixel-grid zoom loupe, calibrated multi-camera epipolar guide curves, and off-thread
+  a `3×` pixel-grid zoom loupe, calibrated multi-camera epipolar guide curves, and off-thread
   suspect-frame navigation (`Ctrl+[` / `Ctrl+]`) — saved beside the pose file and exportable either as
   corrected data or as a DeepLabCut or single-view Lightning Pose retraining set.
 - Calibrated 3D-to-2D pose reprojection with a live 3D skeleton overlay (solo white or dual-mode

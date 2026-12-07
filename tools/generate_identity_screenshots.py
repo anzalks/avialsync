@@ -246,7 +246,8 @@ def generate(out_dir: Path = DEFAULT_OUTPUT_DIR) -> None:
     from avialsync.ui.identity_group_dialog import IdentityGroupDialog
     from avialsync.ui.main_window import MainWindow
 
-    app = QApplication.instance() or QApplication(sys.argv)
+    existing = QApplication.instance()
+    app = existing if isinstance(existing, QApplication) else QApplication(sys.argv)
     pin_appearance(app)
     out_dir.mkdir(parents=True, exist_ok=True)
 

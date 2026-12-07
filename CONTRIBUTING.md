@@ -52,10 +52,12 @@ When touching `docs/`, also build the Sphinx site with warnings treated as error
 conda run -n avialsync sphinx-build -W --keep-going -b html docs docs/_build/html
 ```
 
-Coverage targets (TESTING.md §1) are checked with:
+Coverage gates (TESTING.md §1 — ≥ 80 % overall and 100 % line/branch coverage on
+`src/avialsync/core/`) are checked with:
 
 ```bash
-QT_QPA_PLATFORM=offscreen conda run -n avialsync pytest --cov=avialsync --cov-report=term
+QT_QPA_PLATFORM=offscreen conda run -n avialsync pytest --cov=avialsync --cov-branch --cov-report=json:coverage.json --ignore=tests/benchmarks
+conda run -n avialsync python tools/check_coverage.py coverage.json
 ```
 
 ## Rules that get a pull request rejected
@@ -115,8 +117,8 @@ added a trap, or fixed a listed bug, update `HANDOUT.md` in the same commit.
   PyAV → `QImage` path on Windows, macOS, and Linux (D-075). Reports from real
   desktop compositors, HiDPI displays, and 16 GB hardware remain valuable — CI
   runs `offscreen` everywhere.
-- **The open items under "Pending" in `HANDOUT.md`**, which lists known gaps
-  with the evidence behind each.
+- **The open items under "Open items" in `BLUEPRINT.md`**, which lists parked and
+  open work alongside the decisions behind each.
 
 ## Licensing your contribution
 

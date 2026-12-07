@@ -64,14 +64,20 @@ conda run -n avialsync python tools/generate_guide_screenshots.py
 
 The second writes the annotated guide images, where a red box marks the control each step refers to.
 Both pin the application appearance and wait for the camera frame to be painted; the sync guide also
-loads generated frame-strobe evidence and captures a completed preview. The **Log** tab image adds
+loads generated frame-strobe evidence and captures a completed preview, the batch-import review dialog,
+and **Align → Align Camera Frame Timings…**. The **Log** tab image adds
 generated text attributed to `synthetic_rig_log.txt`.
 
-`tools/generate_feature_screenshots.py` writes the `feature_*` images from synthetic calibrated
-camera views. It actually clicks three ladder rungs (tagging one raised), sets side rails and
-extrapolates the run, places a measured two-roller belt from four top corners and a second belt
-from one camera's side view, tracks a belt mark and three ball landmarks, and clicks wheel bar
-ends in two cameras, then captures the camera overlays and reconstructed 3D viewer. It also captures the Props editors, wheel fit review and acceptance,
+`tools/generate_feature_screenshots.py` (with `tools/_feature_surface_shots.py`) writes the
+`feature_*` images from synthetic calibrated camera views. It clicks three ladder rungs (tagging one
+raised), sets side rails and extrapolates the run, places a measured two-roller belt from four top
+corners and a second belt from one camera's side view, tracks a belt mark and three ball landmarks,
+and clicks wheel bar ends in two cameras, then captures the camera overlays and reconstructed 3D
+viewer. It also captures the Props editors, wheel fit review and acceptance, **Edits** (with the 1–9
+ethogram bar), **Exports**, **Values** (with grouped bank summaries), **Grouped** and **Heatmap** plot
+modes, 2P **Imaging** colormaps, **Stimulus blinker** circles, **Export Annotation Grid…**, the `3×`
+precision loupe and epipolar guides, dual-mode **3D reprojection skeleton**, **Pick Reprojection
+Markers…**, **Pick Prop Tracking Features…**, **Export Changes…**, the **Demo Mode** workspace guide,
 Tasks, File → Cache, View → Overlays, the command palette, Preferences, and Light theme. It pins
 the appearance without changing saved preferences. The screenshots are reproducible from the
 script; their mesh and bar geometry comes from the accepted app models, not image annotations.
@@ -224,8 +230,9 @@ late — after every installer has already been built — so confirm them before
    workflow, and the `pypi` environment. If the `pypi` GitHub environment has required reviewers,
    the release waits for an approval rather than failing.
 2. **A tag reachable from `main`.** The workflow refuses to publish a side branch, and it requires
-   the tag, `pyproject.toml`, and `src/avialsync/__init__.py` to name one identical version — which
-   is what `tools/prepare_release.py` guarantees.
+   the tag, `pyproject.toml`, `src/avialsync/__init__.py`, `CITATION.cff`, and
+   `packaging/conda/meta.yaml` to name one identical version — which is what
+   `tools/prepare_release.py` guarantees.
 
 Prepare a tag from a clean `main` checkout with the guarded helper rather than editing versions or
 creating tags by hand:

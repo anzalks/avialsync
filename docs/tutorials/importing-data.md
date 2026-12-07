@@ -90,6 +90,8 @@ only **Skip** or its own type, since the session already knows what it is; a loo
 installed format. The **Use as** and **Calibration (XCP)** columns appear only while some row has a
 pose role or a Vicon calibration to choose.
 
+![Reviewing dropped files and assigning a 2D pose overlay target before import](../_static/screenshots/guide_batch_import_review.png)
+
 Session plugins still lay out recognized folders and provide shared timing, labels, and import
 defaults. Their candidates appear in the same review as files recognized by individual loaders; a
 plugin match never silently bypasses review.

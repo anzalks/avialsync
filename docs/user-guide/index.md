@@ -87,6 +87,8 @@ channels, grouped using the same signal hierarchy as **Sources** and the **Group
 large banks (such as multi-hundred-ROI or multi-electrode groups) summarize `μ [min…max]` on their
 collapsible header row so the inspector stays compact and readable.
 
+![The Values inspector page showing camera frame indices, grouped channels, and a collapsed 8-ROI bank summary](../_static/screenshots/feature_values_grouped.png)
+
 ## Aligning recordings
 
 Three routes, in the order to try them — all covered field by field, with annotated screenshots, in
@@ -278,10 +280,12 @@ Pose estimates are sometimes wrong: an occluded nose lands on the wall. Select *
 - **Edit → Previous / Next Suspect Frame** (`Ctrl+[` / `Ctrl+]`) scans imported pose tracks in the
   background for low-confidence dips and abrupt jump spikes and seeks straight to each candidate.
 - While placing a 3D marker or dragging a point in **Fix Tracker** on a calibrated rig, AvialSync
-  projects dashed epipolar guide curves into the other cameras and shows a 5× corner magnifier loupe
+  projects dashed epipolar guide curves into the other cameras and shows a 3× corner magnifier loupe
   for sub-pixel placement.
 - Zooming with the wheel and panning with the middle mouse button, `Ctrl`+left-drag, or **Pan
   Videos** keep working while the mode is on.
+
+![Fix Tracker with the 3× corner magnifier loupe, low-confidence dashed ring, motion trails, and calibrated epipolar guide curves across partner cameras](../_static/screenshots/feature_pose_loupe_epipolar.png)
 
 ### Fixing switched identities
 
@@ -311,6 +315,8 @@ and the video frame.
 apparatus with something to export are listed, each with a destination already filled in beside the
 data it came from, which you can edit or choose with **Browse**. Up to five kinds of output can be
 written:
+
+![Export Changes listing annotations, edited pose copy, retraining set, 3D-to-2D reprojected CSVs, and 3D/2D physical-prop tracking CSVs](../_static/screenshots/feature_export_changes_dialog.png)
 
 - **Annotations** — one CSV row per flag and camera.
 - **Edited pose data** — one full copy of the pose file with your corrections and accepted identity swaps applied, for analysis. It is offered even if a swap is the only edit. The scorer name is marked so the file never reads as raw model output, and a corrected
@@ -453,6 +459,10 @@ screen and written to `<Stem>_reprojected.csv` in **File → Export Changes…**
 saved in the `.avv` session, and shared between the live overlay and the export so unselected 2D
 columns keep their original predictions untouched. Exported `*_reprojected.csv` files can also be
 opened or dropped directly back into AvialSync as 2D tracking sources.
+
+![Dual-mode solid white 2D skeleton and dashed sky-blue 3D reprojection skeleton with legend, crosses, and 3D pose view](../_static/screenshots/feature_reprojection_skeleton.png)
+
+![Pick Reprojection Markers choosing which 3D landmarks project onto each calibrated camera](../_static/screenshots/feature_reprojection_markers_dialog.png)
 
 ## Physical props
 
@@ -631,6 +641,8 @@ ladder steps), output targets (3D, per-camera 2D), and optional derived kinemati
 `angular_speed_deg_s`) are written, or select **Plot Derived Channels** to plot the prop's kinematic
 traces directly on the timeline. Exported 3D and 2D prop CSVs re-open 1-to-1 in AvialSync through
 `3D Tracking (EKS)` and `Tracking Data (2D/3D)`.
+
+![Pick Prop Tracking Features selecting wheel landmarks, 3D/2D CSV targets, and derived kinematic channels](../_static/screenshots/feature_prop_tracking_dialog.png)
 
 ## Placing a running wheel
 
