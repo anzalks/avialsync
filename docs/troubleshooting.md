@@ -2,18 +2,24 @@
 
 ## An installed desktop app does not open
 
-If a desktop installer (`AvialSync-Setup.exe`, `AvialSync.dmg`, or `AvialSync.AppImage`) fails to
-open a window after you grant the operating system's first-launch security prompt, check the
-diagnostic log written automatically on consoleless launches:
+AvialSync desktop installers are distributed directly from GitHub Releases as unsigned open-source
+builds (outside the Apple App Store and Microsoft Store), so you must approve the first-launch OS
+security prompt once:
+
+- **macOS 15+:** double-click **AvialSync**, click **Done** (*not* Move to Trash) on the
+  verification prompt, then open **System Settings → Privacy & Security → Open Anyway**; or clear
+  browser quarantine directly with `xattr -dr com.apple.quarantine /Applications/AvialSync.app` (or
+  `~/Applications/AvialSync.app`).
+- **Windows:** click **More info → Run anyway** in the SmartScreen prompt.
+- **Linux:** run `chmod +x AvialSync.AppImage`, and on distributions without FUSE 2 run
+  `./AvialSync.AppImage --appimage-extract-and-run`.
+
+If the app still fails to open a window after that approval, check the diagnostic log written
+automatically on consoleless launches:
 
 - **Windows:** `%LOCALAPPDATA%\avialsync\Cache\logs\startup.log`
 - **macOS:** `~/Library/Caches/avialsync/logs/startup.log`
 - **Linux:** `~/.cache/avialsync/logs/startup.log`
-
-On macOS 15+, if Gatekeeper still blocks a downloaded `.dmg` copy after moving **AvialSync** to
-Applications, open **System Settings → Privacy & Security → Open Anyway** or run
-`xattr -dr com.apple.quarantine /Applications/AvialSync.app`. On Linux distributions without FUSE 2,
-run `./AvialSync.AppImage --appimage-extract-and-run`.
 
 ## A startup error naming numpy or quantities
 

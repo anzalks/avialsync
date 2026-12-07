@@ -8,6 +8,7 @@ full history is in git. Versions follow the tags in the repository.
 
 ### Changed
 - Reduced the `camera.loupe` corner precision magnifier inset from `5×` to `3×` magnification (60 % of the prior zoom factor) during `Fix Tracker` drags and 3D marker placement so surrounding anatomical and apparatus landmarks stay visible inside the inset (`D-260`).
+- Clarified across `README.md`, `Installation`, `Troubleshooting`, and developer release docs that desktop installers ship permanently as direct unsigned open-source builds (outside the Apple App Store and Microsoft Store) with step-by-step one-time first-launch OS approval instructions, and hardened `packaging/macos/sign_notarize.sh adhoc` to re-sign extensionless Mach-O binaries and assert zero residual vendor `TeamIdentifier` values inside `AvialSync.app` (`D-261`).
 
 ### Fixed
 - **Session document, timing, and sidecar validation (`core/`):** `SessionDocument` now emits dirty-state transitions when cleared and stays dirty when a clean save checkpoint is evicted or undone across (`D-087`, `D-088`); `PyramidBuilder` preserves gap spans and sub-sample gaps across decimation boundaries; `MasterClock` clamps reversed/out-of-bounds A/B loop markers when bounds shrink; `TimeWarp` validates monotonic gap intervals; exact-sync `.npz`, pose, point-edit, identity-swap, prop TOML, and calibration readers reject malformed records cleanly instead of crashing on corrupted inputs (`D-160`, `D-201`).

@@ -8193,3 +8193,13 @@ appears identically in snapshots and grid exports.
 
 **Decision.**
 - Reduce `_LOUPE_ZOOM` to 60 % of the previous magnification — **`3.0` (`3×`)** — while keeping `_LOUPE_SIZE = 136`, nearest-neighbor pixel rendering (`SmoothPixmapTransform = False`), automatic opposite-corner placement clear of `VideoPane.chrome_rects()`, and the sub-pixel cyan crosshair unchanged. At `3×`, the inset spans `~45 × 45` source video pixels, preserving crisp pixel-level targeting while keeping surrounding landmarks inside the inset.
+
+
+## 2026-12-07 · D-261 · Permanent unsigned desktop installer distribution (no App Store / Microsoft Store signing)
+
+**Context.** AvialSync distributes standalone desktop installers (`AvialSync-Setup.exe`, `AvialSync.dmg`, `AvialSync.AppImage`) directly via GitHub Releases alongside `pip install avialsync`. Earlier documentation referred to installers as *"not yet code-signed"*, implying commercial Apple Developer / Microsoft Authenticode signing or App Store / Microsoft Store distribution was pending. In practice, AvialSync will not publish signed builds through the Apple App Store or Microsoft Store; users approve the one-time OS security prompt on first launch (**System Settings → Privacy & Security → Open Anyway** or `xattr -dr com.apple.quarantine` on macOS, **More info → Run anyway** on Windows SmartScreen, `chmod +x` on Linux).
+
+**Decision.**
+- **Unsigned direct distribution is permanent, never a release bottleneck:** Official releases require zero Apple or Windows signing secrets in CI. Optional certificate hooks in `.github/workflows/release.yml` stay gated behind job-level `HAS_*` secret-presence flags (Phase 5 fork compatibility) and skip cleanly by default.
+- **Guaranteed uniform ad-hoc Mach-O sealing on macOS (`packaging/macos/sign_notarize.sh`):** `adhoc_sign_app` re-signs all nested `.dylib`, `.so`, extensionless Mach-O binaries, frameworks, and `Contents/MacOS` executables bottom-up with `-`, verifies with `codesign --verify --deep --strict`, and fails the build if any Mach-O binary retains a vendor `TeamIdentifier`, ensuring macOS launches the app cleanly immediately after the user grants the one-time Gatekeeper approval.
+- **No "not yet code-signed" prose:** User and developer documentation (`README.md`, `docs/install.md`, `docs/troubleshooting.md`, `docs/technical/development.md`) state directly that installers are unsigned open-source builds and give exact step-by-step first-launch approval instructions.

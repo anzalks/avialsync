@@ -94,9 +94,9 @@ Python packages, so there is no media runtime to install separately and nothing 
 **Or download a desktop installer** from the
 [Releases page](https://github.com/anzalks/avialsync/releases) — `AvialSync-Setup.exe`,
 `AvialSync.dmg`, or `AvialSync.AppImage` — if you would rather not manage a Python environment.
-They bundle everything, install without an administrator password, and are not yet code-signed, so
-the first launch needs
-[one extra click](https://avialsync.readthedocs.io/en/latest/install.html#first-launch-security-warnings).
+They bundle everything, install without an administrator password, and ship directly as unsigned
+open-source builds (outside the Apple App Store and Microsoft Store), so the first launch asks for a
+[one-time OS security approval](https://avialsync.readthedocs.io/en/latest/install.html#first-launch-security-warnings).
 
 One caveat, and it is Qt's rather than AvialSync's: **on Linux**, PySide6 needs the usual desktop
 graphics libraries (`libgl1`, `libxkbcommon`, and the xcb set). Every normal desktop already has

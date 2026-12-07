@@ -3,9 +3,8 @@
 AvialSync installs in one of two ways, and both are self-contained.
 
 **`pip install avialsync` is the recommended route.** It brings its own video decoder, so there is
-nothing to install afterwards on any platform, and it starts without the security prompt the
-installers currently show — those are not yet code-signed, so opening one costs an extra click that
-`pip` does not.
+nothing to install afterwards on any platform, and it starts without the one-time OS security
+approval that unsigned desktop downloads ask for on first launch.
 
 Choose a desktop installer instead if you would rather not manage a Python environment. It is a
 single download, needs no Python of your own, and installs without an administrator password.
@@ -131,8 +130,10 @@ artifact for your platform from the
 Each bundles everything it needs, including the video decoder. The AppImage is portable and needs no
 system-wide installation. Then open **AvialSync** like any other desktop application.
 
-These require no Python of your own, which is the reason to prefer them. They are not yet
-code-signed, so the first launch needs one extra click — see below.
+These require no Python of your own, which is the reason to prefer them. Because AvialSync is
+distributed directly from GitHub Releases as an open-source build (rather than through the Apple App
+Store or Microsoft Store), the installers are unsigned and ask for a one-time OS security approval on
+first launch — see below.
 
 ### None of them need administrator rights
 
@@ -161,13 +162,20 @@ The `pip` install below is also entirely per-user.
 
 ### First-launch security warnings
 
-The artifacts are not yet code-signed or notarized, so the operating system reports an unidentified
-developer the first time you open one.
+AvialSync desktop installers are distributed directly as unsigned open-source builds (outside the
+Apple App Store and Microsoft Store), so your operating system asks you to approve the download once
+on the first launch. Every launch after that opens normally:
 
-- **macOS:** open **AvialSync** once, then in **System Settings → Privacy & Security** select **Open
-  Anyway** (on macOS 14 and earlier, right-click **AvialSync** and choose **Open**), or clear
-  quarantine directly with `xattr -dr com.apple.quarantine /Applications/AvialSync.app`.
-- **Windows:** choose **More info → Run anyway** in the SmartScreen prompt.
+- **macOS (15 Sequoia and newer):** double-click **AvialSync** once and click **Done** (*not* Move to
+  Trash) on the *"Apple could not verify AvialSync"* prompt, then open **System Settings → Privacy &
+  Security**, scroll down to **Security**, click **Open Anyway**, and confirm with Touch ID or your
+  password. (On macOS 14 and earlier, right-click **AvialSync** and choose **Open**.) Alternatively,
+  clear the download quarantine attribute directly in Terminal:
+  `xattr -dr com.apple.quarantine /Applications/AvialSync.app` (or `~/Applications/AvialSync.app`).
+- **Windows:** in the Microsoft Defender SmartScreen prompt (*"Windows protected your PC"*), click
+  **More info**, then click **Run anyway**.
+- **Linux:** mark the downloaded file executable once (`chmod +x AvialSync.AppImage`) or enable
+  *Allow executing file as program* in your file manager's properties, then run it.
 
 ### Support boundaries
 

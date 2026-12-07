@@ -262,11 +262,19 @@ tree untouched. One field is deliberately left for after the release: the `sha25
 `packaging/conda/meta.yaml` is the checksum of the sdist PyPI serves, which does not exist until the
 tag has published. Fill it in from the published sdist when submitting the conda-forge update.
 
-### Signing
+### Unsigned distribution and ad-hoc macOS sealing
 
-Release artifacts are not yet code-signed or notarized. The release workflow runs
-`packaging/windows/sign.ps1` and `packaging/macos/sign_notarize.sh` only when their certificate
-secrets are configured on the repository, and none are yet: signing needs an Apple Developer
-account and a Windows code-signing certificate. Until then the workflow builds unsigned
-installers, and every download carries the
-[first-launch warnings](../install.md#first-launch-security-warnings).
+Official AvialSync desktop installers (`AvialSync-Setup.exe`, `AvialSync.dmg`, `AvialSync.AppImage`)
+ship intentionally as **unsigned open-source builds** distributed directly from GitHub Releases rather
+than through the Apple App Store or Microsoft Store (`D-261`). No Apple Developer or Windows
+code-signing secrets are required for a release tag to build and publish:
+
+- On macOS, `release.yml` automatically runs `packaging/macos/sign_notarize.sh adhoc dist/AvialSync.app`
+  to re-sign every nested Mach-O binary and framework bottom-up with a uniform ad-hoc signature (`-`)
+  and verifies that no vendor `TeamIdentifier` remains, so Apple Silicon `amfid` launches the app
+  cleanly once the user grants the one-time
+  [first-launch security approval](../install.md#first-launch-security-warnings).
+- Optional `packaging/windows/sign.ps1` and `packaging/macos/sign_notarize.sh sign`/`notarize` steps
+  remain gated behind `HAS_*` secret-presence flags so downstream forks that supply their own
+  certificates can sign without changing the workflow, while official releases skip them cleanly with
+  zero friction.

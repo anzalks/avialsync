@@ -240,6 +240,7 @@ def test_macos_disk_image_ships_a_launchable_application() -> None:
     assert "make_dmg.sh dist/AvialSync.app" in release_workflow
     assert "sign_notarize.sh adhoc dist/AvialSync.app" in release_workflow
     assert "adhoc_sign_app()" in notarize
+    assert "TeamIdentifier=not set" in notarize
     assert '*.app) ditto "$bundle_dir" "$staging_dir/AvialSync.app"' in make_dmg
     assert "[InstallDelete]" in inno and r'Name: "{app}\_internal"' in inno
     assert "unset PYTHONHOME PYTHONPATH QT_PLUGIN_PATH QML2_IMPORT_PATH" in appimage

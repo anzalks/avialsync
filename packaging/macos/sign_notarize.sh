@@ -90,14 +90,26 @@ notarize_dmg() {
 }
 
 adhoc_sign_app() {
-    # When no Apple Developer ID certificate is configured, nested wheels keep
-    # third-party Team IDs while the main executable is ad-hoc signed, causing
-    # LaunchServices/amfid on Apple Silicon to reject the bundle at launch even
-    # after Gatekeeper approval. Re-sign nested Mach-O files and frameworks
-    # bottom-up with a uniform ad-hoc signature ("-") before sealing the .app.
-    while IFS= read -r -d '' binary; do
-        codesign --force --sign - "$binary"
-    done < <(find "$target/Contents" -type f \( -name '*.dylib' -o -name '*.so' \) -print0)
+    # Official macOS releases ship as unsigned/ad-hoc open-source bundles (not
+    # via the Apple App Store; D-261). Nested wheels carry third-party vendor
+    # Team IDs while the main executable is ad-hoc signed, which would cause
+    # LaunchServices/amfid on Apple Silicon to kill the bundle even after the
+    # user approves Gatekeeper ("Open Anyway"). Re-sign every nested Mach-O
+    # binary (including extensionless helpers) and framework bottom-up with a
+    # uniform ad-hoc signature ("-"), seal the .app, and verify that no vendor
+    # TeamIdentifier survived anywhere inside Contents/.
+    while IFS= read -r -d '' candidate; do
+        case "$candidate" in
+            *.dylib|*.so)
+                codesign --force --sign - "$candidate"
+                ;;
+            *)
+                if [ -x "$candidate" ] && file -b "$candidate" | grep -q 'Mach-O'; then
+                    codesign --force --sign - "$candidate"
+                fi
+                ;;
+        esac
+    done < <(find "$target/Contents" -path "$target/Contents/MacOS" -prune -o -type f -print0)
     while IFS= read -r -d '' framework; do
         codesign --force --sign - "$framework"
     done < <(find "$target/Contents" -depth -type d -name '*.framework' -print0)
@@ -108,6 +120,18 @@ adhoc_sign_app() {
     fi
     codesign --force --sign - "$target"
     codesign --verify --deep --strict --verbose=2 "$target"
+
+    while IFS= read -r -d '' candidate; do
+        if [[ "$candidate" == *.dylib || "$candidate" == *.so || -x "$candidate" ]] && \
+           file -b "$candidate" | grep -q 'Mach-O'; then
+            local team_line
+            team_line=$(codesign -dv "$candidate" 2>&1 | grep '^TeamIdentifier=' || true)
+            if [ -n "$team_line" ] && [ "$team_line" != "TeamIdentifier=not set" ]; then
+                echo "sign_notarize.sh: residual vendor Team ID on $candidate ($team_line)" >&2
+                exit 1
+            fi
+        fi
+    done < <(find "$target/Contents" -type f -print0)
 }
 
 case "$action" in
