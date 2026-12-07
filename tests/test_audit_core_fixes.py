@@ -336,6 +336,14 @@ def test_removed_prop_tombstone_allows_different_prop_kind_reuse(tmp_path: Path)
     props, issues = prop_file.read_props(tmp_path)
     assert written.is_file() and not issues and isinstance(props[0], Ladder)
 
+    # Exact-case future-version sidecar on disk is refused on case-sensitive filesystems too.
+    (tmp_path / "future_prop.toml").write_text(
+        '[prop]\nversion = 99\nkind = "ladder"\nname = "future"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(PropModelError):
+        prop_file.write_prop(tmp_path, Ladder(name="future"))
+
 
 def test_session_io_defaults_sidecar_isolation_and_validation(tmp_path: Path) -> None:
     assert exact_mapping_dir(tmp_path / "trial.avv") == tmp_path / "trial_avv_sync"
