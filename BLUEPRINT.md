@@ -27,8 +27,9 @@
     and nothing prompts (P7, D-088/D-089).
 11. **Nothing is drawn over video that the user cannot turn off.** Every overlay is a registered
     layer with a checkbox in View → Overlays, a persisted visibility, and a default — plugin
-    overlays included. The one locked layer is the D-010 "No Footage" placeholder, because hiding
-    it would let a blank pane read as black footage (P7, D-090).
+    overlays included. Three layers stay locked on for correctness — the D-010 "No Footage"
+    placeholder, active Fix Tracker handles, and snapshot Export frame number — registered and
+    greyed with explanatory tooltips rather than omitted (P7, D-090).
 12. **One authority per user-visible concept.** Actions, settings, and overlays each have exactly
     one registry that owns their label, default, and behaviour. Two places defining the same
     user-facing string is how "Open Video(s)…" and "Open Videos" came to coexist (P7, D-092).
@@ -111,7 +112,7 @@ behaviour, traps), git history, and `archive/plans/` (the executable plans, kept
 | UI/UX review and frame stepping | Imports state their timebase, no one-click cache deletion, proxies where the user chooses, keyboard lanes, bulk relink; frame steps keep their chosen timestamp and picture clicks select the camera | D-243, D-244, D-246 |
 | Prop persistence | Prop TOML owns its projection and recording references, so saved geometry reloads on its own | D-245 |
 | Window composition, Stage A | `ui/main_window.py` 3,440 → 2,302 lines across eight new modules, no function over 60 lines, construction verified identical by inventory; Stage B awaits a decision | D-248 |
-| Multi-view inspection, grouping & scale | Multi-monitor detachment (3D, Imaging, individual cameras, inspector pages), `J`/`K`/`L` shuttle, draggable markers & `1`–`9` ethogram hotkeys, 2D skeleton/trails/5× loupe/epipolar guides/suspect jumps, plot cursor zoom/pan/crosshair/`Stacked`·`Grouped`·`Overlaid`·`Heatmap` modes & grouped visible-only `Values`, perceptual imaging colormaps & 2P ROI linking, co-exposed multi-camera stepping, active-low/session-event TTL grid & clip exports, and full-scale NWB/session hardening | D-249 – D-254 |
+| Multi-view inspection, grouping & scale | Multi-monitor detachment (3D, Imaging, individual cameras, inspector pages), `J`/`K`/`L` shuttle, draggable markers & `1`–`9` ethogram hotkeys, 2D skeleton/trails/3× loupe/epipolar guides/suspect jumps, plot cursor zoom/pan/crosshair/`Stacked`·`Grouped`·`Overlaid`·`Heatmap` modes & grouped visible-only `Values`, perceptual imaging colormaps & 2P ROI linking, co-exposed multi-camera stepping, active-low/session-event TTL grid & clip exports, and full-scale NWB/session hardening | D-249 – D-254, D-260 |
 | Reprojected pose & prop tracking exports | Registered `3D reprojection skeleton` overlay (solo-white / dual-pastel comparison), per-camera `Pick Reprojection Markers…` & drop-in `*_reprojected.csv` export; frame-matched `*_prop_3d.csv` / `*_prop_2d.csv` exports, `Pick Prop Tracking Features…`, live derived kinematic plotting, and 1-to-1 CSV re-import | D-255, D-256 |
 | UX polish, stimulus blinker, camera timings & demo guide | `Log` and `Edits` inspector tabs, accent checkmarks, synced A–B / plot measure pins, `camera.stimulus_blinker` overlay, `Export Annotation Grid…`, `Grid View` & `Pan Videos` toolbar tools, `Clock drift:` wording, `Align Camera Frame Timings…` + sidecar auto-detection, and non-modal **Demo Mode** workspace guide popup | D-257 – D-259 |
 

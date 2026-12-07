@@ -70,7 +70,7 @@ def skeleton_comparison_colors(
 
 
 _LOUPE_SIZE = 136
-_LOUPE_ZOOM = 5.0
+_LOUPE_ZOOM = 3.0
 _cached_settings_revision: int = -1
 _cached_marker_radius: int | None = None
 _cached_confidence_threshold: float | None = None
@@ -394,7 +394,7 @@ def draw_magnifier_loupe(
     top_left_y: int = 34,
     chrome: Sequence[QRectF] = (),
 ) -> None:
-    """Paint a 5x corner magnifier inset around *video_xy* during precision edits."""
+    """Paint a 3x corner magnifier inset around *video_xy* during precision edits."""
     if image is None or image.isNull() or widget_width < 180 or widget_height < 180:
         return
     vx, vy = video_xy

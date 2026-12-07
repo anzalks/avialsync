@@ -6,6 +6,7 @@ import dataclasses
 from pathlib import Path
 
 import numpy as np
+import pytest
 from PySide6.QtGui import QColor, QImage, QPainter
 
 from avialsync.core.calibration import CameraModel, ImageCorrection, epipolar_curve
@@ -19,6 +20,8 @@ from avialsync.ui.controllers.custom_marker_controller import MarkerPlacement
 from avialsync.ui.main_window import MainWindow
 from avialsync.ui.marker_overlay import ResolvedPoint
 from avialsync.ui.pose_overlay_extras import (
+    _LOUPE_SIZE,
+    _LOUPE_ZOOM,
     draw_2d_skeleton,
     draw_epipolar_guides,
     draw_magnifier_loupe,
@@ -281,3 +284,34 @@ def test_epipolar_guides_for_marker_placement_and_active_drag(qtbot) -> None:
     window._help_controller.on_setting_changed("overlays/marker_radius")
     app_settings().remove("overlays/marker_radius")
     assert marker_radius() == 5
+
+
+def test_magnifier_loupe_uses_3x_zoom_factor() -> None:
+    """Loupe uses 3x magnification (60% of 5x), keeping landmarks ~18 px away in view."""
+    assert _LOUPE_SIZE == 136
+    assert _LOUPE_ZOOM == pytest.approx(3.0)
+
+    frame = QImage(320, 240, QImage.Format.Format_RGB888)
+    frame.fill(QColor(20, 20, 20))
+    # Landmark 18 px right of cursor (100, 100): excluded by 5x (+/-13.6 px),
+    # included by 3x (+/-22.7 px).
+    for dx in range(117, 120):
+        for dy in range(99, 102):
+            frame.setPixelColor(dx, dy, QColor(0, 220, 0))
+
+    out = QImage(320, 240, QImage.Format.Format_ARGB32_Premultiplied)
+    out.fill(QColor(0, 0, 0, 0))
+    painter = QPainter(out)
+    try:
+        draw_magnifier_loupe(painter, frame, (100.0, 100.0), 320, 240, 1.0, 0.0, 0.0)
+    finally:
+        painter.end()
+
+    found_landmark = any(
+        out.pixelColor(x, y).green() > 180
+        and out.pixelColor(x, y).red() < 40
+        and out.pixelColor(x, y).blue() < 40
+        for x in range(178, 306)
+        for y in range(96, 108)
+    )
+    assert found_landmark

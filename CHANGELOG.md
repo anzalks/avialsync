@@ -6,6 +6,9 @@ full history is in git. Versions follow the tags in the repository.
 
 ## Unreleased
 
+### Changed
+- Reduced the `camera.loupe` corner precision magnifier inset from `5×` to `3×` magnification (60 % of the prior zoom factor) during `Fix Tracker` drags and 3D marker placement so surrounding anatomical and apparatus landmarks stay visible inside the inset (`D-260`).
+
 ### Fixed
 - **Session document, timing, and sidecar validation (`core/`):** `SessionDocument` now emits dirty-state transitions when cleared and stays dirty when a clean save checkpoint is evicted or undone across (`D-087`, `D-088`); `PyramidBuilder` preserves gap spans and sub-sample gaps across decimation boundaries; `MasterClock` clamps reversed/out-of-bounds A/B loop markers when bounds shrink; `TimeWarp` validates monotonic gap intervals; exact-sync `.npz`, pose, point-edit, identity-swap, prop TOML, and calibration readers reject malformed records cleanly instead of crashing on corrupted inputs (`D-160`, `D-201`).
 - **Playback, video decoding, and background job cancellation (`engine/`):** import, proxy, drop-scan, stimulus-grid, annotation-frame, and changes-export workers honour cooperative cancellation without emitting false completion notifications or leaving orphaned output files (`D-091`, `D-107`); `Player` wraps A/B loops cleanly in forward and reverse playback and steps across VFR/gapped cameras without getting stuck on sub-millisecond deltas (`D-075`, `D-250`); `SegmentedReader` releases open segment containers at LRU eviction and close; high-bit-depth display LUTs clamp invalid level windows safely (`D-093`).

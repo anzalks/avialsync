@@ -129,7 +129,7 @@ avialsync/                          # repo root = GitHub repo `avialsync`
 │   │   ├── video_pane.py             # decode→blit; ONE path on all OSes (D-075 removed the per-OS split)
 │   │   ├── video_timing.py           # timestamp rates, OSD text, frame lookup/step behavior
 │   │   ├── video_overlay.py          # transparent overlay; multi-source 2D pose tracks + legend (D-046)
-│   │   ├── pose_overlay_extras.py    # 2D/reprojected skeletons, trails, low-confidence rings, 5x loupe & epipolar guides (D-251, D-255)
+│   │   ├── pose_overlay_extras.py    # 2D/reprojected skeletons, trails, low-confidence rings, 3x loupe & epipolar guides (D-251, D-255, D-260)
 │   │   ├── pose_suspects.py          # off-thread low-confidence / jump-spike suspect frame scanner (D-251)
 │   │   ├── reprojection_markers_dialog.py / reprojected_pose_export.py # per-camera reprojection marker picker & CSV export UI (D-255)
 │   │   ├── props_app.py / props_panel.py / wheel_tab.py # Props inspector (wheel, ladder, belt, ball; D-162–D-166)
