@@ -121,7 +121,10 @@ def cache_entry_pinned(directory: Path) -> bool:
     reservation then prevents new pins throughout the slower disk operation.
     """
     base = directory.absolute()
-    return any(path == base or path.parent.parent == base for path in _PINNED)
+    return any(
+        path == base or (path.parent.name == "edited" and path.parent.parent == base)
+        for path in _PINNED
+    )
 
 
 def cache_entry_mutating(directory: Path) -> bool:

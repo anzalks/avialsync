@@ -97,6 +97,8 @@ class IntegrityFlags:
             labels.append("Non-zero drift set")
         if self.fps_provisional:
             labels.append("FPS is provisional (no video loaded)")
+        if self.frames_dropped:
+            labels.append("Dropped frames detected")
         return labels
 
     def as_dict(self) -> dict[str, Any]:

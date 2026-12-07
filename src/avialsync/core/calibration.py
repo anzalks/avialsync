@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import dataclasses
 import tomllib
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
@@ -49,7 +49,7 @@ from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
 
 from avialsync.core.errors import CalibrationError
-from avialsync.core.toml_format import toml_value, write_atomic
+from avialsync.core.toml_format import toml_key, toml_value, write_atomic
 
 __all__ = [
     "ImageCorrection",
@@ -313,6 +313,8 @@ def parse_calibration(text: str, path: Path | str = "calibration.toml") -> Calib
     if not cameras:
         raise CalibrationError(f"{path.name} describes no cameras.")
     metadata = document.get("metadata", {})
+    if not isinstance(metadata, Mapping):
+        raise CalibrationError(f"Metadata in {path.name} must be a TOML table.")
     return Calibration(
         cameras=tuple(cameras),
         metadata={str(k): v for k, v in metadata.items() if isinstance(v, (str, float, int, bool))},
@@ -382,7 +384,9 @@ def write_calibration(path: Path | str, calibration: Calibration) -> Path:
             "",
         ]
     lines.append("[metadata]")
-    lines += [f"{key} = {toml_value(value)}" for key, value in calibration.metadata.items()]
+    lines += [
+        f"{toml_key(key)} = {toml_value(value)}" for key, value in calibration.metadata.items()
+    ]
     return write_atomic(path, lines, kind="calibration")
 
 
@@ -408,6 +412,8 @@ def triangulate(
         rows.append(x * projection[2] - projection[0])
         rows.append(y * projection[2] - projection[1])
     solution = np.linalg.svd(np.asarray(rows))[2][-1]
+    if abs(float(solution[3])) <= 1e-12:
+        raise CalibrationError("Camera rays are parallel or degenerate and do not intersect.")
     point: np.ndarray = solution[:3] / solution[3]
     errors = [
         float(np.linalg.norm(camera.project(point)[0] - np.asarray(pixel)))
@@ -469,7 +475,11 @@ def _normalising_transform(points: np.ndarray) -> np.ndarray:
     """Hartley normalisation: centre, and scale to unit mean distance."""
     dimension = points.shape[1]
     centre = points.mean(axis=0)
-    spread = np.linalg.norm(points - centre, axis=1).mean() / np.sqrt(dimension)
+    spread = float(np.linalg.norm(points - centre, axis=1).mean() / np.sqrt(dimension))
+    if not np.isfinite(spread) or spread <= 1e-12:
+        raise CalibrationError(
+            "Point correspondences are collinear or identical and cannot fit a camera."
+        )
     transform = np.eye(dimension + 1)
     transform[:dimension, :dimension] /= spread
     transform[:dimension, dimension] = -centre / spread
@@ -549,14 +559,18 @@ def fit_camera(
     rng = np.random.default_rng(seed)
     sample = rng.permutation(len(world))[:_FIT_SAMPLES]
 
-    projection = _direct_linear_transform(world[sample], pixels[sample])
-    for _ in range(3):
-        projected = np.column_stack((world[sample], np.ones(len(sample)))) @ projection.T
-        residual = np.linalg.norm(projected[:, :2] / projected[:, 2:3] - pixels[sample], axis=1)
-        sample = sample[residual <= np.percentile(residual, _TRIM_PERCENTILE)]
+    try:
         projection = _direct_linear_transform(world[sample], pixels[sample])
+        for _ in range(3):
+            projected = np.column_stack((world[sample], np.ones(len(sample)))) @ projection.T
+            depths = np.where(np.abs(projected[:, 2:3]) > 1e-12, projected[:, 2:3], 1e-12)
+            residual = np.linalg.norm(projected[:, :2] / depths - pixels[sample], axis=1)
+            sample = sample[residual <= np.percentile(residual, _TRIM_PERCENTILE)]
+            projection = _direct_linear_transform(world[sample], pixels[sample])
 
-    intrinsic, rotation, translation = _decompose(projection)
+        intrinsic, rotation, translation = _decompose(projection)
+    except np.linalg.LinAlgError as exc:
+        raise CalibrationError(f"Degenerate camera geometry for {name}: {exc}") from exc
     start = np.concatenate(
         (
             Rotation.from_matrix(rotation).as_rotvec(),

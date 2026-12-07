@@ -185,7 +185,20 @@ class MappedChannelReader:
         return value + (after - value) * (source_time - t0) / (t1 - t0)
 
     def value_at(self, t_master: float) -> float:
+        if not self._time_map.contains_master_time(t_master):
+            return float("nan")
         return self._reader.value_at(self._time_map.to_source(t_master))
+
+    def _source_window(
+        self, t0: float | None, t1: float | None
+    ) -> tuple[float | None, float | None]:
+        source_t0 = None if t0 is None else self._time_map.to_source(t0)
+        source_t1 = None if t1 is None else self._time_map.to_source(t1)
+        exact_bounds = self._time_map.exact_source_bounds()
+        if exact_bounds is not None:
+            source_t0 = exact_bounds[0] if source_t0 is None else max(source_t0, exact_bounds[0])
+            source_t1 = exact_bounds[1] if source_t1 is None else min(source_t1, exact_bounds[1])
+        return source_t0, source_t1
 
     def raw_slice(
         self, t0_master: float, t1_master: float
@@ -207,8 +220,7 @@ class MappedChannelReader:
         """Yield bounded ``(t_master, v)`` chunks."""
         if self._range_outside(t0, t1):
             return
-        source_t0 = None if t0 is None else self._time_map.to_source(t0)
-        source_t1 = None if t1 is None else self._time_map.to_source(t1)
+        source_t0, source_t1 = self._source_window(t0, t1)
         for times, values in self._reader.iter_raw_chunks(chunk_size, source_t0, source_t1):
             yield self._time_map.to_master_array(times), values
 
@@ -221,8 +233,7 @@ class MappedChannelReader:
         """Yield bounded master-time, value, and gap arrays for export."""
         if self._range_outside(t0, t1):
             return
-        source_t0 = None if t0 is None else self._time_map.to_source(t0)
-        source_t1 = None if t1 is None else self._time_map.to_source(t1)
+        source_t0, source_t1 = self._source_window(t0, t1)
         for times, values, gaps in self._reader.iter_raw_chunks_with_gaps(
             chunk_size, source_t0, source_t1
         ):

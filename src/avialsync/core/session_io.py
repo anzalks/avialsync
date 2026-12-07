@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import zipfile
 from collections.abc import Callable, Sequence
 from functools import partial
 from pathlib import Path
@@ -13,6 +14,7 @@ from typing import Any, TypeVar
 import numpy as np
 from numpy.typing import NDArray
 
+from avialsync.core import sidecar_names
 from avialsync.core.drift import drift_from_legacy_entry
 from avialsync.core.timeline import PreparedExactMapping
 
@@ -32,7 +34,9 @@ def exact_mapping_dir(session_path: Path) -> Path:
     a decision, and the session will not open without the arrays it names.
     Keeping them out of the cache root is what makes that root safe to delete.
     """
-    return session_path.with_name(f"{session_path.stem}{EXACT_MAPPING_DIR_SUFFIX}")
+    if session_path.suffix:
+        return sidecar_names.beside(session_path, "_sync")
+    return session_path.with_name(f"{session_path.name}{EXACT_MAPPING_DIR_SUFFIX}")
 
 
 def parse_video_entries(data: dict[str, Any], factory: Callable[..., _EntryT]) -> list[_EntryT]:
@@ -81,7 +85,7 @@ def parse_sensor_entries(data: dict[str, Any], factory: Callable[..., _EntryT]) 
             # Pre-v6 sessions have no sensor mapping; identity is correct.
             offset=float(s.get("offset", 0.0)),
             drift_ms_per_hour=drift_from_legacy_entry(s),
-            tracking_overlay_visible=bool(s.get("tracking_overlay_visible", False)),
+            tracking_overlay_visible=bool(s.get("tracking_overlay_visible", True)),
             tracking_plot_visible=bool(s.get("tracking_plot_visible", False)),
         )
         for s in data.get("sensors", [])
@@ -200,15 +204,28 @@ def prune_exact_sidecars(sidecar_dir: Path, keep_files: set[Path]) -> None:
             sidecar_dir.rmdir()
 
 
-def _reusable_sidecar_digest(mapping_path: Path) -> str | None:
-    """Return SHA-256 hex digest if *mapping_path* exists and is non-empty, else ``None``."""
+def _reusable_sidecar_digest(
+    mapping_path: Path,
+    master_c: NDArray[np.float64] | None = None,
+    source_c: NDArray[np.float64] | None = None,
+) -> str | None:
+    """Return SHA-256 hex digest if *mapping_path* is a valid exact-sync sidecar."""
     try:
         if not mapping_path.is_file() or mapping_path.stat().st_size <= 0:
             return None
         raw = mapping_path.read_bytes()
-    except OSError:
+        with np.load(mapping_path) as arrays:
+            stored_master = np.asarray(arrays["master"], dtype=np.float64)
+            stored_source = np.asarray(arrays["source"], dtype=np.float64)
+        if len(stored_master) != len(stored_source) or len(stored_master) < 2:
+            return None
+        if master_c is not None and not np.array_equal(stored_master, master_c):
+            return None
+        if source_c is not None and not np.array_equal(stored_source, source_c):
+            return None
+    except (KeyError, OSError, ValueError, zipfile.BadZipFile):
         return None
-    return hashlib.sha256(raw).hexdigest() if raw else None
+    return hashlib.sha256(raw).hexdigest()
 
 
 def save_session_file(
@@ -229,7 +246,7 @@ def save_session_file(
         master_c = np.ascontiguousarray(master, dtype=np.float64)
         source_c = np.ascontiguousarray(source, dtype=np.float64)
         mapping_path = sidecar_dir / exact_pair_filename(master_c, source_c)
-        digest = _reusable_sidecar_digest(mapping_path)
+        digest = _reusable_sidecar_digest(mapping_path, master_c, source_c)
         if digest is None:
             sidecar_dir.mkdir(parents=True, exist_ok=True)
             publish(
@@ -273,7 +290,11 @@ def load_exact_sidecars(
         if mapping is None:
             continue
         try:
+            if not isinstance(mapping, dict):
+                raise TypeError("exact_mapping must be an object")
             mapping_path = base_dir / str(mapping["file"])
+            if not mapping_path.resolve().is_relative_to(base_dir.resolve()):
+                raise ValueError("sidecar path escapes session directory")
             file_bytes = mapping_path.read_bytes()
             if hashlib.sha256(file_bytes).hexdigest() != str(mapping["sha256"]):
                 raise ValueError("checksum mismatch")
@@ -283,7 +304,7 @@ def load_exact_sidecars(
             if len(master) != len(source) or len(master) != int(mapping["count"]):
                 raise ValueError("array length mismatch")
             prepared = PreparedExactMapping.prepare(master, source)
-        except (KeyError, OSError, ValueError):
+        except (KeyError, OSError, TypeError, ValueError, zipfile.BadZipFile):
             raise ValueError(f"Invalid exact synchronization sidecar for entry {index}.") from None
         sidecars.append((index, prepared))
     return sidecars

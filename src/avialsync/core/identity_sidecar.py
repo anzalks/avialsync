@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import csv
 import datetime as _datetime
+import io
 import json
 import logging
 from dataclasses import dataclass, field
@@ -210,17 +211,20 @@ def write(
         lines.append("# groups: " + json.dumps([group.as_dict() for group in carried]))
     if not events:
         lines.append("# no identity swaps recorded")
-    lines.append(",".join(_COLUMNS))
+    csv_buf = io.StringIO()
+    writer = csv.writer(csv_buf, lineterminator="\n")
+    writer.writerow(_COLUMNS)
     for event in sorted(events):
         parts = _PART_SEPARATOR.join(event.parts) if event.parts else _ALL
-        lines.append(f"{event.index},{event.group},{event.lanes[0]},{event.lanes[1]},{parts}")
+        writer.writerow([event.index, event.group, event.lanes[0], event.lanes[1], parts])
+    body = "\n".join(lines) + "\n" + csv_buf.getvalue()
 
     # Same atomic shape as the corrections writer: a temporary file in the
     # target's own directory, then one rename. A half-written sidecar is the
     # one outcome that would lose work rather than merely fail.
     return publish(
         target,
-        lambda temporary: temporary.write_text("\n".join(lines) + "\n", encoding="utf-8"),
+        lambda temporary: temporary.write_text(body, encoding="utf-8"),
         kind="identity-swap",
         sources=(path,),
     )

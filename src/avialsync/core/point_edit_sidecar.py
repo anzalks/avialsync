@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import csv
 import datetime as _datetime
+import io
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -183,17 +184,20 @@ def write(source: Path | str, entries: list[Correction]) -> Path:
     lines.append(f"# software: {metadata['software']}")
     if not entries:
         lines.append("# no corrections recorded")
-    lines.append(",".join(_COLUMNS))
+    csv_buf = io.StringIO()
+    writer = csv.writer(csv_buf, lineterminator="\n")
+    writer.writerow(_COLUMNS)
     for entry in sorted(entries, key=lambda item: (item.frame, item.bodypart)):
         shown = entry.shown_as or entry.bodypart
-        lines.append(f"{entry.frame},{entry.bodypart},{entry.x!r},{entry.y!r},{shown}")
+        writer.writerow([entry.frame, entry.bodypart, repr(entry.x), repr(entry.y), shown])
+    body = "\n".join(lines) + "\n" + csv_buf.getvalue()
 
     # Same atomic shape as the session writer: a temporary file in the target's
     # own directory, then one rename. A half-written corrections file is the one
     # outcome that would lose work rather than merely fail.
     return publish(
         target,
-        lambda temporary: temporary.write_text("\n".join(lines) + "\n", encoding="utf-8"),
+        lambda temporary: temporary.write_text(body, encoding="utf-8"),
         kind="pointfix",
         sources=(path,),
     )

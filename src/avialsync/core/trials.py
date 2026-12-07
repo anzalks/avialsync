@@ -277,7 +277,7 @@ def _empty_stretches(a: float, b: float, inside: np.ndarray, period: float) -> l
     times = np.asarray(inside, dtype=np.float64)
     times = times[(times > a) & (times < b)]
     if not len(times):
-        return [(a, b)]
+        return [(a, b)] if period <= 0.0 or b - a > period * GAP_FACTOR else []
     if period <= 0.0 and len(times) > 1:
         period = float(np.median(np.diff(times)))
     tolerance = period * GAP_FACTOR
@@ -337,7 +337,13 @@ class TimeWarp:
     """
 
     def __init__(self, gaps: Sequence[Span] = ()) -> None:
-        self.gaps: tuple[Span, ...] = tuple(sorted((float(a), float(b)) for a, b in gaps if b > a))
+        merged: list[Span] = []
+        for a, b in sorted((float(a), float(b)) for a, b in gaps if b > a):
+            if merged and a <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+            else:
+                merged.append((a, b))
+        self.gaps: tuple[Span, ...] = tuple(merged)
         self._starts = np.asarray([a for a, _b in self.gaps], dtype=np.float64)
         self._ends = np.asarray([b for _a, b in self.gaps], dtype=np.float64)
         self._removed = np.cumsum(self._ends - self._starts, dtype=np.float64)
@@ -380,8 +386,14 @@ class TimeWarp:
         if not self.gaps:
             return float(v)
         ahead = int(np.searchsorted(self._breaks, v, side="right"))
-        if ahead < len(self._breaks) and self._breaks[ahead] - v <= snap:
-            return self.gaps[ahead][1]
+        if ahead < len(self._breaks):
+            limit = (
+                min(snap, 0.5 * float(self._breaks[ahead] - self._breaks[ahead - 1]))
+                if ahead > 0
+                else snap
+            )
+            if self._breaks[ahead] - v <= limit:
+                return self.gaps[ahead][1]
         index = ahead - 1
         if index < 0:
             return float(v)

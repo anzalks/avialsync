@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
@@ -23,7 +22,7 @@ from avialsync.core.prop_tracking_kinematics import (
 )
 from avialsync.core.prop_tracking_selection import (
     derived_specs_for_prop,
-    generated_ladder_rungs,
+    ladder_feature_points,
     prop_features_for,
     sanitize_feature_token,
 )
@@ -152,35 +151,7 @@ def _eval_ladder(
     cameras: Mapping[str, CameraModel],
     wanted: tuple[str, ...],
 ) -> dict[str, np.ndarray]:
-    resolved = (
-        dataclasses.replace(ladder, steps=tuple(s.resolved(cameras) for s in ladder.steps))
-        if cameras
-        else ladder
-    )
-    static_pts: dict[str, tuple[float, float, float]] = {}
-    used_ids: set[str] = set()
-    for step_idx, step in enumerate(resolved.steps):
-        base = sanitize_feature_token(step.label, f"step_{step_idx}")
-        while base in used_ids:
-            base = f"{base}_{step_idx}"
-        used_ids.add(base)
-        if len(step.points) == 1:
-            if (p0 := step.points[0].xyz) is not None:
-                static_pts[base] = p0
-        elif len(step.points) == 2:
-            for side_idx, side in enumerate(("left", "right")):
-                if (ps := step.points[side_idx].xyz) is not None:
-                    static_pts[f"{base}_{side}"] = ps
-        else:
-            for pt_idx, pt in enumerate(step.points):
-                if pt.xyz is not None:
-                    static_pts[f"{base}_pt_{pt_idx}"] = pt.xyz
-    for num, ends in generated_ladder_rungs(resolved):
-        if len(ends) == 1:
-            static_pts[f"est_step_{num}"] = ends[0]
-        else:
-            static_pts[f"est_rung_{num}_left"] = ends[0]
-            static_pts[f"est_rung_{num}_right"] = ends[1]
+    static_pts = {spec.feature_id: xyz for spec, xyz in ladder_feature_points(ladder, cameras)}
     return {fid: constant_xyz(static_pts[fid], count) for fid in wanted}
 
 

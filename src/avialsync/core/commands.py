@@ -37,6 +37,7 @@ __all__ = [
     "SetChannelVisibleCommand",
     "SetChannelGroupVisibleCommand",
     "SetOverlayVisibleCommand",
+    "ClearCameraOverlayOverridesCommand",
     "SetTrackingVisibleCommand",
     "SetOriginalTrackerVisibleCommand",
     "SetTrackedPointCommand",
@@ -410,13 +411,17 @@ class SetOverlayVisibleCommand:
     """Show or hide a registered overlay layer.
 
     ``camera`` is ``None`` for the global default and a camera path for a
-    per-pane override.
+    per-pane override.  When ``has_before_override`` is True, ``before_override``
+    records the camera's prior override (``None`` when it followed the global
+    menu) so undoing restores inheritance instead of pinning the opposite state.
     """
 
     overlay_id: str
     visible: bool
     camera: str | None = None
     display_name: str = ""
+    before_override: bool | None = None
+    has_before_override: bool = False
     command_id: str = "overlay.visible"
 
     @property
@@ -429,7 +434,35 @@ class SetOverlayVisibleCommand:
         target.set_overlay_visible(self.overlay_id, self.camera, self.visible)
 
     def revert(self, target: MutationTarget) -> None:
-        target.set_overlay_visible(self.overlay_id, self.camera, not self.visible)
+        prior: bool | None = (
+            self.before_override
+            if self.camera is not None and self.has_before_override
+            else not self.visible
+        )
+        target.set_overlay_visible(self.overlay_id, self.camera, prior)
+
+
+@dataclasses.dataclass
+class ClearCameraOverlayOverridesCommand:
+    """Reset per-camera overlay overrides on one camera back to global defaults."""
+
+    camera: str
+    before: dict[str, bool]
+    display_name: str = ""
+    command_id: str = "overlay.clear_camera"
+
+    @property
+    def label(self) -> str:
+        target_name = self.display_name or "this camera"
+        return f"Follow View menu overlays on {target_name}"
+
+    def apply(self, target: MutationTarget) -> None:
+        for overlay_id in self.before:
+            target.set_overlay_visible(overlay_id, self.camera, None)
+
+    def revert(self, target: MutationTarget) -> None:
+        for overlay_id, was_visible in self.before.items():
+            target.set_overlay_visible(overlay_id, self.camera, was_visible)
 
 
 @dataclasses.dataclass
@@ -505,6 +538,7 @@ class SetTrackedPointCommand:
     #: force, and is carried so undo and redo record the same provenance the
     #: original drag did.
     shown_as: str = ""
+    before_shown_as: str | None = None
     command_id: str = "tracking.point"
 
     @property
@@ -520,7 +554,8 @@ class SetTrackedPointCommand:
         target.set_tracked_point(self.source_id, self.point, self.index, self.after, self.shown_as)
 
     def revert(self, target: MutationTarget) -> None:
-        target.set_tracked_point(self.source_id, self.point, self.index, self.before, self.shown_as)
+        prior_shown = self.shown_as if self.before_shown_as is None else self.before_shown_as
+        target.set_tracked_point(self.source_id, self.point, self.index, self.before, prior_shown)
 
 
 @dataclasses.dataclass

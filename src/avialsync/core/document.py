@@ -126,8 +126,10 @@ class MutationTarget(Protocol):
     def set_channel_visible(self, source_id: str, channel: str, visible: bool) -> None:
         """Show or hide one channel of a time-series source."""
 
-    def set_overlay_visible(self, overlay_id: str, camera: str | None, visible: bool) -> None:
-        """Show or hide a registered overlay layer, globally or for one camera."""
+    def set_overlay_visible(
+        self, overlay_id: str, camera: str | None, visible: bool | None
+    ) -> None:
+        """Show or hide a registered overlay layer, or clear a camera override with None."""
 
     def set_tracking_visible(self, source_id: str, surface: str, visible: bool) -> None:
         """Show or hide one tracking source on its overlay/view or plot surface."""
@@ -468,10 +470,15 @@ class Document:
         """Drop the redo stack after a new command diverges from it.
 
         Those commands are unreachable from here on, so anything they hold for
-        undo's benefit is released with them.
+        undo's benefit is released with them.  If the last save point sat on
+        that discarded redo branch, no remaining depth represents the saved
+        file until the user saves again.
         """
         if not self._undone:
             return
+        if self._clean_depth > len(self._done):
+            self._clean_depth = len(self._done)
+            self._evicted = True
         released(self._undone)
         self._undone.clear()
 

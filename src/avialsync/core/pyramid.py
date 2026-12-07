@@ -887,15 +887,16 @@ class PyramidReader:
             return float("nan") if t_target - t[-1] > 0.1 else float(vmin[-1])
 
         if t[idx] == t_target:
-            return float(vmin[idx]) if not gap[idx] else float("nan")
+            return float(vmin[idx])
 
         if idx == 0:
             return float("nan") if t[0] - t_target > 0.1 else float(vmin[0])
 
         left_idx = idx - 1
         right_idx = idx
+        if gap[left_idx]:
+            return float("nan")
 
         if (t_target - t[left_idx]) <= (t[right_idx] - t_target):
-            return float(vmin[left_idx]) if not gap[left_idx] else float("nan")
-        else:
-            return float(vmin[right_idx]) if not gap[right_idx] else float("nan")
+            return float(vmin[left_idx])
+        return float(vmin[right_idx])

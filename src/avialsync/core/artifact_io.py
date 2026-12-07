@@ -36,7 +36,8 @@ def _validate(target: Path, kind: ArtifactKind, sources: Iterable[Path | str]) -
     """Reject destinations that could damage loaded data or the cache."""
     if not target.name or any(char in _INVALID_WINDOWS for char in target.name):
         raise ExportError(f"{target.name!r} is not a portable file name")
-    if target.name.rstrip(" .") != target.name or target.stem.upper() in _RESERVED_WINDOWS:
+    base_stem = target.name.split(".", 1)[0].upper()
+    if target.name.rstrip(" .") != target.name or base_stem in _RESERVED_WINDOWS:
         raise ExportError(f"{target.name!r} is not a portable file name")
     resolved = target.resolve()
     if resolved.is_relative_to(cache_root().resolve()):

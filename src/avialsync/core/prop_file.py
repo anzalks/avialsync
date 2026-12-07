@@ -125,13 +125,17 @@ def _assert_owned(target: Path, name: str, kind: PropKind) -> bool:
     try:
         document = tomllib.loads(read_text(target))
         head = _mapping(document["prop"])
+        stored_kind = head.get("kind")
         if (
             _integer(head["version"]) != PROP_VERSION
-            or head.get("kind") != kind
+            or stored_kind not in ("ladder", "wheel", "belt", "ball")
             or _text(head["name"]) != name
         ):
             raise PropModelError("A different or newer prop file already uses this name.")
-        _flag(head, "removed")
+        if _flag(head, "removed"):
+            return False
+        if stored_kind != kind:
+            raise PropModelError("A different or newer prop file already uses this name.")
         prop, issue = _parse(document, target)
         if issue is not None:
             raise PropModelError("An unreadable prop file already uses this name.")

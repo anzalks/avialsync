@@ -11,13 +11,21 @@ Headless.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import numpy as np
 
 from avialsync.core.artifact_io import publish
 
-__all__ = ["toml_value", "write_atomic"]
+__all__ = ["toml_key", "toml_value", "write_atomic"]
+
+_BARE_KEY = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def toml_key(key: str) -> str:
+    """Format a TOML key, quoting anything outside bare ``[A-Za-z0-9_-]+``."""
+    return key if _BARE_KEY.match(key) else toml_value(key)
 
 
 def toml_value(value: object) -> str:
@@ -27,7 +35,8 @@ def toml_value(value: object) -> str:
     if isinstance(value, str):
         # JSON's basic-string escapes are also TOML basic-string escapes;
         # unlike a two-character replacement they cover pasted newlines.
-        return json.dumps(value, ensure_ascii=False)
+        # TOML additionally forbids raw U+007F (DEL) inside basic strings.
+        return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
     if isinstance(value, (int, np.integer)):
         return str(int(value))
     if isinstance(value, (float, np.floating)):

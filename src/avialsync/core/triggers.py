@@ -286,6 +286,9 @@ def extract_pulses(
                 previous_high = None
                 unknown = True
             if sample_unknown:
+                if is_finite and bool(highs[idx]) and not unknown_counted:
+                    incomplete += 1
+                    unknown_counted = True
                 gap_after_previous = gap_after
                 continue
             high = bool(highs[idx])

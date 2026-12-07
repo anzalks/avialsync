@@ -22,8 +22,10 @@ __all__ = [
     "derived_specs_for_prop",
     "generated_ladder_rungs",
     "is_derived_prop_channel",
+    "ladder_feature_points",
     "prop_features_for",
     "sanitize_feature_token",
+    "unique_feature_id",
 ]
 
 #: Known derived kinematic channel suffixes and their default units when imported via AOLEksLoader.
@@ -65,6 +67,17 @@ def sanitize_feature_token(raw: str, fallback: str = "point") -> str:
     if cleaned.endswith(("_x", "_y", "_z")):
         cleaned = f"{cleaned}_pt"
     return cleaned
+
+
+def unique_feature_id(candidate: str, used_ids: set[str]) -> str:
+    """Return *candidate* (or ``candidate_2``, ``candidate_3``, ...) and record it in *used_ids*."""
+    chosen = candidate
+    suffix = 2
+    while chosen in used_ids:
+        chosen = f"{candidate}_{suffix}"
+        suffix += 1
+    used_ids.add(chosen)
+    return chosen
 
 
 @dataclass(frozen=True)
@@ -121,7 +134,8 @@ def derived_specs_for_prop(prop: PhysicalProp) -> tuple[tuple[str, str, str], ..
 
 
 def _wheel_features(wheel: Wheel) -> tuple[PropFeatureSpec, ...]:
-    clicked_bars = set(wheel.fit.indices)
+    bar_count = wheel.geometry.bar_count
+    clicked_bars = {idx % bar_count for idx in wheel.fit.indices}
     specs: list[PropFeatureSpec] = [
         PropFeatureSpec("centre", "Wheel centre", "Axle & centre", clicked_reference=True),
         PropFeatureSpec("axle_left", "Axle (left plate)", "Axle & centre", clicked_reference=True),
@@ -151,63 +165,86 @@ def _wheel_features(wheel: Wheel) -> tuple[PropFeatureSpec, ...]:
     return tuple(specs)
 
 
-def _ladder_features(
+def ladder_feature_points(
     ladder: Ladder, cameras: Mapping[str, CameraModel]
-) -> tuple[PropFeatureSpec, ...]:
+) -> tuple[tuple[PropFeatureSpec, Point3], ...]:
+    """Return ``(PropFeatureSpec, xyz)`` pairs with unique feature IDs across steps and rungs."""
     resolved = (
         dataclasses.replace(ladder, steps=tuple(s.resolved(cameras) for s in ladder.steps))
         if cameras
         else ladder
     )
-    specs: list[PropFeatureSpec] = []
-    used_ids: set[str] = set()
+    items: list[tuple[PropFeatureSpec, Point3]] = []
+    used_bases: set[str] = set()
+    used_feature_ids: set[str] = set()
     for step_idx, step in enumerate(resolved.steps):
         base = sanitize_feature_token(step.label, f"step_{step_idx}")
-        while base in used_ids:
+        while base in used_bases:
             base = f"{base}_{step_idx}"
-        used_ids.add(base)
-        valid_pts = [pt for pt in step.points if pt.xyz is not None]
-        if not valid_pts:
-            continue
+        used_bases.add(base)
         if len(step.points) == 1:
-            specs.append(PropFeatureSpec(base, step.label, "Clicked steps", clicked_reference=True))
+            if (p0 := step.points[0].xyz) is not None:
+                fid = unique_feature_id(base, used_feature_ids)
+                items.append(
+                    (
+                        PropFeatureSpec(fid, step.label, "Clicked steps", clicked_reference=True),
+                        p0,
+                    )
+                )
         elif len(step.points) == 2:
             for side_idx, side in enumerate(("left", "right")):
-                if step.points[side_idx].xyz is not None:
-                    specs.append(
-                        PropFeatureSpec(
-                            f"{base}_{side}",
-                            f"{step.label} ({side})",
-                            "Clicked steps",
-                            clicked_reference=True,
+                if (ps := step.points[side_idx].xyz) is not None:
+                    fid = unique_feature_id(f"{base}_{side}", used_feature_ids)
+                    items.append(
+                        (
+                            PropFeatureSpec(
+                                fid,
+                                f"{step.label} ({side})",
+                                "Clicked steps",
+                                clicked_reference=True,
+                            ),
+                            ps,
                         )
                     )
         else:
             for pt_idx, pt in enumerate(step.points):
                 if pt.xyz is not None:
-                    specs.append(
-                        PropFeatureSpec(
-                            f"{base}_pt_{pt_idx}",
-                            f"{step.label} #{pt_idx + 1}",
-                            "Clicked steps",
-                            clicked_reference=True,
+                    fid = unique_feature_id(f"{base}_pt_{pt_idx}", used_feature_ids)
+                    items.append(
+                        (
+                            PropFeatureSpec(
+                                fid,
+                                f"{step.label} #{pt_idx + 1}",
+                                "Clicked steps",
+                                clicked_reference=True,
+                            ),
+                            pt.xyz,
                         )
                     )
     for num, ends in generated_ladder_rungs(resolved):
         if len(ends) == 1:
-            specs.append(
-                PropFeatureSpec(f"est_step_{num}", f"Step {num} (est.)", "Generated rungs")
-            )
+            fid = unique_feature_id(f"est_step_{num}", used_feature_ids)
+            items.append((PropFeatureSpec(fid, f"Step {num} (est.)", "Generated rungs"), ends[0]))
         else:
-            for side in ("left", "right"):
-                specs.append(
-                    PropFeatureSpec(
-                        f"est_rung_{num}_{side}",
-                        f"Rung {num} ({side}, est.)",
-                        "Generated rungs",
+            for side_idx, side in enumerate(("left", "right")):
+                fid = unique_feature_id(f"est_rung_{num}_{side}", used_feature_ids)
+                items.append(
+                    (
+                        PropFeatureSpec(
+                            fid,
+                            f"Rung {num} ({side}, est.)",
+                            "Generated rungs",
+                        ),
+                        ends[side_idx],
                     )
                 )
-    return tuple(specs)
+    return tuple(items)
+
+
+def _ladder_features(
+    ladder: Ladder, cameras: Mapping[str, CameraModel]
+) -> tuple[PropFeatureSpec, ...]:
+    return tuple(spec for spec, _xyz in ladder_feature_points(ladder, cameras))
 
 
 def generated_ladder_rungs(
@@ -378,6 +415,25 @@ class PropTrackingSelectionStore:
         """Remove stored selection overrides for a deleted prop."""
         if prop_name in self._configs:
             del self._configs[prop_name]
+            self._notify()
+
+    def forget_camera(self, camera_path: str) -> None:
+        """Remove a closed camera path from any stored target overrides."""
+        if not camera_path or not self._configs:
+            return
+        updated: dict[str, PropTrackingConfig] = {}
+        for name, cfg in self._configs.items():
+            if cfg.targets is None or camera_path not in cfg.targets:
+                updated[name] = cfg
+                continue
+            kept = tuple(t for t in cfg.targets if t != camera_path)
+            updated[name] = PropTrackingConfig(
+                features=cfg.features,
+                targets=kept,
+                include_derived=cfg.include_derived,
+            )
+        if updated != self._configs:
+            self._configs = updated
             self._notify()
 
     def apply_snapshot(self, snapshot: Mapping[str, tuple[Any, Any, bool]]) -> bool:

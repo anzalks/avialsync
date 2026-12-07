@@ -20,6 +20,7 @@ than a shorter name in one case.
 
 from __future__ import annotations
 
+import csv
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -102,7 +103,7 @@ class PoseHeader:
         for position, (point, coord) in enumerate(self.columns):
             if position == 0 or not point:
                 continue
-            individual, bodypart = self._split_point(point)
+            individual, bodypart = self._individual_and_bodypart(position, point)
             key = (individual, bodypart)
             lowered = coord.lower()
             if lowered in ("x", "y", "z"):
@@ -129,6 +130,17 @@ class PoseHeader:
             frame_indexed=frame_indexed,
             derived=tuple(derived),
         )
+
+    def _individual_and_bodypart(self, position: int, point: str) -> tuple[str, str]:
+        """Recover ``(individual, bodypart)`` from original header rows when available."""
+        if (
+            self.multi_animal
+            and len(self.lines) >= 3
+            and position < len(self.lines[1])
+            and position < len(self.lines[2])
+        ):
+            return _cell(self.lines[1], position), _cell(self.lines[2], position)
+        return self._split_point(point)
 
     def _split_point(self, point: str) -> tuple[str, str]:
         """Recover ``(individual, bodypart)`` from a name this header built.
@@ -216,13 +228,17 @@ def read_pose_header(path: Path | str) -> PoseHeader | None:
     decide whether it is, and an unreadable file is not a pose file either.
     """
     try:
-        with open(path, encoding="utf-8") as handle:
+        with open(path, encoding="utf-8", newline="") as handle:
             lines = [handle.readline() for _ in range(4)]
     except (OSError, UnicodeError):
         return None
     if not lines[0]:
         return None
-    return parse_pose_header([line.rstrip("\r\n").split(",") for line in lines])
+    try:
+        parsed = [next(csv.reader([line], strict=True), []) for line in lines if line]
+    except csv.Error:
+        return None
+    return parse_pose_header(parsed)
 
 
 def _cell(row: list[str] | tuple[str, ...], position: int) -> str:

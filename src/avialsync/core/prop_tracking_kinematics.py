@@ -10,6 +10,7 @@ from scipy.spatial.transform import Rotation
 
 from avialsync.core.calibration import CameraModel
 from avialsync.core.physical_props import BallProp, BeltProp, UnitQuaternion
+from avialsync.core.trials import GAP_FACTOR
 from avialsync.core.visual_prop_tracking import (
     ball_visual_state,
     belt_visual_state,
@@ -34,6 +35,15 @@ __all__ = [
 _WHEEL_FACING_LIMIT = -0.2
 
 
+def _valid_steps(dt: np.ndarray) -> np.ndarray:
+    """Positive time steps that do not bridge an inter-trial timestamp gap."""
+    positive: np.ndarray = dt > 1e-9
+    if int(np.count_nonzero(positive)) >= 2:
+        median_dt = float(np.median(dt[positive]))
+        return np.asarray(positive & (dt <= median_dt * GAP_FACTOR), dtype=bool)
+    return np.asarray(positive, dtype=bool)
+
+
 def finite_gradient(values: np.ndarray, times: np.ndarray) -> np.ndarray:
     """Compute ``d(values)/dt`` across consecutive finite samples without bridging gaps."""
     n = len(values)
@@ -42,7 +52,7 @@ def finite_gradient(values: np.ndarray, times: np.ndarray) -> np.ndarray:
         return rate
     dt = np.diff(times)
     dv = np.diff(values)
-    ok = np.isfinite(values[:-1]) & np.isfinite(values[1:]) & (dt > 1e-9)
+    ok = np.isfinite(values[:-1]) & np.isfinite(values[1:]) & _valid_steps(dt)
     seg = np.where(ok, dv / np.where(dt > 1e-9, dt, 1.0), np.nan)
     if n > 2:
         both = ok[:-1] & ok[1:]
@@ -287,7 +297,7 @@ def quaternion_angular_speed(quats: np.ndarray, times: np.ndarray) -> np.ndarray
     ok = (
         np.all(np.isfinite(quats[:-1]), axis=1)
         & np.all(np.isfinite(quats[1:]), axis=1)
-        & (dt > 1e-9)
+        & _valid_steps(dt)
     )
     dots = np.clip(np.abs(np.sum(quats[:-1] * quats[1:], axis=1)), 0.0, 1.0)
     deg = np.degrees(2.0 * np.arccos(dots))

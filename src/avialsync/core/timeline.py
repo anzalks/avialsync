@@ -29,6 +29,8 @@ class PlaybackState:
 
 def _interp_scalar(x: float, xp: np.ndarray, fp: np.ndarray) -> float:
     """One lookup of :func:`_interp`, in plain floats: a seek or a clock tick."""
+    if math.isnan(x):
+        return float("nan")
     if x < xp[0]:
         return float(fp[0])
     if x >= xp[-1]:
@@ -278,6 +280,12 @@ class TimeMap:
         """Return whether accepted per-frame evidence owns this mapping."""
         return self._exact_master is not None and self._exact_source is not None
 
+    def exact_source_bounds(self) -> tuple[float, float] | None:
+        """Return ``(first, last)`` covered source times when exact evidence is active."""
+        if self._exact_source is None:
+            return None
+        return float(self._exact_source[0]), float(self._exact_source[-1])
+
     def rate_scale_at(self, t_master: float) -> float:
         """Return the local source/master rate around ``t_master``.
 
@@ -512,6 +520,8 @@ class TimeMap:
             ):
                 raise ValueError("Mapping parameters must be finite numbers")
             mapping = cls(float(values[0]), float(values[1]))
+            if mapping._drift_ms_per_hour <= -MS_PER_HOUR:
+                raise ValueError("Mapping drift rate must keep time strictly positive")
             mapping._base_offset, mapping._t_ref = float(values[2]), float(values[3])
             if record["kind"] == "exact":
                 mapping.set_exact_mapping(

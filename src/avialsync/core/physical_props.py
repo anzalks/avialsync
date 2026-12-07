@@ -24,7 +24,7 @@ import numpy as np
 
 from avialsync.core.belt_rollers import BeltRollers, BeltSideView
 from avialsync.core.calibration import CameraModel, triangulate
-from avialsync.core.errors import PropModelError
+from avialsync.core.errors import CalibrationError, PropModelError
 from avialsync.core.prop_context import PropContext
 from avialsync.core.wheel import Wheel, WheelGeometry
 
@@ -213,7 +213,10 @@ class LadderPoint:
             )
         if not _rays_have_depth(views):
             return dataclasses.replace(self, xyz=None, error_px=None, issue="rays_parallel")
-        xyz, error = triangulate(views)
+        try:
+            xyz, error = triangulate(views)
+        except CalibrationError:
+            return dataclasses.replace(self, xyz=None, error_px=None, issue="invalid_solution")
         result: Point3 = (float(xyz[0]), float(xyz[1]), float(xyz[2]))
         if not _finite_point(result) or not math.isfinite(error):
             return dataclasses.replace(self, xyz=None, error_px=None, issue="invalid_solution")

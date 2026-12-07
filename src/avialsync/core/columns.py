@@ -220,7 +220,13 @@ class RegularTimes(LazyColumn):
             return length
         if target == -math.inf:
             return 0
-        index = min(max(math.ceil((target - self.t0) * self.rate / self.stride), 0), length)
+        scaled = (target - self.t0) * (self.rate / self.stride)
+        if scaled >= length:
+            index = length
+        elif scaled <= 0.0:
+            index = 0
+        else:
+            index = math.ceil(scaled)
         value = self._value
         if right:
             while index > 0 and value(index - 1) > target:
@@ -346,8 +352,9 @@ class ScaledColumn(LazyColumn):
         indexes from the end -- which is where its bits put it.
         """
         if self._table is None and self.raw.dtype.kind in "iu" and self.raw.dtype.itemsize <= 2:
-            bits = np.dtype(f"u{self.raw.dtype.itemsize}")
-            every = np.arange(np.iinfo(bits).max + 1, dtype=bits).view(self.raw.dtype)
+            native = self.raw.dtype.newbyteorder("=")
+            bits = np.dtype(f"=u{self.raw.dtype.itemsize}")
+            every = np.arange(np.iinfo(bits).max + 1, dtype=bits).view(native)
             self._table = self.convert(every)
         return self._table
 
