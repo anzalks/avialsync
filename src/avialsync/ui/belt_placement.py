@@ -18,6 +18,7 @@ from avialsync.core.belt_rollers import BeltSideView, rollers_from_corners, side
 from avialsync.core.calibration import CameraModel
 from avialsync.core.errors import PropModelError
 from avialsync.core.physical_props import BeltProp, LadderPoint, Point3
+from avialsync.ui import prop_motion
 from avialsync.ui.i18n import tr
 from avialsync.ui.props_panel import PropsPanel
 
@@ -45,7 +46,11 @@ def _default_direction(panel: PropsPanel, run: Point3) -> None:
         _set(panel.belt_direction_fields, run)
 
 
-def _side(points: Sequence[LadderPoint], panel: PropsPanel) -> Placement | str:
+def _side(
+    points: Sequence[LadderPoint],
+    panel: PropsPanel,
+    cameras: Mapping[str, CameraModel],
+) -> Placement | str:
     shared = set.intersection(*({click.camera for click in point.clicks} for point in points))
     if not shared:
         return tr("Click all four points in the same camera for a one-camera belt.")
@@ -67,7 +72,9 @@ def _side(points: Sequence[LadderPoint], panel: PropsPanel) -> Placement | str:
         ),
     )
     try:
-        view.plane_view(side_rollers(distance, radius, width))
+        prop_motion.side_plane_view(
+            view, side_rollers(distance, radius, width), cameras.get(camera)
+        )
     except PropModelError:
         return tr("These clicks cannot show the belt's side; click the hubs and top again.")
     _default_direction(panel, (1.0, 0.0, 0.0))
@@ -141,7 +148,7 @@ def place(
     if float(panel.belt_radius.value()) <= 0.0:
         return tr("Enter the measured roller radius before placing the belt.")
     if mode == "side":
-        return _side(points, panel)
+        return _side(points, panel, cameras)
     return _corners(points, panel, cameras)
 
 

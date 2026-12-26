@@ -62,6 +62,7 @@ from avialsync.ui import (
     ethogram_bar,
     imaging_integration,
     pose_overlay_extras,
+    prop_click_modes,
     prop_tracking_channels,
     recovery_worker,
     roi_linking,
@@ -98,6 +99,7 @@ from avialsync.ui.controllers import (
     video_controller,
     wheel_controller,
     wheel_display,
+    wheel_rotation,
     window_shortcuts,
     workspace_layout,
 )
@@ -1366,12 +1368,13 @@ class MainWindow(QMainWindow):
             event.acceptProposedAction()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        """Forward drops over child panes, and keep the playhead keys reserved."""
+        """Forward drops over child panes, cancel clicks on Escape, and reserve playhead keys."""
         event_type = event.type()
+        if prop_click_modes.handle_escape_key(self, watched, event):
+            return True
         if event_type == QEvent.Type.ShortcutOverride and (
             self._reserve_playhead_key(event) or self._reserve_letter_shortcut(event)
         ):
-            # Ignoring a ShortcutOverride is what lets the window QAction run.
             event.ignore()
             return True
         if event_type == QEvent.Type.DragEnter:
@@ -1527,19 +1530,19 @@ class MainWindow(QMainWindow):
 
     def _cancel_competing_placement(self, starting: Literal["marker", "wheel", "prop"]) -> None:
         """Give the shared video click to the placement starting now."""
+        if self._act_fix_tracker.isChecked():
+            self._act_fix_tracker.setChecked(False)
         if starting != "marker":
             custom_marker_controller.cancel(self)
         if starting != "wheel":
             wheel_controller.cancel(self, tr("Wheel not added."))
             wheel_controller.stop_checking(self)
+            wheel_rotation.stop(self)
         if starting != "prop":
             self.props_app.cancel_step()
 
     def _on_marker_clicked(self, path: str, x: float, y: float) -> None:
-        """A placement click in a pane: a wheel's, when one is being placed or checked.
-
-        Otherwise a 3D marker's. The two placements never run at once.
-        """
+        """Route a video click to the active prop, wheel, or 3D-marker placement."""
         if self.props_app.on_clicked(path, x, y):
             return
         if not wheel_controller.on_clicked(self, path, x, y):
@@ -2267,23 +2270,7 @@ class MainWindow(QMainWindow):
         import_controller.on_import_error(self, err_msg)
 
     def _recompute_bounds(self) -> None:
-        """Derive the master timeline from the sources that are loaded now.
-
-        Bounds used to be a running union that only ever grew, and the offset
-        controls are what made that visible: every intermediate value a user
-        typed stretched the timeline and none of them ever came back. Typing
-        86400 into an offset field left the session 86400 s long around a
-        twenty-second recording, with every camera off the visible range and
-        the panes showing "No Footage" -- the source had been put back, and the
-        timeline had not heard.
-
-        The overview strip already keys one span per source and drops the ones
-        that go away, so it -- not an accumulator -- is what the bounds are
-        derived from (one authority per user-visible concept).
-        """
-        # An empty registry means the last source has been removed, and the
-        # timeline goes back to what it is before anything is loaded. It cannot
-        # mean "not loaded yet": every caller registers its span first.
+        """Derive the master timeline from the sources currently registered in overview."""
         self._apply_bounds(self.transport.coverage_span() or (0.0, 0.0))
 
     def _apply_bounds(self, bounds: tuple[float, float]) -> None:

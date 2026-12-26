@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import overload
 
 import numpy as np
 
@@ -22,11 +24,12 @@ from avialsync.core.prop_tracking_kinematics import (
 )
 from avialsync.core.prop_tracking_selection import (
     derived_specs_for_prop,
+    ladder_2d_feature_pixels,
     ladder_feature_points,
     prop_features_for,
     sanitize_feature_token,
 )
-from avialsync.core.wheel import Wheel
+from avialsync.core.wheel import Wheel, camera_centre
 
 __all__ = [
     "PropEvaluated3D",
@@ -45,6 +48,11 @@ class PropEvaluated3D:
     derived: dict[str, np.ndarray]
     derived_units: dict[str, str]
     wheel_turn_deg: np.ndarray | None = None
+    linear_unit: str | None = None
+
+
+def _prop_linear_unit(prop: PhysicalProp) -> str:
+    return prop.spec.units if isinstance(prop, Wheel) else prop.units
 
 
 def evaluate_prop_3d(
@@ -60,6 +68,7 @@ def evaluate_prop_3d(
     quaternion_samples: np.ndarray | None = None,
     quaternion_reference: tuple[float, float, float, float] | None = None,
     reference_frames: np.ndarray | None = None,
+    derived_prefix: str | None = None,
 ) -> PropEvaluated3D:
     """Evaluate selected 3D prop landmarks and derived channels at *frame_indices*."""
     frames = np.asarray(frame_indices, dtype=np.int64).reshape(-1)
@@ -78,25 +87,37 @@ def evaluate_prop_3d(
         if selected_features is None
         else tuple(s.feature_id for s in all_specs if s.feature_id in set(selected_features))
     )
+    prefix = (
+        sanitize_feature_token(prop.name, "prop", guard_axis_suffix=False)
+        if derived_prefix is None
+        else derived_prefix
+    )
 
     if isinstance(prop, Wheel):
         xyz, derived, turn = _eval_wheel(
-            prop, ref_frames, times, wanted, scalar_samples, scalar_reference
+            prop, ref_frames, times, wanted, scalar_samples, scalar_reference, prefix
         )
     elif isinstance(prop, Ladder):
         xyz, derived, turn = _eval_ladder(prop, len(frames), cam_map, wanted), {}, None
     elif isinstance(prop, BeltProp):
         xyz, derived = _eval_belt(
-            prop, ref_frames, times, cam_map, wanted, scalar_samples, scalar_reference
+            prop, ref_frames, times, cam_map, wanted, scalar_samples, scalar_reference, prefix
         )
         turn = None
     else:
         xyz, derived = _eval_ball(
-            prop, ref_frames, times, cam_map, wanted, quaternion_samples, quaternion_reference
+            prop,
+            ref_frames,
+            times,
+            cam_map,
+            wanted,
+            quaternion_samples,
+            quaternion_reference,
+            prefix,
         )
         turn = None
 
-    derived_units = {cid: unit for cid, _lbl, unit in derived_specs_for_prop(prop)}
+    derived_units = {cid: unit for cid, _lbl, unit in derived_specs_for_prop(prop, prefix=prefix)}
     return PropEvaluated3D(
         frame_indices=frames,
         master_times=times,
@@ -104,6 +125,7 @@ def evaluate_prop_3d(
         derived=derived if include_derived else {},
         derived_units=derived_units,
         wheel_turn_deg=turn,
+        linear_unit=_prop_linear_unit(prop),
     )
 
 
@@ -114,6 +136,7 @@ def _eval_wheel(
     wanted: tuple[str, ...],
     encoder_samples: np.ndarray | None,
     encoder_reference: float | None,
+    prefix: str,
 ) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray], np.ndarray]:
     n = len(ref_frames)
     turn = wheel_turn_series(wheel, ref_frames, encoder_samples, encoder_reference)
@@ -135,12 +158,13 @@ def _eval_wheel(
 
     populate_wheel_bars(xyz, wheel, turn, wanted_set)
     ordered_xyz = {fid: xyz[fid] for fid in wanted}
-    prefix = sanitize_feature_token(wheel.name, "prop")
     omega = finite_gradient(turn, times)
+    scale = wheel.world_per_unit
+    physical_radius = geom.radius / scale if math.isfinite(scale) and scale > 0.0 else geom.radius
     derived = {
         f"{prefix}_turn_deg": turn,
         f"{prefix}_angular_velocity_deg_s": omega,
-        f"{prefix}_rim_speed": np.radians(omega) * geom.radius,
+        f"{prefix}_rim_speed": np.radians(omega) * physical_radius,
     }
     return ordered_xyz, derived, turn
 
@@ -152,7 +176,8 @@ def _eval_ladder(
     wanted: tuple[str, ...],
 ) -> dict[str, np.ndarray]:
     static_pts = {spec.feature_id: xyz for spec, xyz in ladder_feature_points(ladder, cameras)}
-    return {fid: constant_xyz(static_pts[fid], count) for fid in wanted}
+    nan_pt = (float("nan"), float("nan"), float("nan"))
+    return {fid: constant_xyz(static_pts.get(fid, nan_pt), count) for fid in wanted}
 
 
 def _eval_belt(
@@ -163,6 +188,7 @@ def _eval_belt(
     wanted: tuple[str, ...],
     scalar_samples: np.ndarray | None,
     scalar_reference: float | None,
+    prefix: str,
 ) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
     n = len(ref_frames)
     wanted_set = set(wanted)
@@ -178,14 +204,13 @@ def _eval_belt(
                 xyz[f"vertex_{idx}"] = constant_xyz(vertex, n)
 
     travel, mark_xyz = belt_motion_arrays(
-        belt, ref_frames, cameras, scalar_samples, scalar_reference
+        belt, ref_frames, cameras, scalar_samples, scalar_reference, times=times
     )
     if "surface_mark" in wanted_set:
         xyz["surface_mark"] = mark_xyz
     ordered_xyz = {fid: xyz[fid] for fid in wanted}
     derived: dict[str, np.ndarray] = {}
     if belt.binding is not None or belt.visual_frames:
-        prefix = sanitize_feature_token(belt.name, "prop")
         derived[f"{prefix}_travel"] = travel
         derived[f"{prefix}_speed"] = finite_gradient(travel, times)
     return ordered_xyz, derived
@@ -199,6 +224,7 @@ def _eval_ball(
     wanted: tuple[str, ...],
     quat_samples: np.ndarray | None,
     quat_reference: tuple[float, float, float, float] | None,
+    prefix: str,
 ) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
     n = len(ref_frames)
     wanted_set = set(wanted)
@@ -206,12 +232,11 @@ def _eval_ball(
     if "centre" in wanted_set:
         xyz["centre"] = constant_xyz(ball.surface.centre, n)
     quats = populate_ball_motion(
-        xyz, ball, ref_frames, cameras, wanted_set, quat_samples, quat_reference
+        xyz, ball, ref_frames, cameras, wanted_set, quat_samples, quat_reference, times=times
     )
     ordered_xyz = {fid: xyz[fid] for fid in wanted}
     derived: dict[str, np.ndarray] = {}
     if ball.binding is not None or ball.visual_frames:
-        prefix = sanitize_feature_token(ball.name, "prop")
         derived[f"{prefix}_quat_w"] = quats[:, 0]
         derived[f"{prefix}_quat_qx"] = quats[:, 1]
         derived[f"{prefix}_quat_qy"] = quats[:, 2]
@@ -220,32 +245,82 @@ def _eval_ball(
     return ordered_xyz, derived
 
 
+@overload
 def project_prop_to_camera(
     prop: PhysicalProp,
     camera: CameraModel | None,
     evaluated: PropEvaluated3D,
     *,
     camera_name: str = "",
+    camera_model: CameraModel | None = None,
+) -> dict[str, np.ndarray]: ...
+
+
+@overload
+def project_prop_to_camera(
+    prop: PhysicalProp,
+    camera: PropEvaluated3D,
+    evaluated: str = "",
+    camera_model: CameraModel | None = None,
+    *,
+    camera_name: str = "",
+) -> dict[str, np.ndarray]: ...
+
+
+def project_prop_to_camera(
+    prop: PhysicalProp,
+    camera: CameraModel | PropEvaluated3D | None,
+    evaluated: PropEvaluated3D | str = "",
+    camera_model: CameraModel | None = None,
+    *,
+    camera_name: str = "",
 ) -> dict[str, np.ndarray]:
-    """Project evaluated 3D prop features into ``(T, 3)`` ``(x, y, likelihood)`` arrays."""
-    n = len(evaluated.frame_indices)
+    """Project evaluated prop features into ``(T, 3)`` ``(x, y, likelihood)`` arrays."""
+    if isinstance(camera, PropEvaluated3D):
+        ev = camera
+        cam_name = evaluated if isinstance(evaluated, str) and evaluated else camera_name
+        cam = camera_model
+    else:
+        assert isinstance(evaluated, PropEvaluated3D)
+        ev = evaluated
+        cam_name = camera_name
+        cam = camera if camera is not None else camera_model
+
     if (
         isinstance(prop, BeltProp)
         and prop.side_view is not None
         and prop.rollers is not None
-        and camera_name
-        and prop.side_view.camera == camera_name
+        and cam_name
+        and prop.side_view.camera == cam_name
     ):
-        return _project_side_view_belt(prop, evaluated)
-    if camera is None:
+        return _project_side_view_belt(prop, ev, cam)
+    if (
+        isinstance(prop, Ladder)
+        and cam_name
+        and not any(np.any(np.isfinite(xyz)) for xyz in ev.features_xyz.values())
+    ):
+        return _project_2d_ladder(prop, ev, cam_name, cam)
+    if cam is None:
         return {}
+    return _project_3d_features(prop, cam, ev)
 
-    z_axis = camera.rotation_matrix()[2]
-    tz = float(camera.translation[2])
+
+def _project_3d_features(
+    prop: PhysicalProp,
+    camera: CameraModel,
+    evaluated: PropEvaluated3D,
+) -> dict[str, np.ndarray]:
+    n = len(evaluated.frame_indices)
+    rot = camera.rotation_matrix()
+    trans = camera.translation
+    cam_pos = camera_centre(camera)
     wheel_facing_map = (
         wheel_facing_matrix(prop, camera, evaluated.wheel_turn_deg)
         if isinstance(prop, Wheel) and evaluated.wheel_turn_deg is not None
         else None
+    )
+    ball_centre = (
+        np.asarray(prop.surface.centre, dtype=np.float64) if isinstance(prop, BallProp) else None
     )
     out: dict[str, np.ndarray] = {}
     for fid, raw_xyz in evaluated.features_xyz.items():
@@ -254,23 +329,75 @@ def project_prop_to_camera(
         finite = np.all(np.isfinite(coords), axis=1)
         if np.any(finite):
             valid_xyz = coords[finite]
-            in_front = (valid_xyz @ z_axis + tz) > 0.0
+            cam_coords = valid_xyz @ rot.T + trans
+            in_front = cam_coords[:, 2] > 1e-6
             if np.any(in_front):
-                keep = np.flatnonzero(finite)[in_front]
-                arr[keep, :2] = camera.project(valid_xyz[in_front])
-                bar_idx = parse_wheel_bar_index(fid)
-                if wheel_facing_map is not None and bar_idx is not None:
-                    arr[keep, 2] = np.where(wheel_facing_map[keep, bar_idx], 1.0, 0.0)
-                else:
-                    arr[keep, 2] = 1.0
+                front_xyz = valid_xyz[in_front]
+                front_cam = cam_coords[in_front]
+                norm_xy = front_cam[:, :2] / front_cam[:, 2:3]
+                valid_lens = camera.valid_distortion_mask(norm_xy)
+                if np.any(valid_lens):
+                    keep = np.flatnonzero(finite)[in_front][valid_lens]
+                    kept_xyz = front_xyz[valid_lens]
+                    arr[keep, :2] = camera.project_normalised(norm_xy[valid_lens])
+                    arr[keep, 2] = _feature_likelihoods(
+                        fid, kept_xyz, keep, cam_pos, wheel_facing_map, ball_centre
+                    )
         out[fid] = arr
     return out
 
 
-def _project_side_view_belt(belt: BeltProp, evaluated: PropEvaluated3D) -> dict[str, np.ndarray]:
+def _feature_likelihoods(
+    fid: str,
+    kept_xyz: np.ndarray,
+    keep_rows: np.ndarray,
+    cam_pos: np.ndarray,
+    wheel_facing_map: np.ndarray | None,
+    ball_centre: np.ndarray | None,
+) -> np.ndarray:
+    bar_idx = parse_wheel_bar_index(fid)
+    if wheel_facing_map is not None and bar_idx is not None:
+        return np.where(wheel_facing_map[keep_rows, bar_idx], 1.0, 0.0)
+    if ball_centre is not None and fid != "centre":
+        radial = kept_xyz - ball_centre[None, :]
+        r_norm = np.linalg.norm(radial, axis=1)
+        to_cam = cam_pos[None, :] - kept_xyz
+        facing = np.sum(radial * to_cam, axis=1) > 0.0
+        return np.where((r_norm <= 1e-9) | facing, 1.0, 0.0)
+    return np.ones(len(keep_rows), dtype=np.float64)
+
+
+def _project_2d_ladder(
+    ladder: Ladder,
+    evaluated: PropEvaluated3D,
+    camera_name: str,
+    camera_model: CameraModel | None,
+) -> dict[str, np.ndarray]:
+    n = len(evaluated.frame_indices)
+    pixels = {
+        spec.feature_id: px
+        for spec, px in ladder_2d_feature_pixels(ladder, camera_name, camera_model)
+    }
+    if not pixels:
+        return {}
+    valid_t = np.isfinite(evaluated.master_times)
+    out: dict[str, np.ndarray] = {}
+    for fid in evaluated.features_xyz:
+        arr = np.full((n, 3), np.nan, dtype=np.float64)
+        if (px := pixels.get(fid)) is not None and np.any(valid_t):
+            arr[valid_t] = (px[0], px[1], 1.0)
+        out[fid] = arr
+    return out
+
+
+def _project_side_view_belt(
+    belt: BeltProp,
+    evaluated: PropEvaluated3D,
+    camera_model: CameraModel | None = None,
+) -> dict[str, np.ndarray]:
     assert belt.side_view is not None and belt.rollers is not None
     n = len(evaluated.frame_indices)
-    plane = belt.side_view.plane_view(belt.rollers)
+    plane = belt.side_view.plane_view(belt.rollers, camera_model)
     out: dict[str, np.ndarray] = {}
     for fid, xyz in evaluated.features_xyz.items():
         arr = np.full((n, 3), np.nan, dtype=np.float64)

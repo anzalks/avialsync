@@ -66,9 +66,10 @@ The **Exports** inspector page shows every output as a visible button. The same 
 
 **Export Changes…** is also the **Export…** button in the **Edits** tab; it is one action, so the two
 cannot offer different things. It lists only the recordings and apparatus that actually have something
-to export — with inline **Pick Markers…** and **Pick Prop Features…** buttons when 3D reprojection or
-physical props are present — and nothing is written until you choose it. [Correcting a tracked
-point](../user-guide/index.md#correcting-a-tracked-point) covers the pose outputs in full.
+to export — with inline **Pick Reprojection Markers…** and **Pick Prop Tracking Features…** buttons
+when 3D reprojection or physical props are present — and nothing is written until you choose it.
+[Correcting a tracked point](../user-guide/index.md#correcting-a-tracked-point) covers the pose
+outputs in full.
 
 **An export that has nothing to work on is greyed out, and says why.** Export Data Slice needs
 loaded signals, Export Trimmed Video Clip needs a video and a marked A/B range, Export Snapshot

@@ -17,10 +17,8 @@ from avialsync.core.channel_store import columns_intact
 from avialsync.core.commands import SetChannelVisibleCommand
 from avialsync.core.inspection import SourceInspection
 from avialsync.core.physical_props import BallProp, BeltProp, PhysicalProp
-from avialsync.core.prop_tracking_selection import (
-    derived_specs_for_prop,
-    sanitize_feature_token,
-)
+from avialsync.core.prop_tracking_export import is_prop_tracking_3d_csv
+from avialsync.core.prop_tracking_selection import sanitize_feature_token
 from avialsync.core.sidecar_names import on_disk
 from avialsync.core.timeline import TimeMap
 from avialsync.core.wheel import Wheel
@@ -178,10 +176,15 @@ def _apply_plotted_derived_channels(
 
 def plot_derived_prop_channels(window: MainWindow, prop_name: str, *, quiet: bool = False) -> bool:
     """Compute and plot *prop_name*'s derived kinematic channels via a background worker."""
-    from avialsync.ui.prop_tracking_export import _default_3d_folder, resolve_3d_prop_job
+    from avialsync.ui.prop_tracking_export import (
+        _default_3d_folder,
+        derived_prefix_for_window,
+        derived_specs_for_window,
+        resolve_3d_prop_job,
+    )
 
     prop = window.props_app.store.get(prop_name)
-    if prop is None or not derived_specs_for_prop(prop):
+    if prop is None or not derived_specs_for_window(window, prop):
         if not quiet:
             window.notifications.show_warning(
                 tr("This prop has no motion-derived channels to plot.")
@@ -212,7 +215,7 @@ def plot_derived_prop_channels(window: MainWindow, prop_name: str, *, quiet: boo
 
     revision = _bump_derived_revision(window, prop.name)
     cleanup_derived_prop_channels(window, prop.name)
-    slug = sanitize_feature_token(prop.name, "prop")
+    slug = derived_prefix_for_window(window, prop) or sanitize_feature_token(prop.name, "prop")
     cache_dir = cache_root() / SOURCES_DIR / f"prop-derived-{slug}-{uuid.uuid4().hex[:12]}"
     cache_src = (
         job.provenance_sources[0]
@@ -313,11 +316,18 @@ def refresh_derived_for_source(
             schedule_derived_prop_refresh(window, prop.name)
 
 
+def _is_reimported_prop_3d_source(source_id: str) -> bool:
+    disk = on_disk(source_id)
+    return is_prop_tracking_3d_csv(disk) or is_prop_tracking_3d_csv(Path(source_id))
+
+
 def pose_3d_clock(
     window: MainWindow,
 ) -> tuple[ReaderReference | None, float, float, Path | None]:
     """Snapshot the active 3D pose stream's clock reader, nominal fps, and epoch."""
     for source_id in sorted(window._pose_3d_sources):
+        if _is_reimported_prop_3d_source(source_id):
+            continue
         readers = window._pose_3d_sources.get(source_id, [])
         first = next((r for r in readers if isinstance(r, MappedChannelReader)), None)
         if first is None:

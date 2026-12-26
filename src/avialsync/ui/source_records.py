@@ -91,4 +91,7 @@ def cleanup_removed_sensor(window: MainWindow, path: str) -> None:
     window._recorded_mappings.pop(path, None)
     window.stimulus_blinkers.forget_source(path)
     prop_tracking_channels.refresh_derived_for_source(window, path, force_all=True)
+    props = getattr(window, "props_app", None)
+    if props is not None:
+        props._update_create_availability()
     window._refresh_empty_state()

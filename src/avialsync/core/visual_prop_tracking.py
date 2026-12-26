@@ -82,18 +82,31 @@ def _belt_visual(
     if observation is None:
         return None, None
     if belt.side_view is not None:
-        return _side_view_visual(belt, observation)
+        return _side_view_visual(belt, observation, cameras)
     solved = _solved(observation.point, cameras)
     if solved.xyz is None or solved.error_px is None:
+        if solved.issue in ("invalid_solution", "rays_parallel"):
+            return None, INCONSISTENT_VIEWS
         return None, None
     if solved.error_px > 5.0:
         return None, INCONSISTENT_VIEWS
     xyz = np.asarray(solved.xyz, dtype=np.float64)
     if belt.rollers is not None:
-        offset, path_distance, closest = belt.rollers.closest(solved.xyz)
+        rollers = belt.rollers
+        offset, path_distance, closest = rollers.closest(solved.xyz)
         tolerance = max(1e-6, belt.path_length * 0.05)
         if offset > tolerance:
             return None, OFF_PATH
+        run, _top, _axle = rollers.axes()
+        along = float(np.dot(xyz - np.asarray(rollers.first, dtype=np.float64), run))
+        if 0.0 <= along <= rollers.run_length:
+            d_top = math.dist(solved.xyz, rollers.point_at(along))
+            d_bottom = math.dist(
+                solved.xyz,
+                rollers.point_at(2.0 * rollers.run_length + math.pi * rollers.radius - along),
+            )
+            if abs(d_bottom - d_top) < 0.5 * rollers.radius:
+                return None, AMBIGUOUS_CROSSING
         return (
             BeltVisualState(closest, path_distance, offset, solved.error_px, observation.lap),
             None,
@@ -140,7 +153,9 @@ def _belt_visual(
 
 
 def _side_view_visual(
-    belt: BeltProp, observation: BeltVisualFrame
+    belt: BeltProp,
+    observation: BeltVisualFrame,
+    cameras: Mapping[str, CameraModel] | None = None,
 ) -> tuple[BeltVisualState | None, str | None]:
     """One click in a one-camera belt's own view maps back onto its side profile.
 
@@ -152,7 +167,8 @@ def _side_view_visual(
     click = next((item for item in observation.point.clicks if item.camera == view.camera), None)
     if click is None:
         return None, None
-    mapping = view.plane_view(rollers)
+    cam_model = None if cameras is None else cameras.get(view.camera)
+    mapping = view.plane_view(rollers, cam_model)
     plane = mapping.plane(click.x, click.y)
     if plane is None:
         return None, OFF_PATH
@@ -216,6 +232,8 @@ def _ball_visual(
     current_points = tuple(_solved(point, cameras) for point in current.marks)
     all_points = (*reference_points, *current_points)
     if any(point.xyz is None or point.error_px is None for point in all_points):
+        if any(point.issue in ("invalid_solution", "rays_parallel") for point in all_points):
+            return None, INCONSISTENT_VIEWS
         return None, None
     if any((point.error_px or 0.0) > 5.0 for point in all_points):
         return None, INCONSISTENT_VIEWS

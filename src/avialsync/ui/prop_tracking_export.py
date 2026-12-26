@@ -7,12 +7,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from avialsync.core.calibration import CameraModel
-from avialsync.core.physical_props import BeltProp, PhysicalProp
+from avialsync.core.physical_props import BeltProp, Ladder, PhysicalProp
 from avialsync.core.prop_tracking_export import prop_2d_csv_path, prop_3d_csv_path
 from avialsync.core.prop_tracking_selection import (
     PropFeatureSpec,
     derived_specs_for_prop,
+    disambiguated_derived_prefix,
     prop_features_for,
+    prop_has_3d_geometry,
     sanitize_feature_token,
 )
 from avialsync.core.reprojection_selection import summarize_selected_markers
@@ -40,6 +42,8 @@ __all__ = [
     "can_export_prop_tracking",
     "can_pick_prop_features",
     "cleanup_derived_prop_channels",
+    "derived_prefix_for_window",
+    "derived_specs_for_window",
     "plot_derived_prop_channels",
     "prop_camera_map",
     "prop_export_items",
@@ -61,8 +65,24 @@ def can_export_prop_tracking(window: MainWindow) -> bool:
     return bool(prop_export_items(window, has_manual_changes=False))
 
 
+def _has_3d_geometry(window: MainWindow, prop: PhysicalProp) -> bool:
+    return prop_has_3d_geometry(prop, _cameras_3d_for(window, prop))
+
+
+def derived_prefix_for_window(window: MainWindow, prop: PhysicalProp) -> str:
+    """Return a collision-free derived-channel prefix for *prop* across session props."""
+    return disambiguated_derived_prefix(prop.name, [item.name for item in window.props_app.store])
+
+
+def derived_specs_for_window(
+    window: MainWindow, prop: PhysicalProp
+) -> tuple[tuple[str, str, str], ...]:
+    """Return ``(channel_id, label, unit)`` derived kinematic specs with disambiguated IDs."""
+    return derived_specs_for_prop(prop, prefix=derived_prefix_for_window(window, prop))
+
+
 def prop_features_for_window(window: MainWindow, prop: PhysicalProp) -> tuple[PropFeatureSpec, ...]:
-    """Return all 3D landmark specs for *prop* using its resolved camera models."""
+    """Return all landmark specs for *prop* using its resolved camera models."""
     return prop_features_for(prop, _cameras_3d_for(window, prop))
 
 
@@ -73,13 +93,20 @@ def prop_camera_map(window: MainWindow, prop: PhysicalProp) -> dict[str, CameraM
         return {}
     if isinstance(prop, BeltProp) and prop.side_view is not None and prop.rollers is not None:
         return {
-            video: None for video in videos if rig_paths.camera_name(video) == prop.side_view.camera
+            video: prop_context.camera_for(prop, video, window)
+            for video in videos
+            if rig_paths.camera_name(video) == prop.side_view.camera
         }
     models_by_name = _cameras_3d_for(window, prop)
     state = _quiet_calibration_state(window)
+    clicked_ladder_cams = (
+        {click.camera for step in prop.steps for pt in step.points for click in pt.clicks}
+        if isinstance(prop, Ladder)
+        else set()
+    )
     out: dict[str, CameraModel | None] = {}
     for video in videos:
-        direct = prop_context.camera_for(prop, video)
+        direct = prop_context.camera_for(prop, video, window)
         if direct is not None:
             out[video] = direct
             continue
@@ -88,6 +115,8 @@ def prop_camera_map(window: MainWindow, prop: PhysicalProp) -> dict[str, CameraM
             out[video] = models_by_name[cam_name]
         elif state is not None and video in state.cameras:
             out[video] = state.cameras[video]
+        elif cam_name in clicked_ladder_cams:
+            out[video] = None
     return out
 
 
@@ -95,7 +124,10 @@ def available_prop_targets(window: MainWindow, prop: PhysicalProp) -> list[str]:
     """Return ordered target IDs ``['3d', *camera_video_paths]`` available for *prop*."""
     if not window._pose_3d_sources and not window.video_grid.pane_paths():
         return []
-    return ["3d", *prop_camera_map(window, prop)]
+    cam_targets = list(prop_camera_map(window, prop))
+    if _has_3d_geometry(window, prop):
+        return ["3d", *cam_targets]
+    return cam_targets
 
 
 def _disambiguated_prop_slugs(props: Sequence[PhysicalProp]) -> dict[str, str]:
@@ -153,7 +185,7 @@ def _items_for_prop(
     chosen_fids = store.selected_features(prop.name, all_fids)
     chosen_targets = set(store.selected_targets(prop.name, targets))
     inc_derived = store.include_derived(prop.name)
-    derived_specs = derived_specs_for_prop(prop) if inc_derived else ()
+    derived_specs = derived_specs_for_window(window, prop) if inc_derived else ()
 
     out: list[ExportItem] = []
     if "3d" in chosen_targets and (chosen_fids or derived_specs):
@@ -278,7 +310,7 @@ def prop_job_for(window: MainWindow, item: ExportItem) -> PropTrackingJob | None
     selected_fids = window.prop_tracking_selection.selected_features(prop.name, all_fids)
     inc_derived = window.prop_tracking_selection.include_derived(prop.name)
     if item.kind == PROP_TRACKING_3D:
-        if not selected_fids and not (inc_derived and derived_specs_for_prop(prop)):
+        if not selected_fids and not (inc_derived and derived_specs_for_window(window, prop)):
             return None
         return resolve_3d_prop_job(
             window,
@@ -332,6 +364,7 @@ def resolve_3d_prop_job(
         reference_master_time=ref_master_t,
         provenance_sources=prov,
         session=session,
+        derived_prefix=derived_prefix_for_window(window, prop),
     )
 
 

@@ -6,6 +6,9 @@ full history is in git. Versions follow the tags in the repository.
 
 ## Unreleased
 
+### Fixed
+- **Physical props geometry, kinematics, persistence, CSV round-trip, and placement UX (`D-262`):** lens-aware undistorted homographies in `PlaneView` for 1-camera ladders and side-view belts when calibrated; oblique 3D ladder spacing, collinear belt-corner and midplane roller-ambiguity guards, bounded cheiral wheel fitting with `WheelSpec`/`WheelGeometry` validation and `dropped_third` retention, smooth analytic-Jacobian `soft_l1` rotary calibration with narrow-sector monotonicity checks, `BallBinding.invert_quaternion` support for passive world-to-body IMUs and conditioned 3-axis ball motion calibration; sparse visual keyframe speed/SLERP interpolation, 2nd-order Lagrange VFR gradients, `atan2` angular speed, hemisphere continuity across `NaN` gaps, physical-unit wheel `rim_speed`, 1-camera 2D ladder CSV projection, back-hemisphere ball `likelihood = 0.0` masking, radial-distortion fold-over guards, and live-vs-export sensor gap/`NaN`/timestamp parity; case-folded tombstone enforcement against ancestor prop resurrection, command-bus undo/redo for `PropTrackingSelectionStore`, exact `"cm"`/`"m"`/unitless `""` round-trip in `*_prop_3d.csv` (`is_prop_tracking_3d_csv` excluding re-imports from `pose_3d_clock`) and trimmed `template_2d` frames in `*_prop_2d.csv`; plus video-only `calibration.toml` loading, live `TimeMap` motion-check re-sampling, click-mode mutual exclusion (`Escape`, click undo, epipolar guides), 3D prop overlay toggles, and direct `Pick Prop Tracking Features…` access in Props.
+
 ## 0.1.17 — 2026-12-07
 
 ### Changed

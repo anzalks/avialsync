@@ -31,7 +31,17 @@ def on_video_remove_requested(window: MainWindow, path: str) -> None:
     from avialsync.ui.sync_lifecycle import invalidate
 
     invalidate(window, path)
-    window._record(RemoveSourceCommand(window._source_record(path, "video")))
+    before_sel = window.prop_tracking_selection.snapshot()
+    window.prop_tracking_selection.forget_camera(path)
+    after_sel = window.prop_tracking_selection.snapshot()
+    changed_sel = before_sel != after_sel
+    window._record(
+        RemoveSourceCommand(
+            window._source_record(path, "video"),
+            before_prop_selection=before_sel if changed_sel else None,
+            after_prop_selection=after_sel if changed_sel else None,
+        )
+    )
     # Everything this window knows about the source is dropped before the
     # grid tears the pane down, because `remove_pane` writes the session on
     # the way past and that snapshot must describe the session the user

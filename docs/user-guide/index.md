@@ -336,17 +336,17 @@ written:
   pose points and a camera calibration are available. Existing DeepLabCut / Lightning Pose headers,
   `scorer`, `likelihood`, smoother columns, and unselected 2D landmarks are preserved verbatim while
   selected `(point, x)` and `(point, y)` cells are replaced with depth-gated camera projections;
-  provenance goes into the companion `_avialsync.json`. Use **Pick Markers…** inside the dialog (or
-  **Edit → Pick Reprojection Markers…**) to choose which 3D markers project per camera; your
-  selection is undoable and saved in `.avv` sessions (following relinked cameras when reopened).
+  provenance goes into the companion `_avialsync.json`. Use **Pick Reprojection Markers…** inside the
+  dialog (or **Edit → Pick Reprojection Markers…**) to choose which 3D markers project per camera;
+  your selection is undoable and saved in `.avv` sessions (following relinked cameras when reopened).
 - **Physical-prop tracking (`<Prop>_prop_3d.csv` and `<Camera>_<Prop>_prop_2d.csv`)** — frame-matched
   3D landmark trajectories (with `fnum`, `<feature>_x/_y/_z`, optional derived kinematic channels,
   and master `time_s`) and per-camera 2D DeepLabCut-layout projections for wheels, ladders, treadmill
-  belts, and balls. Use **Pick Prop Features…** inside the dialog (or **Edit → Pick Prop Tracking
-  Features…**) to choose landmarks, 3D/2D output targets, and derived channels (saved in `.avv`
-  sessions), or click **Plot derived channels** to add live kinematic traces to the plots (hiding a
-  row is undoable with `Ctrl+Z`, and traces recompute automatically if the prop or its sensor/camera
-  alignment changes).
+  belts, and balls. Use **Pick Prop Tracking Features…** inside the dialog (or **Edit → Pick Prop
+  Tracking Features…**, also shown on the **Props** tab) to choose landmarks, 3D/2D output targets,
+  and derived channels (saved in `.avv` sessions), or click **Plot Derived Channels** to add live
+  kinematic traces to the plots (hiding a row is undoable with `Ctrl+Z`, and traces recompute
+  automatically if the prop or its sensor/camera alignment changes).
 
 Nothing is written until you choose it, and your original pose files are never modified.
 
@@ -488,9 +488,9 @@ Current prop records include their camera projections and image corrections, geo
 settings. A prop created with calibrated cameras needs no separate calibration file when reopened.
 An uncalibrated prop keeps its 2D clicks and declared geometry; it gains no invented projection. Camera and sensor paths are relative
 to the prop file when possible: move the whole recording folder together. Videos and dense sensor
-samples remain separate files. Only the current prop format is read; unsupported versions are
-named in **Log** and are left unchanged. After repairing a current file, use its **Retry** action
-to rescan.
+samples remain separate files. Only the current prop format is read; unsupported versions or
+unreadable prop files are reported in the notification strip at the bottom of the window and are left
+unchanged. After repairing a current file, use its **Retry** action to rescan.
 
 The Wheel page names the saved reference camera and any missing encoder. Open that reference
 camera to display rotation; camera pane order does not change which frames name its evidence.
@@ -523,7 +523,7 @@ For a regular ladder, choose a **Spacing** mode and enter **Steps in total**:
 Full rung ends determine perspective in a shared camera. One-point footholds produce evenly
 spaced image guides when seen in one camera, or physical spacing when solved in 3D. Estimates
 remain dashed and never become observed clicks; image-only guides do not acquire invented 3D
-coordinates. Clicked steps replace their estimates. Set the total to **Off** and choose
+coordinates. Clicked steps replace their estimates. Set the total to **No guide** (`0`) and choose
 **Remove spacing guide** to show only observations.
 
 Where the ladder departs
@@ -614,7 +614,8 @@ fit, AvialSync explains what more movement or camera evidence is needed.
 
 For **visual-only belt tracking**, choose **Track belt mark from camera clicks** and click the same
 painted mark in two calibrated cameras at the reference frame and each later frame you want to
-measure. The path stays fixed; the mark appears only on frames with a valid stereo fit. On a
+measure (or, for a one-camera side-view belt, click the mark once in that camera on each observed
+frame). The path stays fixed; the mark appears only on frames with a valid observation. On a
 closed path, set the whole lap count on each observed frame to measure signed travel; a position
 alone cannot reveal how many complete laps passed. For **visual-only ball tracking**, choose mark
 A, B, or C and click each distinct surface mark in two calibrated cameras on the reference frame.
@@ -634,13 +635,14 @@ The wheel has its own workflow, described in [Placing a running wheel](#placing-
 
 Any accepted wheel, ladder, belt, or ball can also export frame-matched 3D (`<Prop>_prop_3d.csv`) and
 per-camera 2D (`<Camera>_<Prop>_prop_2d.csv`) tracking CSVs from **File → Export Changes…** or the
-**Exports** tab. Use **Edit → Pick Prop Tracking Features…** (or **Pick Prop Features…** in Export
-Changes) to choose which landmarks (including **Clicked Reference Only** for clicked wheel bars or
-ladder steps), output targets (3D, per-camera 2D), and optional derived kinematic channels
-(`turn_deg`, `angular_velocity_deg_s`, `rim_speed`, `travel`, `speed`, `quat_w` / `qx` / `qy` / `qz`,
-`angular_speed_deg_s`) are written, or select **Plot Derived Channels** to plot the prop's kinematic
-traces directly on the timeline. Exported 3D and 2D prop CSVs re-open 1-to-1 in AvialSync through
-`3D Tracking (EKS)` and `Tracking Data (2D/3D)`.
+**Exports** tab (one-camera side-view belts and one-camera uncalibrated ladders offer their 2D camera
+CSV targets without inventing a 3D CSV). Use **Edit → Pick Prop Tracking Features…** (also on the
+**Props** tab and in **Export Changes**) to choose which landmarks (including **Clicked Reference
+Only** for clicked wheel bars or ladder steps), output targets (3D, per-camera 2D), and optional
+derived kinematic channels (`turn_deg`, `angular_velocity_deg_s`, `rim_speed`, `travel`, `speed`,
+`quat_w` / `qx` / `qy` / `qz`, `angular_speed_deg_s`) are written, or select **Plot Derived Channels**
+to plot the prop's kinematic traces directly on the timeline. Exported 3D and 2D prop CSVs re-open
+1-to-1 in AvialSync through `3D Tracking (EKS)` and `Tracking Data (2D/3D)`.
 
 ![Pick Prop Tracking Features selecting wheel landmarks, 3D/2D CSV targets, and derived kinematic channels](../_static/screenshots/feature_prop_tracking_dialog.png)
 

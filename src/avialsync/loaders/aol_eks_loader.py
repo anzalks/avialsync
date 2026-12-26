@@ -21,6 +21,7 @@ import polars as pl
 from avialsync.core.artifact_provenance import companion_path
 from avialsync.core.errors import MissingColumnError, NonMonotonicTimeError, SourceOpenError
 from avialsync.core.pose import PosePoint, PoseSchema, split_channel
+from avialsync.core.prop_tracking_export import is_prop_tracking_3d_csv
 from avialsync.core.prop_tracking_selection import is_derived_prop_channel
 from avialsync.core.source import ChannelInfo, TimeSeriesSource
 
@@ -81,9 +82,8 @@ def _companion_units(path: Path) -> tuple[str, dict[str, str]]:
     if not isinstance(payload, dict):
         return xyz_unit, overrides
     for u_key in ("linear_unit", "coordinate_unit", "units"):
-        raw_u = payload.get(u_key)
-        if isinstance(raw_u, str) and raw_u.strip():
-            xyz_unit = raw_u.strip()
+        if u_key in payload and isinstance(payload[u_key], str):
+            xyz_unit = payload[u_key].strip()
             break
     for map_key in ("derived_units", "channel_units", "units"):
         raw_map = payload.get(map_key)
@@ -96,7 +96,7 @@ def _companion_units(path: Path) -> tuple[str, dict[str, str]]:
 
 def _resolve_derived_unit(col: str, declared: str, xyz_unit: str, overrides: dict[str, str]) -> str:
     """Resolve the unit string for a derived prop kinematic column."""
-    if col in overrides and overrides[col]:
+    if col in overrides:
         return overrides[col]
     if declared:
         return declared
@@ -224,7 +224,7 @@ class AOLEksLoader(TimeSeriesSource):
     @classmethod
     def prepare_import_config(cls, path: Path, config: dict[str, Any]) -> dict[str, Any]:
         """Clear provisional-fps flags when ``*_prop_3d.csv`` carries explicit ``time_s``."""
-        if path.name.lower().endswith("_prop_3d.csv") and "start_epoch" not in config:
+        if is_prop_tracking_3d_csv(path) and "start_epoch" not in config:
             cols = _read_header_cols(path)
             if cols is not None and "time_s" in cols and "fps_provisional" in config:
                 cleaned = dict(config)
@@ -256,8 +256,10 @@ class AOLEksLoader(TimeSeriesSource):
         cols = _read_header_cols(path)
         if cols is None:
             return 0.0
-        if path.name.lower().endswith("_prop_3d.csv") and (
-            _complete_triplets(cols) or any(is_derived_prop_channel(c) is not None for c in cols)
+        _xyz_u, unit_overrides = _companion_units(path)
+        if is_prop_tracking_3d_csv(path) and (
+            _complete_triplets(cols)
+            or any(is_derived_prop_channel(c, unit_overrides) is not None for c in cols)
         ):
             return 0.95
         if _complete_triplets(cols):
@@ -280,14 +282,15 @@ class AOLEksLoader(TimeSeriesSource):
             raise SourceOpenError(f"Could not read CSV header from {path}.")
 
         self._has_fnum = "fnum" in all_cols
-        self._has_time_s = path.name.lower().endswith("_prop_3d.csv") and "time_s" in all_cols
+        self._has_time_s = is_prop_tracking_3d_csv(path) and "time_s" in all_cols
         self._xyz_unit, unit_overrides = _companion_units(path)
 
         raw_xyz = [c for c in all_cols if split_channel(c) is not None]
         self._derived_channels = [
             (c, _resolve_derived_unit(c, unit, self._xyz_unit, unit_overrides))
             for c in all_cols
-            if split_channel(c) is None and (unit := is_derived_prop_channel(c)) is not None
+            if split_channel(c) is None
+            and (unit := is_derived_prop_channel(c, unit_overrides)) is not None
         ]
         if not raw_xyz and not self._derived_channels:
             raise SourceOpenError(

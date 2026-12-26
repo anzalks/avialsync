@@ -21,11 +21,13 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import overload
 
 import numpy as np
 
+from avialsync.core.calibration import CameraModel
 from avialsync.core.errors import PropModelError
-from avialsync.core.physical_props import LadderSupport
+from avialsync.core.physical_props import Ladder, LadderPoint, LadderSupport
 from avialsync.core.plane_view import PlaneView
 
 __all__ = ["Position", "RungLayout", "lay_out_rungs", "rung_places", "support_bars"]
@@ -92,12 +94,20 @@ class _Lattice:
 
     arity = 2
 
-    def __init__(self, a0: Position, b0: Position, a1: Position, b1: Position) -> None:
+    def __init__(
+        self,
+        a0: Position,
+        b0: Position,
+        a1: Position,
+        b1: Position,
+        camera_model: CameraModel | None = None,
+    ) -> None:
         self._image: PlaneView | None = None
         if len(a0) == 2:
             self._image = PlaneView(
                 ((0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)),
                 ((a0[0], a0[1]), (b0[0], b0[1]), (a1[0], a1[1]), (b1[0], b1[1])),
+                camera=camera_model,
             )
         self._origin = np.asarray(a0, dtype=np.float64)
         self._across = np.asarray(b0, dtype=np.float64) - self._origin
@@ -108,7 +118,11 @@ class _Lattice:
             + np.asarray(b1, dtype=np.float64)
             - np.asarray(b0, dtype=np.float64)
         ) / 2.0
-        if float(self._pitch @ self._pitch) < 1e-18:
+        self._g_aa = float(self._across @ self._across)
+        self._g_pp = float(self._pitch @ self._pitch)
+        self._g_ap = float(self._across @ self._pitch)
+        self._det = self._g_aa * self._g_pp - self._g_ap * self._g_ap
+        if self._g_pp < 1e-18:
             raise PropModelError("The two pattern rungs must be apart.")
 
     def point(self, u: float, t: float) -> Position | None:
@@ -121,7 +135,11 @@ class _Lattice:
             plane = self._image.plane(position[0], position[1])
             return None if plane is None else plane[1]
         relative = np.asarray(position, dtype=np.float64) - self._origin
-        return float(relative @ self._pitch / (self._pitch @ self._pitch))
+        r_p = float(relative @ self._pitch)
+        if self._det > 1e-18 * self._g_aa * self._g_pp:
+            r_a = float(relative @ self._across)
+            return (self._g_aa * r_p - self._g_ap * r_a) / self._det
+        return r_p / self._g_pp
 
 
 class _PointLattice:
@@ -171,6 +189,7 @@ def _lattice(
     steps: Sequence[Sequence[Position | None]],
     pattern: tuple[int, int, int],
     between_endpoints: bool = False,
+    camera_model: CameraModel | None = None,
 ) -> _Lattice | _PointLattice | None:
     first, second, _count = pattern
     if not (0 <= first < len(steps) and 0 <= second < len(steps)):
@@ -190,7 +209,7 @@ def _lattice(
     a1, b1 = _pair((a0, b0), far)
     assert a1 is not None and b1 is not None
     try:
-        return _Lattice(a0, b0, a1, b1)
+        return _Lattice(a0, b0, a1, b1, camera_model=camera_model)
     except PropModelError:
         return None
 
@@ -210,6 +229,7 @@ def rung_places(
     pattern: tuple[int, int, int] | None,
     *,
     between_endpoints: bool = False,
+    camera_model: CameraModel | None = None,
 ) -> tuple[float | None, ...]:
     """Each step's place along the run, from positions where it is known.
 
@@ -217,29 +237,121 @@ def rung_places(
     a raised rung's image is displaced from the plane of the pattern rungs, so
     reading its place from one image would misjudge which rung it is.
     """
-    lattice = None if pattern is None else _lattice(steps, pattern, between_endpoints)
+    lattice = (
+        None
+        if pattern is None
+        else _lattice(steps, pattern, between_endpoints, camera_model=camera_model)
+    )
     return tuple(None if lattice is None else _place(lattice, step) for step in steps)
 
 
+def _point_in_camera(
+    point: LadderPoint, camera: str, camera_model: CameraModel | None
+) -> Position | None:
+    """Resolve one ladder point's 2D pixel in *camera* via click or calibrated projection."""
+    if point.xyz is not None and camera_model is not None:
+        xyz = np.asarray(point.xyz, dtype=np.float64)
+        cam_pt = camera_model.rotation_matrix() @ xyz + camera_model.translation
+        if float(cam_pt[2]) <= 1e-6:
+            return None
+        norm_xy = np.array([[float(cam_pt[0] / cam_pt[2]), float(cam_pt[1] / cam_pt[2])]])
+        if not bool(camera_model.valid_distortion_mask(norm_xy)[0]):
+            return None
+        px = camera_model.project_normalised(norm_xy)[0]
+        return (float(px[0]), float(px[1])) if np.isfinite(px).all() else None
+    click = next((item for item in point.clicks if item.camera == camera), None)
+    return None if click is None else (float(click.x), float(click.y))
+
+
+def _lay_out_ladder(
+    ladder: Ladder,
+    *,
+    camera: str | None = None,
+    camera_model: CameraModel | None = None,
+) -> RungLayout:
+    pattern = ladder.pattern
+    pat_tuple: tuple[int, int, int] | None = None
+    between = False
+    if pattern is not None:
+        ids = [step.step_id for step in ladder.steps]
+        if pattern.first in ids and pattern.second in ids:
+            pat_tuple = (ids.index(pattern.first), ids.index(pattern.second), pattern.count)
+            between = pattern.between_endpoints
+    solved_3d: list[list[Position | None]] = [
+        [pt.xyz for pt in step.points] for step in ladder.steps
+    ]
+    places_3d = rung_places(solved_3d, pat_tuple, between_endpoints=between)
+    if camera is None:
+        return _lay_out_positions(
+            solved_3d, pat_tuple, places_3d, between_endpoints=between, camera_model=None
+        )
+    view_steps: list[list[Position | None]] = [
+        [_point_in_camera(pt, camera, camera_model) for pt in step.points] for step in ladder.steps
+    ]
+    return _lay_out_positions(
+        view_steps, pat_tuple, places_3d, between_endpoints=between, camera_model=camera_model
+    )
+
+
+@overload
+def lay_out_rungs(
+    steps: Ladder,
+    *,
+    camera: str | None = None,
+    camera_model: CameraModel | None = None,
+) -> RungLayout: ...
+
+
+@overload
 def lay_out_rungs(
     steps: Sequence[Sequence[Position | None]],
     pattern: tuple[int, int, int] | None,
     places: Sequence[float | None] = (),
     *,
     between_endpoints: bool = False,
+    camera_model: CameraModel | None = None,
+) -> RungLayout: ...
+
+
+def lay_out_rungs(
+    steps: Ladder | Sequence[Sequence[Position | None]],
+    pattern: tuple[int, int, int] | None = None,
+    places: Sequence[float | None] = (),
+    *,
+    between_endpoints: bool = False,
+    camera: str | None = None,
+    camera_model: CameraModel | None = None,
 ) -> RungLayout:
     """Extrapolate a regular run, if one is declared and visible in this space.
 
-    *pattern* holds the indices of the two clicked neighbour rungs in *steps*
-    and the number of rungs in the run. Without it, or when either rung's ends
-    are unknown here, nothing is extrapolated and bars follow click order.
-    *places* are steps' known places along the run from 3D (see
-    :func:`rung_places`); a step without one is placed from these positions.
-    With *between_endpoints*, the anchors bound the run and spacing is divided
-    into ``count - 1`` intervals; one-point footholds are also supported.
+    Accepts either a :class:`Ladder` (with optional *camera* and *camera_model*)
+    or pre-extracted step positions *steps* and *pattern* tuple.
     """
+    if isinstance(steps, Ladder):
+        return _lay_out_ladder(steps, camera=camera, camera_model=camera_model)
+    return _lay_out_positions(
+        steps,
+        pattern,
+        places,
+        between_endpoints=between_endpoints,
+        camera_model=camera_model,
+    )
+
+
+def _lay_out_positions(
+    steps: Sequence[Sequence[Position | None]],
+    pattern: tuple[int, int, int] | None,
+    places: Sequence[float | None] = (),
+    *,
+    between_endpoints: bool = False,
+    camera_model: CameraModel | None = None,
+) -> RungLayout:
     clicked = tuple(tuple(step) for step in steps)
-    lattice = None if pattern is None else _lattice(steps, pattern, between_endpoints)
+    lattice = (
+        None
+        if pattern is None
+        else _lattice(steps, pattern, between_endpoints, camera_model=camera_model)
+    )
     if pattern is None or lattice is None:
         return RungLayout((), clicked)
     count = pattern[2]

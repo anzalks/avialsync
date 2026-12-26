@@ -43,6 +43,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from avialsync.core.calibration import CameraModel
+from avialsync.core.errors import PropModelError
 from avialsync.core.prop_context import PropContext
 from avialsync.core.rotary_calibration import RotaryObservation
 from avialsync.core.rotary_motion import PeriodicRotaryMotion
@@ -95,6 +96,18 @@ class WheelSpec:
     bar_count: int
     radius: float | None = None
     units: str = ""
+
+    def __post_init__(self) -> None:
+        if isinstance(self.bar_count, bool) or not isinstance(self.bar_count, int):
+            raise PropModelError("A wheel needs a positive integer bar count.")
+        if self.bar_count < 1:
+            raise PropModelError("A wheel needs at least one bar.")
+        if self.radius is not None and (
+            isinstance(self.radius, bool)
+            or not isinstance(self.radius, (int, float))
+            or not math.isfinite(float(self.radius))
+        ):
+            raise PropModelError("A wheel radius must be finite.")
 
     @property
     def pitch(self) -> float:
@@ -152,10 +165,43 @@ class WheelGeometry:
     half_width: float
     bar_count: int
 
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.bar_count, bool)
+            or not isinstance(self.bar_count, int)
+            or self.bar_count < 1
+        ):
+            raise PropModelError("A wheel geometry needs a positive integer bar count.")
+        if len(self.centre) != 3 or len(self.axle) != 3 or len(self.zero) != 3:
+            raise PropModelError("Wheel geometry vectors must have three coordinates.")
+        scalars = (*self.centre, *self.axle, *self.zero, self.radius, self.half_width)
+        if any(
+            isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v))
+            for v in scalars
+        ):
+            raise PropModelError("Wheel geometry dimensions must be finite numbers.")
+        if self.radius <= 0.0:
+            raise PropModelError("Wheel radius must be positive.")
+        if self.half_width < 0.0:
+            raise PropModelError("Wheel half-width cannot be negative.")
+        z = np.asarray(self.axle, dtype=np.float64)
+        x = np.asarray(self.zero, dtype=np.float64)
+        z_norm = float(np.linalg.norm(z))
+        x_norm = float(np.linalg.norm(x))
+        if z_norm < 1e-9 or x_norm < 1e-9:
+            raise PropModelError("Wheel axle and zero directions must be nonzero.")
+        z_unit = z / z_norm
+        x_perp = x - float(x @ z_unit) * z_unit
+        if float(np.linalg.norm(x_perp)) < 1e-6 * x_norm:
+            raise PropModelError("Wheel zero direction cannot be parallel to the axle.")
+
     def basis(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """``(x, y, z)``: bar 0's direction, a quarter turn on, and the axle."""
         z = np.asarray(self.axle, dtype=np.float64)
+        z = z / float(np.linalg.norm(z))
         x = np.asarray(self.zero, dtype=np.float64)
+        x = x - float(x @ z) * z
+        x = x / float(np.linalg.norm(x))
         return x, np.cross(z, x), z
 
     def bar_ends(self, turn: float = 0.0) -> np.ndarray:

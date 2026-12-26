@@ -26,18 +26,34 @@ from avialsync.core.prop_tracking_export import (
 )
 from avialsync.core.pyramid import PyramidBuilder
 from avialsync.core.timeline import TimeMap
+from avialsync.core.trials import FrameGaps
 from avialsync.core.video_timing import PTS_EPSILON_S, frame_index_at
 from avialsync.engine.export_worker import ReaderReference, _close_reader
+from avialsync.engine.prop_tracking_sampling import (
+    _ULP_SLACK_S,
+    _interpolate_column,
+    _sample_quaternion_series,
+    _sample_scalar_series,
+    _slerp_column_set,
+    _slerp_rows,
+    _to_master_bounded,
+    _to_source_bounded,
+)
 
 __all__ = [
     "DerivedPropChannelsWorker",
     "PropTrackingJob",
+    "_ULP_SLACK_S",
+    "_interpolate_column",
+    "_sample_quaternion_series",
+    "_sample_scalar_series",
+    "_slerp_column_set",
+    "_slerp_rows",
+    "_to_master_bounded",
+    "_to_source_bounded",
     "evaluate_prop_job_3d",
     "run_prop_tracking_job",
 ]
-
-#: Float64 round-trip slack matching MappedChannelReader.available_sample_at.
-_ULP_SLACK_S = 5e-7
 
 
 @dataclass(frozen=True)
@@ -70,6 +86,7 @@ class PropTrackingJob:
     provenance_sources: tuple[Path, ...] = ()
     cache_source: Path | None = None
     session: Path | None = None
+    derived_prefix: str | None = None
 
 
 def run_prop_tracking_job(
@@ -143,37 +160,8 @@ def evaluate_prop_job_3d(
         quaternion_samples=quat_vals,
         quaternion_reference=quat_ref,
         reference_frames=ref_frames,
+        derived_prefix=job.derived_prefix,
     )
-
-
-def _to_master_bounded(time_map: TimeMap, source_times: np.ndarray) -> np.ndarray:
-    """Map source timestamps to master time, masking out-of-coverage exact-mapping samples."""
-    src = np.asarray(source_times, dtype=np.float64)
-    mapped = np.array(time_map.to_master_array(src), dtype=np.float64, copy=True)
-    invalid = ~np.isfinite(src)
-    if time_map.has_exact_mapping and time_map._exact_source is not None:
-        ex_src = time_map._exact_source
-        invalid |= (src < float(ex_src[0]) - _ULP_SLACK_S) | (
-            src > float(ex_src[-1]) + _ULP_SLACK_S
-        )
-    mapped[invalid] = np.nan
-    return mapped
-
-
-def _to_source_bounded(time_map: TimeMap, master_times: np.ndarray) -> np.ndarray:
-    """Map master timestamps to source time, masking out-of-coverage exact-mapping samples."""
-    master = np.asarray(master_times, dtype=np.float64)
-    mapped = np.array(time_map.to_source_array(master), dtype=np.float64, copy=True)
-    invalid = ~np.isfinite(master)
-    if time_map.has_exact_mapping and time_map._exact_master is not None:
-        scale, shift = time_map._exact_adjustment()
-        adjusted = master * scale + shift
-        ex_m = time_map._exact_master
-        invalid |= (adjusted < float(ex_m[0]) - _ULP_SLACK_S) | (
-            adjusted > float(ex_m[-1]) + _ULP_SLACK_S
-        )
-    mapped[invalid] = np.nan
-    return mapped
 
 
 def _resolve_grid(job: PropTrackingJob) -> tuple[np.ndarray, np.ndarray]:
@@ -196,11 +184,10 @@ def _resolve_grid(job: PropTrackingJob) -> tuple[np.ndarray, np.ndarray]:
     if is_2d and job.template_2d is not None and job.template_2d.is_file():
         tpl_frames = _read_dlc_frame_indices(job.template_2d)
         if tpl_frames is not None and len(tpl_frames) > 0 and len(raw_times) > 0:
-            clipped = np.clip(tpl_frames, 0, len(raw_times) - 1)
             in_range = (tpl_frames >= 0) & (tpl_frames < len(raw_times))
-            mapped = _to_master_bounded(job.video_time_map, raw_times[clipped])
-            mapped[~in_range] = np.nan
-            return tpl_frames, mapped
+            if np.any(in_range):
+                valid_tpl = tpl_frames[in_range]
+                return valid_tpl, _to_master_bounded(job.video_time_map, raw_times[valid_tpl])
 
     frames = np.arange(len(raw_times), dtype=np.int64)
     return frames, _to_master_bounded(job.video_time_map, raw_times)
@@ -232,13 +219,14 @@ def _resolve_reference_frames(
         return np.where(np.isfinite(master_times), frames, -1).astype(np.int64)
 
     ref_src = _to_source_bounded(ref_tmap, master_times)
+    frame_gaps = FrameGaps(ref_times)
     lower = float(ref_times[0]) - PTS_EPSILON_S
     tail_dt = float(ref_times[-1] - ref_times[-2]) if len(ref_times) >= 2 else (1.0 / 30.0)
     upper = float(ref_times[-1]) + max(tail_dt - PTS_EPSILON_S, PTS_EPSILON_S)
     out = np.full(len(master_times), -1, dtype=np.int64)
     for i, src_t in enumerate(ref_src):
         val = float(src_t)
-        if np.isfinite(val) and lower <= val <= upper:
+        if np.isfinite(val) and lower <= val <= upper and not frame_gaps.in_gap(val):
             out[i] = frame_index_at(ref_times, val)
     return out
 
@@ -270,157 +258,6 @@ def _read_dlc_frame_indices(path: Path) -> np.ndarray | None:
             return np.asarray(indices, dtype=np.int64)
     except (OSError, ValueError, UnicodeError):
         return None
-
-
-def _interpolate_column(
-    t_col: np.ndarray,
-    v_col: np.ndarray,
-    g_col: np.ndarray,
-    query_src: np.ndarray,
-) -> np.ndarray:
-    out = np.full(len(query_src), np.nan, dtype=np.float64)
-    n = min(len(t_col), len(v_col), len(g_col))
-    if n == 0 or len(query_src) == 0:
-        return out
-    t_col, v_col, g_col = t_col[:n], v_col[:n], g_col[:n]
-    t0, t1 = float(t_col[0]), float(t_col[-1])
-    finite_q = (
-        np.isfinite(query_src) & (query_src >= t0 - _ULP_SLACK_S) & (query_src <= t1 + _ULP_SLACK_S)
-    )
-    if not np.any(finite_q):
-        return out
-    q = np.clip(query_src[finite_q], t0, t1)
-    right = np.searchsorted(t_col, q, side="left")
-    exact = (right < n) & (np.asarray(t_col[np.minimum(right, n - 1)]) == q)
-    left = np.maximum(right - 1, 0)
-    right_c = np.minimum(right, n - 1)
-
-    t_l = np.asarray(t_col[left], dtype=np.float64)
-    t_r = np.asarray(t_col[right_c], dtype=np.float64)
-    v_l = np.asarray(v_col[left], dtype=np.float64)
-    v_r = np.asarray(v_col[right_c], dtype=np.float64)
-    gapped = (~exact) & np.asarray(g_col[left], dtype=bool)
-    span = t_r - t_l
-    alpha = np.where(span > 0.0, (q - t_l) / np.where(span > 0.0, span, 1.0), 0.0)
-    interp = np.where(
-        exact, np.asarray(v_col[right_c], dtype=np.float64), v_l + alpha * (v_r - v_l)
-    )
-    interp[gapped | (~np.isfinite(interp))] = np.nan
-    out[finite_q] = interp
-    return out
-
-
-def _sample_scalar_series(
-    ref: ReaderReference,
-    master_times: np.ndarray,
-    reference_master_time: float | None,
-) -> tuple[np.ndarray, float | None]:
-    reader = ref.open()
-    try:
-        t_col, v_col, g_col = reader.source_reader.mapped_columns()
-        q_src = _to_source_bounded(reader.time_map, master_times)
-        samples = _interpolate_column(t_col, v_col, g_col, q_src)
-        ref_val: float | None = None
-        if reference_master_time is not None and np.isfinite(reference_master_time):
-            ref_q = _to_source_bounded(
-                reader.time_map, np.array([reference_master_time], dtype=np.float64)
-            )
-            r_arr = _interpolate_column(t_col, v_col, g_col, ref_q)
-            if np.isfinite(r_arr[0]):
-                ref_val = float(r_arr[0])
-        return samples, ref_val
-    finally:
-        _close_reader(reader)
-
-
-def _slerp_rows(q0: np.ndarray, q1: np.ndarray, alpha: np.ndarray) -> np.ndarray:
-    n0 = q0 / np.maximum(np.linalg.norm(q0, axis=1, keepdims=True), 1e-12)
-    n1 = q1 / np.maximum(np.linalg.norm(q1, axis=1, keepdims=True), 1e-12)
-    dots = np.sum(n0 * n1, axis=1)
-    flip = dots < 0.0
-    n1[flip] = -n1[flip]
-    dots = np.clip(np.abs(dots), 0.0, 1.0)
-    close = dots > 1.0 - 1e-7
-    theta = np.arccos(dots)
-    sin_t = np.where(close, 1.0, np.sin(theta))
-    w0 = np.where(close, 1.0 - alpha, np.sin((1.0 - alpha) * theta) / sin_t)
-    w1 = np.where(close, alpha, np.sin(alpha * theta) / sin_t)
-    blended = w0[:, None] * n0 + w1[:, None] * n1
-    normed = blended / np.maximum(np.linalg.norm(blended, axis=1, keepdims=True), 1e-12)
-    return np.asarray(normed, dtype=np.float64)
-
-
-def _sample_quaternion_series(
-    refs: tuple[ReaderReference, ReaderReference, ReaderReference, ReaderReference],
-    master_times: np.ndarray,
-    reference_master_time: float | None,
-) -> tuple[np.ndarray, tuple[float, float, float, float] | None]:
-    readers = [r.open() for r in refs]
-    try:
-        cols = [r.source_reader.mapped_columns() for r in readers]
-        t_col = cols[0][0]
-        q_src = _to_source_bounded(readers[0].time_map, master_times)
-        samples = _slerp_column_set(t_col, cols, q_src)
-        ref_quat: tuple[float, float, float, float] | None = None
-        if reference_master_time is not None and np.isfinite(reference_master_time):
-            ref_q = _to_source_bounded(
-                readers[0].time_map, np.array([reference_master_time], dtype=np.float64)
-            )
-            r_mat = _slerp_column_set(t_col, cols, ref_q)
-            if np.all(np.isfinite(r_mat[0])):
-                ref_quat = (
-                    float(r_mat[0, 0]),
-                    float(r_mat[0, 1]),
-                    float(r_mat[0, 2]),
-                    float(r_mat[0, 3]),
-                )
-        return samples, ref_quat
-    finally:
-        for r in readers:
-            _close_reader(r)
-
-
-def _slerp_column_set(
-    t_col: np.ndarray,
-    cols: list[tuple[np.ndarray, np.ndarray, np.ndarray]],
-    query_src: np.ndarray,
-) -> np.ndarray:
-    out = np.full((len(query_src), 4), np.nan, dtype=np.float64)
-    n = min(len(t_col), *(len(arr) for c in cols for arr in c))
-    if n == 0 or len(query_src) == 0:
-        return out
-    t_col = t_col[:n]
-    sliced = [(c[0][:n], c[1][:n], c[2][:n]) for c in cols]
-    t0, t1 = float(t_col[0]), float(t_col[-1])
-    ok_q = (
-        np.isfinite(query_src) & (query_src >= t0 - _ULP_SLACK_S) & (query_src <= t1 + _ULP_SLACK_S)
-    )
-    if not np.any(ok_q):
-        return out
-    q = np.clip(query_src[ok_q], t0, t1)
-    right = np.searchsorted(t_col, q, side="left")
-    exact = (right < n) & (np.asarray(t_col[np.minimum(right, n - 1)]) == q)
-    left, right_c = np.maximum(right - 1, 0), np.minimum(right, n - 1)
-    gapped = (~exact) & np.any([np.asarray(c[2][left], dtype=bool) for c in sliced], axis=0)
-    q_l = np.column_stack([np.asarray(c[1][left], dtype=np.float64) for c in sliced])
-    q_r = np.column_stack([np.asarray(c[1][right_c], dtype=np.float64) for c in sliced])
-    valid_rows = (
-        (~gapped)
-        & np.all(np.isfinite(q_l), axis=1)
-        & np.all(np.isfinite(q_r), axis=1)
-        & (np.linalg.norm(q_l, axis=1) >= 1e-12)
-        & (np.linalg.norm(q_r, axis=1) >= 1e-12)
-    )
-    if np.any(valid_rows):
-        t_l = np.asarray(t_col[left[valid_rows]], dtype=np.float64)
-        t_r = np.asarray(t_col[right_c[valid_rows]], dtype=np.float64)
-        span = t_r - t_l
-        alpha = np.where(span > 0.0, (q[valid_rows] - t_l) / np.where(span > 0.0, span, 1.0), 0.0)
-        alpha = np.where(exact[valid_rows], 1.0, np.clip(alpha, 0.0, 1.0))
-        sub_out = np.full((len(q), 4), np.nan, dtype=np.float64)
-        sub_out[valid_rows] = _slerp_rows(q_l[valid_rows], q_r[valid_rows], alpha)
-        out[ok_q] = sub_out
-    return out
 
 
 class DerivedPropChannelsWorker(QObject):

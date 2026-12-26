@@ -17,6 +17,7 @@ from avialsync.ui.controllers import (
     corrections_controller,
     custom_marker_controller,
     wheel_controller,
+    wheel_rotation,
 )
 from avialsync.ui.i18n import tr
 
@@ -45,6 +46,8 @@ def toggle_point_edit_mode(window: MainWindow, enabled: bool) -> None:
     if enabled:
         wheel_controller.cancel(window, tr("Wheel not added."))
         wheel_controller.stop_checking(window)
+        wheel_rotation.stop(window)
+        window.props_app.cancel_step()
     if enabled and window.clock.state.playing:
         # Same route the K shortcut takes, so the transport button, the
         # player, and the clock stay in agreement.

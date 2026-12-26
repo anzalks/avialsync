@@ -59,24 +59,31 @@ def fit_labelled(
     quality: Callable[[WheelFit, Sequence[EndClick]], str | None],
 ) -> LabelledFit:
     """Try valid labelled subsets before reporting the best available fit."""
-    best: tuple[WheelFit, bool] | None = None
-    contradicted: WheelFit | None = None
+    best: tuple[WheelFit, bool, str | None] | None = None
+    contradicted: tuple[WheelFit, str | None] | None = None
     error: WheelFitError | None = None
+    three_bar_issue: str | None = None
     for used, used_spec, dropped, radius_from_clicks in _attempts(spec, clicks):
         try:
             fit = fitter(used_spec, used, cameras, flipped=flipped)
         except WheelFitError as failure:
             error = error or failure
             continue
+        dropped_note = (
+            (str(error) if error is not None else (three_bar_issue or "")) if dropped else None
+        )
         if _contradicts(fit, used_spec):
-            contradicted = contradicted or fit
+            contradicted = contradicted or (fit, dropped_note)
             continue
-        best = best or (fit, radius_from_clicks)
-        if quality(fit, clicks) is None:
-            dropped_third = (str(error) if error is not None else "") if dropped else None
-            return LabelledFit(fit, dropped_third, radius_from_clicks)
+        issue = quality(fit, used)
+        if not dropped and issue is not None and three_bar_issue is None:
+            three_bar_issue = issue
+        if best is None or fit.median_px < best[0].median_px:
+            best = (fit, radius_from_clicks, dropped_note)
+        if issue is None:
+            return LabelledFit(fit, dropped_note, radius_from_clicks)
     if best is not None:
-        return LabelledFit(best[0], radius_from_clicks=best[1])
+        return LabelledFit(best[0], dropped_third=best[2], radius_from_clicks=best[1])
     if contradicted is not None:
-        return LabelledFit(contradicted)
+        return LabelledFit(contradicted[0], dropped_third=contradicted[1])
     raise error or WheelFitError("No wheel fits the clicked bars.")

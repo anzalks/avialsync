@@ -17,10 +17,9 @@ from PySide6.QtCore import QThread
 from avialsync.core.commands import SetWheelCommand
 from avialsync.core.errors import WheelFitError
 from avialsync.core.wheel import WheelSpec
-from avialsync.core.wheel_check import settle_sign
 from avialsync.core.wheel_fit import LabelledFit
 from avialsync.engine.wheel_fit_worker import WheelFitWorker
-from avialsync.ui import prop_context
+from avialsync.ui import prop_context, prop_motion
 from avialsync.ui.controllers import wheel_display as display
 from avialsync.ui.i18n import tr
 from avialsync.ui.job_manager import on_ui_thread
@@ -77,7 +76,13 @@ def edit_spec(window: MainWindow, name: str, bars: int, units: str, radius: floa
             return
         binding = current.binding
         if binding is not None and binding.checks:
-            binding = settle_sign(labelled.fit.geometry, binding, cameras)[0]
+            binding = prop_motion.settle_wheel_binding_on_live_timemap(
+                window,
+                labelled.fit.geometry,
+                binding,
+                cameras,
+                wheel=current,
+            )[0]
         changed = dataclasses.replace(current, spec=spec, fit=labelled.fit, binding=binding)
         window.document.execute(SetWheelCommand(name, current, changed), window._mutations)
 
@@ -160,5 +165,18 @@ def edit_bar_diameter(window: MainWindow, name: str, diameter: float) -> None:
 def remove(window: MainWindow, name: str) -> None:
     """Take *name* out of the session; its file is marked removed, never deleted."""
     wheel = window.wheels.get(name)
-    if wheel is not None:
-        window.document.execute(SetWheelCommand(name, wheel, None), window._mutations)
+    if wheel is None:
+        return
+    before_sel = window.prop_tracking_selection.snapshot()
+    after_sel = {k: v for k, v in before_sel.items() if k != name}
+    changed_sel = before_sel != after_sel
+    window.document.execute(
+        SetWheelCommand(
+            name,
+            wheel,
+            None,
+            before_prop_selection=before_sel if changed_sel else None,
+            after_prop_selection=after_sel if changed_sel else None,
+        ),
+        window._mutations,
+    )

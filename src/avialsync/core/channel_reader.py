@@ -174,9 +174,13 @@ class MappedChannelReader:
         if found is None:
             return None
         index, value = found
-        times, values, _gaps = self._reader.mapped_columns()
+        if not np.isfinite(value):
+            return None
+        times, values, gaps = self._reader.mapped_columns()
         source_time = self._time_map.to_source(t_master)
-        if index + 1 >= len(times) or source_time <= float(times[index]):
+        if index + 1 >= len(times) or source_time <= float(times[index]) + (
+            5e-7 if gaps[index] else 0.0
+        ):
             return value
         t0, t1 = float(times[index]), float(times[index + 1])
         after = float(values[index + 1])

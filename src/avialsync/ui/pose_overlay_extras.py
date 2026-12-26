@@ -450,6 +450,9 @@ def epipolar_guides_for(
     if placement is not None:
         for clicked_video, xy in placement.clicks.items():
             sources.append((placement.name, clicked_video, xy))
+    from avialsync.ui.prop_click_modes import prop_epipolar_sources
+
+    sources.extend(prop_epipolar_sources(window))
     for pane_path, pane in zip(
         window.video_grid.pane_paths(), window.video_grid.panes, strict=False
     ):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import math
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -47,25 +48,84 @@ def capture(window: MainWindow, frame: int | None = None) -> PropContext:
     )
 
 
-def camera_for(prop: PhysicalProp, video: str) -> CameraModel | None:
-    """Match the resolved recorded source; a reused basename is not proof of ownership."""
+def camera_for(
+    prop: PhysicalProp, video: str, window: MainWindow | None = None
+) -> CameraModel | None:
+    """Resolve *video*'s camera model from saved context or live calibration."""
+    state = getattr(window, "_calibration_state", None) if window is not None else None
+    live: CameraModel | None = state.cameras.get(video) if state is not None else None
+    if live is not None and bool(getattr(state, "explicit", False)):
+        return live
     for camera in prop.context.cameras:
         if camera.source == video:
             return camera.model
+    if live is not None:
+        if not prop.context.cameras:
+            return live
+        cam_name = rig_paths.camera_name(video)
+        if all(camera.name != cam_name for camera in prop.context.cameras):
+            return live
     return None
 
 
 def models(window: MainWindow, prop: PhysicalProp) -> dict[str, CameraModel]:
-    """Saved context is the authority; live calibration is only for unsaved drafts."""
-    if prop.context.cameras:
-        return {camera.name: camera.model for camera in prop.context.cameras}
-    return wheel_display.camera_models(window)
+    """Merge saved context cameras with newly opened or explicitly updated calibration."""
+    saved = {camera.name: camera.model for camera in prop.context.cameras}
+    live = wheel_display.camera_models(window)
+    if not saved:
+        return live
+    state = getattr(window, "_calibration_state", None)
+    if bool(getattr(state, "explicit", False)):
+        return {**saved, **live}
+    return {**live, **saved}
+
+
+def with_reference_frame(window: MainWindow, prop: PhysicalProp, frame: int) -> PropContext:
+    """Ensure *prop* carries camera context and raw presentation time for *frame*."""
+    if not prop.context.cameras:
+        return capture(window, frame)
+    if not prop.context.reference_camera:
+        return prop.context
+    found = _reference_pane(window, prop)
+    if found is None:
+        return prop.context
+    path, pane = found
+    times = window._video_frame_times.get(path)
+    if times is not None and 0 <= frame < len(times):
+        raw_time = float(times[frame])
+    else:
+        _, pts = pane.frame_record_at(window.clock.state.t)
+        raw_time = float(pts)
+    return dataclasses.replace(prop.context, reference_time=raw_time)
+
+
+def reference_query_time(window: MainWindow, video: str | None, t_query: float) -> float:
+    """Use playhead time for live staggered panes (D-226), or *t_query* when off-cursor."""
+    clock = getattr(window, "clock", None)
+    video_grid = getattr(window, "video_grid", None)
+    if video is None or clock is None or video_grid is None:
+        return t_query
+    t_cursor = float(clock.state.t)
+    if math.isclose(t_query, t_cursor, abs_tol=1e-6):
+        return t_cursor
+    paths = video_grid.pane_paths()
+    if video in paths:
+        idx = paths.index(video)
+        if idx < len(video_grid.panes):
+            pane = video_grid.panes[idx]
+            _, pts = pane.frame_record_at(t_cursor)
+            if math.isclose(t_query, float(pane.time_map.to_master(pts)), abs_tol=1e-6):
+                return t_cursor
+    return t_query
 
 
 def _reference_pane(window: MainWindow, prop: PhysicalProp) -> tuple[str, VideoPane] | None:
     reference = next(
-        camera for camera in prop.context.cameras if camera.name == prop.context.reference_camera
+        (camera for camera in prop.context.cameras if camera.name == prop.context.reference_camera),
+        None,
     )
+    if reference is None:
+        return None
     paths = rig_paths.open_videos(window.rig_paths)
     matches = [path for path in paths if path == reference.source]
     if len(matches) != 1:

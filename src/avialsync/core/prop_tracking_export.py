@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import json
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -11,7 +12,7 @@ from pathlib import Path
 import numpy as np
 
 from avialsync.core.artifact_io import publish
-from avialsync.core.artifact_provenance import record, write_companion
+from avialsync.core.artifact_provenance import companion_path, record, write_companion
 from avialsync.core.prop_tracking_eval import (
     PropEvaluated3D,
     evaluate_prop_3d,
@@ -27,6 +28,7 @@ __all__ = [
     "PropEvaluated3D",
     "PropExportReport",
     "evaluate_prop_3d",
+    "is_prop_tracking_3d_csv",
     "is_prop_tracking_csv_path",
     "project_prop_to_camera",
     "prop_2d_csv_path",
@@ -49,12 +51,35 @@ class PropExportReport:
     landmarks: tuple[str, ...] = ()
     derived_channels: tuple[str, ...] = ()
     derived_units: tuple[tuple[str, str], ...] = ()
+    linear_unit: str | None = None
+
+
+def is_prop_tracking_3d_csv(path: Path | str) -> bool:
+    """Return whether *path* is an exported 3D prop tracking CSV (by suffix or companion JSON)."""
+    target = Path(path)
+    if target.name.lower().endswith(PROP_3D_SUFFIX):
+        return True
+    sidecar = companion_path(target)
+    if not sidecar.is_file():
+        return False
+    try:
+        payload = json.loads(sidecar.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        return False
+    return isinstance(payload, dict) and (
+        payload.get("artifact_kind") == "prop_tracking_3d"
+        or payload.get("kind") == "prop-tracking-3d"
+    )
 
 
 def is_prop_tracking_csv_path(path: Path | str) -> bool:
     """Return whether *path* is an exported 3D or 2D prop tracking CSV."""
     lowered = Path(path).name.lower()
-    return lowered.endswith(PROP_3D_SUFFIX) or lowered.endswith(PROP_2D_SUFFIX)
+    return (
+        lowered.endswith(PROP_3D_SUFFIX)
+        or lowered.endswith(PROP_2D_SUFFIX)
+        or is_prop_tracking_3d_csv(path)
+    )
 
 
 def prop_3d_csv_path(
@@ -123,6 +148,7 @@ def write_prop_3d_csv(
                 landmarks=landmarks,
                 derived_channels=derived_names,
                 derived_units=derived_units,
+                linear_unit=evaluated.linear_unit,
             )
         )
 
@@ -240,7 +266,12 @@ def _write_prop_provenance(
             "derived_channels": len(report.derived_channels),
         },
     )
+    payload["artifact_kind"] = (
+        "prop_tracking_3d" if kind == "prop-tracking-3d" else "prop_tracking_2d"
+    )
     payload["prop_landmarks"] = list(report.landmarks)
+    if report.linear_unit is not None:
+        payload["linear_unit"] = report.linear_unit
     if report.derived_channels:
         payload["derived_channels"] = list(report.derived_channels)
         payload["derived_units"] = dict(report.derived_units)

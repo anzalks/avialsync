@@ -121,6 +121,7 @@ class StepDraft:
     rung: bool = False
     purpose: str = "step"
     """``"step"`` for a ladder step; ``"belt_rollers"`` or ``"belt_side"`` for belt placement."""
+    history: list[tuple[int, str, StepClick | None]] = field(default_factory=list)
 
 
 def _ball_rings(ball: BallProp) -> tuple[tuple[str, tuple[Point3, ...]], ...]:
@@ -268,9 +269,12 @@ class PropsApp:
 
     def _show_activity(self) -> None:
         if self.panel is not None:
+            draft = self._draft
             self.panel.set_activity(
-                self._draft is not None,
+                draft is not None,
                 self._checking is not None or self._visual_tracking is not None,
+                can_previous=draft is not None and draft.active > 0,
+                can_undo_click=draft is not None and bool(draft.history),
             )
 
     def make_panel(self, wheel_tab: QWidget | None = None) -> PropsTab:
@@ -278,7 +282,10 @@ class PropsApp:
         panel = PropsPanel(self.store, self.window)
         panel.create_requested.connect(self.create)
         panel.place_requested.connect(self.start_step)
+        panel.previous_point_requested.connect(self.previous_point)
         panel.next_point_requested.connect(self.next_point)
+        panel.undo_click_requested.connect(self.undo_draft_click)
+        panel.calibration_requested.connect(self.choose_calibration)
         panel.save_step_requested.connect(self.save_step)
         panel.save_next_step_requested.connect(self.save_and_next_step)
         panel.ladder_support_requested.connect(self.set_support)
@@ -303,13 +310,43 @@ class PropsApp:
         panel.prop_selected.connect(self._show_selected_prop)
         self.panel = panel
         self._show_activity()
-        panel.kind.currentIndexChanged.connect(self._update_create_availability)
+        panel.kind.currentIndexChanged.connect(self._on_kind_switched)
         self.window.video_grid.pane_attached.connect(self._update_create_availability)
         self.window.video_grid.pane_detached.connect(self._update_create_availability)
         self.window.plot_pane.sources_changed.connect(self.dependencies_changed)
         self.tab = PropsTab(panel, wheel_tab, self.window)
         self._update_create_availability()
         return self.tab
+
+    def _on_kind_switched(self) -> None:
+        """Clear competing drafts/checks and gate visual tracking to its own kind."""
+        if self.draft is not None or self.checking is not None:
+            self.draft = None
+            self.checking = None
+        kind = str(self.panel.kind.currentData() or "") if self.panel is not None else ""
+        if kind == "wheel" and self.visual_tracking is not None:
+            self.visual_tracking = None
+        if kind != "wheel":
+            wheel_controller.cancel(self.window, tr("Wheel not added."))
+            wheel_controller.stop_checking(self.window)
+            wheel_rotation.stop(self.window)
+            active_vis = self.visual_tracking is not None and self.visual_tracking[0] == kind
+            self.window.video_grid.set_marker_place_mode(active_vis)
+            self.refresh()
+        self._update_create_availability()
+
+    def choose_calibration(self) -> None:
+        """Import or compute a multi-camera calibration directly from Props."""
+        calibration_controller.acquire_calibration(
+            self.window,
+            self._after_calibration_acquired,
+            lambda: None,
+        )
+
+    def _after_calibration_acquired(self) -> None:
+        self._update_create_availability()
+        self.refresh()
+        wheel_display.refresh(self.window)
 
     def dependencies_changed(self) -> None:
         """Refresh cached wheel motion when imported channel readers become available."""
@@ -318,6 +355,7 @@ class PropsApp:
 
     def show(self, kind: str | None = None) -> None:
         """Show the inspector from the live Edit action."""
+        calibration_controller.calibration_quietly(self.window)
         if self.panel is not None and self.tab is not None:
             if kind is not None:
                 index = self.panel.kind.findData(kind)
@@ -331,32 +369,40 @@ class PropsApp:
 
     def _update_create_availability(self) -> None:
         """Explain missing video context before a creation gesture."""
+        calibration_controller.calibration_quietly(self.window)
         panel = self.panel
         if panel is None:
             return
         kind = panel.kind.currentData()
+        open_vids = rig_paths.open_videos(self.window.rig_paths)
         if kind == "wheel":
             available = len(self.window.video_grid.pane_paths()) >= 2
             reason = tr("Load at least two camera videos to place a wheel.")
         else:
             available = rig_paths.pose3d_dir(self.window.rig_paths) is not None
-            reason = tr("Open a recording before adding a prop.")
+            reason = tr("Open a camera video or 3D tracking recording before adding a prop.")
         panel.create_button.setEnabled(available)
         panel.create_button.setToolTip("" if available else reason)
         panel.set_saving_available(rig_paths.pose3d_dir(self.window.rig_paths) is not None)
+        panel.set_calibration_needed(
+            kind != "wheel" and len(open_vids) >= 2 and self.window._calibration_state is None
+        )
 
     def create(self, name: str, checked: bool = False) -> None:
         """Add the selected prop kind or toggle wheel placement."""
         if self.panel is not None and self.panel.kind.currentData() == "wheel":
             wheel_controller.toggled(self.window, checked)
             return
+        calibration_controller.calibration_quietly(self.window)
         if not name:
             self._status(tr("Enter a ladder name first."))
             return
         try:
             folder = rig_paths.pose3d_dir(self.window.rig_paths)
             if folder is None:
-                self._status(tr("Open a recording before adding a prop."))
+                self._status(
+                    tr("Open a camera video or 3D tracking recording before adding a prop.")
+                )
                 return
             prop_path(folder, name)
             if name.casefold() in {used.casefold() for used in self.store.names()}:
@@ -372,6 +418,7 @@ class PropsApp:
 
     def _show_selected_prop(self, kind: str, name: str) -> None:
         """Load declared belt or ball fields for the selected saved record."""
+        calibration_controller.calibration_quietly(self.window)
         if self.panel is None or not name:
             return
         prop = self.store.get(name)
@@ -410,7 +457,9 @@ class PropsApp:
         try:
             folder = rig_paths.pose3d_dir(self.window.rig_paths)
             if folder is None:
-                self._status(tr("Open a recording before adding a prop."))
+                self._status(
+                    tr("Open a camera video or 3D tracking recording before adding a prop.")
+                )
                 return
             prop_path(folder, name)
             before = self.store.get(name)
@@ -509,7 +558,9 @@ class PropsApp:
         try:
             folder = rig_paths.pose3d_dir(self.window.rig_paths)
             if folder is None:
-                self._status(tr("Open a recording before adding a prop."))
+                self._status(
+                    tr("Open a camera video or 3D tracking recording before adding a prop.")
+                )
                 return
             prop_path(folder, name)
             before = self.store.get(name)
@@ -603,7 +654,11 @@ class PropsApp:
                 panel.belt_scale.value(),
             )
             candidate = dataclasses.replace(
-                belt, binding=binding, visual_reference_frame=None, visual_frames=()
+                belt,
+                binding=binding,
+                visual_reference_frame=None,
+                visual_frames=(),
+                context=prop_context.with_reference_frame(self.window, belt, found[0]),
             )
             candidate.material_point(reading)
         except PropModelError:
@@ -645,6 +700,7 @@ class PropsApp:
                 found[0],
                 # Read below from the same sample index before accepting the binding.
                 UnitQuaternion.identity(),
+                invert_quaternion=bool(panel.ball_invert_quaternion.isChecked()),
             )
             provisional = dataclasses.replace(
                 provisional, binding=binding, visual_reference_frame=None, visual_frames=()
@@ -660,6 +716,7 @@ class PropsApp:
                 binding=dataclasses.replace(
                     binding, reference_orientation=UnitQuaternion(*raw), reference_values=raw
                 ),
+                context=prop_context.with_reference_frame(self.window, ball, found[0]),
             )
         except PropModelError:
             self._status(tr("Choose four distinct quaternion channels and a valid surface mark."))
@@ -698,6 +755,26 @@ class PropsApp:
         if self.visual_tracking == (kind, name):
             self.cancel_step()
             return
+        needs_3d = not (isinstance(prop, BeltProp) and prop.side_view is not None)
+        if (
+            needs_3d
+            and not prop.context.cameras
+            and self.window._calibration_state is None
+            and len(rig_paths.open_videos(self.window.rig_paths)) >= 2
+        ):
+            calibration_controller.acquire_calibration(
+                self.window,
+                lambda: self._begin_visual_track(kind, name),
+                lambda: None,
+            )
+            return
+        self._begin_visual_track(kind, name)
+
+    def _begin_visual_track(self, kind: str, name: str) -> None:
+        prop = self.store.get(name)
+        if not isinstance(prop, (BeltProp, BallProp)):
+            return
+        self._update_create_availability()
         self.window._cancel_competing_placement("prop")
         if self.window.clock.state.playing:
             self.window.transport.play_toggled.emit(False)
@@ -897,14 +974,39 @@ class PropsApp:
         if self.checking == name:
             self.cancel_step()
             return
+        needs_3d = not (isinstance(prop, BeltProp) and prop.side_view is not None)
+        if (
+            needs_3d
+            and not prop.context.cameras
+            and self.window._calibration_state is None
+            and len(rig_paths.open_videos(self.window.rig_paths)) >= 2
+        ):
+            calibration_controller.acquire_calibration(
+                self.window,
+                lambda: self._begin_check(name),
+                lambda: None,
+            )
+            return
+        self._begin_check(name)
+
+    def _begin_check(self, name: str) -> None:
+        prop = self.store.get(name)
+        if not isinstance(prop, (BeltProp, BallProp)) or prop.binding is None:
+            return
+        self._update_create_availability()
         self.window._cancel_competing_placement("prop")
         if self.window.clock.state.playing:
             self.window.transport.play_toggled.emit(False)
         self.draft = None
+        self.visual_tracking = None
         self.checking = name
         self.window.video_grid.set_marker_place_mode(True)
         self._status(
-            tr("Click the identified moving mark on a later frame in any calibrated camera.")
+            tr("Click the identified moving mark on a later frame in {camera}.").format(
+                camera=prop.side_view.camera
+            )
+            if isinstance(prop, BeltProp) and prop.side_view is not None
+            else tr("Click the identified moving mark on a later frame in any calibrated camera.")
         )
 
     @staticmethod
@@ -967,8 +1069,9 @@ class PropsApp:
             self._status(tr("Save at least three video checks before fitting motion."))
             return
         ref_reading, ref_orientation = prop_motion.reference_baseline(self.window, prop)
+        resampled = prop_motion.resampled_prop_for_fit(self.window, prop)
         worker = PropMotionCalibrationWorker(
-            prop,
+            resampled,
             prop_context.models(self.window, prop),
             reference_reading=ref_reading,
             reference_orientation=ref_orientation,
@@ -1060,8 +1163,6 @@ class PropsApp:
         prop = self.store.get(name)
         if prop is None or prop_kind(prop) != kind:
             return
-        cleanup_derived_prop_channels(self.window, name)
-        self.window.prop_tracking_selection.forget_prop(name)
         if isinstance(prop, Wheel):
             # Wheel verification/rotation has specialized ownership cleanup.
             wheel_controller.remove(self.window, name)
@@ -1072,9 +1173,17 @@ class PropsApp:
             or (self.visual_tracking is not None and self.visual_tracking[1] == name)
         ):
             self.cancel_step()
+        before_sel = self.window.prop_tracking_selection.snapshot()
+        after_sel = {k: v for k, v in before_sel.items() if k != name}
+        changed_sel = before_sel != after_sel
         self.window.document.execute(
             SetPhysicalPropCommand(
-                name, prop, None, tr("Remove {kind} {name}").format(kind=kind, name=name)
+                name,
+                prop,
+                None,
+                tr("Remove {kind} {name}").format(kind=kind, name=name),
+                before_prop_selection=before_sel if changed_sel else None,
+                after_prop_selection=after_sel if changed_sel else None,
             ),
             self.window._mutations,
         )
@@ -1084,6 +1193,28 @@ class PropsApp:
         """Collect four clicks that place measured rollers, in 3D or in one view."""
         if self.panel is None or mode not in ("rollers", "side"):
             return
+        if mode == "rollers" and self.window._calibration_state is None:
+            open_vids = rig_paths.open_videos(self.window.rig_paths)
+            if len(open_vids) < 2:
+                self._status(
+                    tr(
+                        "Load at least two camera videos for 3D belt placement, "
+                        "or use one-camera side view."
+                    )
+                )
+                return
+            calibration_controller.acquire_calibration(
+                self.window,
+                lambda: self._begin_belt_placement("rollers"),
+                lambda: None,
+            )
+            return
+        self._begin_belt_placement(mode)
+
+    def _begin_belt_placement(self, mode: str) -> None:
+        if self.panel is None:
+            return
+        self._update_create_availability()
         self.window._cancel_competing_placement("prop")
         if self.window.clock.state.playing:
             self.window.transport.play_toggled.emit(False)
@@ -1244,9 +1375,29 @@ class PropsApp:
         ladder = self.store.get(name)
         if not isinstance(ladder, Ladder):
             return
+        if (
+            not ladder.context.cameras
+            and self.window._calibration_state is None
+            and len(rig_paths.open_videos(self.window.rig_paths)) >= 2
+        ):
+            calibration_controller.acquire_calibration(
+                self.window,
+                lambda: self._begin_step(name, label, rung),
+                lambda: self._begin_step(name, label, rung),
+            )
+            return
+        self._begin_step(name, label, rung)
+
+    def _begin_step(self, name: str, label: str, rung: bool) -> None:
+        ladder = self.store.get(name)
+        if not isinstance(ladder, Ladder):
+            return
+        self._update_create_availability()
         self.window._cancel_competing_placement("prop")
         if self.window.clock.state.playing:
             self.window.transport.play_toggled.emit(False)
+        self.checking = None
+        self.visual_tracking = None
         self.draft = StepDraft(
             name,
             label or tr("Step {number}").format(number=len(ladder.steps) + 1),
@@ -1255,6 +1406,21 @@ class PropsApp:
         )
         self.window.video_grid.set_marker_place_mode(True)
         self._status(tr("Click this point in each camera where it is visible."))
+        self.refresh()
+
+    def previous_point(self) -> None:
+        """Return to the previous point on the active step or belt placement draft."""
+        draft = self.draft
+        if draft is None or draft.active <= 0:
+            return
+        draft.active -= 1
+        self._show_activity()
+        placing = draft.purpose.startswith("belt_")
+        self._status(
+            placement_prompt(draft.purpose.removeprefix("belt_"), draft.active)
+            if placing
+            else tr("Click point {number} in its visible cameras.").format(number=draft.active + 1)
+        )
         self.refresh()
 
     def next_point(self) -> None:
@@ -1270,6 +1436,7 @@ class PropsApp:
         if draft.active + 1 == len(draft.points):
             draft.points.append(LadderPoint())
         draft.active += 1
+        self._show_activity()
         self._status(
             placement_prompt(draft.purpose.removeprefix("belt_"), draft.active)
             if placing
@@ -1277,9 +1444,36 @@ class PropsApp:
         )
         self.refresh()
 
+    def undo_draft_click(self) -> None:
+        """Restore the previous observation on the most recently clicked draft point."""
+        draft = self.draft
+        if draft is None or not draft.history:
+            return
+        point_idx, cam_name, prev_click = draft.history.pop()
+        point = draft.points[point_idx].without_click(cam_name)
+        if prev_click is not None:
+            point = point.with_click(prev_click)
+        prop = self.store.get(draft.ladder)
+        cameras = (
+            prop_context.models(self.window, prop)
+            if prop is not None
+            else wheel_display.camera_models(self.window)
+        )
+        draft.points[point_idx] = point.resolved(cameras)
+        draft.active = point_idx
+        self._show_activity()
+        self._status(
+            tr("Undid {camera} click on point {point}.").format(
+                camera=cam_name, point=point_idx + 1
+            )
+        )
+        self.refresh()
+
     def on_clicked(self, video: str, x: float, y: float) -> bool:
         """Record exactly the clicked camera pixel and its displayed frame."""
         if self.visual_tracking is not None:
+            if self.panel is not None and self.panel.kind.currentData() != self.visual_tracking[0]:
+                return False
             self._record_visual_click(video, x, y)
             return True
         if self.checking is not None:
@@ -1328,6 +1522,11 @@ class PropsApp:
         pane = self.window.video_grid.panes[paths.index(video)]
         frame = int(pane.frame_record_at(self.window.clock.state.t)[0])
         click = StepClick(rig_paths.camera_name(video), frame, float(x), float(y))
+        prev_click = next(
+            (c for c in draft.points[draft.active].clicks if c.camera == click.camera),
+            None,
+        )
+        draft.history.append((draft.active, click.camera, prev_click))
         point = draft.points[draft.active].with_click(click)
         prop = self.store.get(draft.ladder)
         cameras = (
@@ -1336,6 +1535,7 @@ class PropsApp:
             else wheel_display.camera_models(self.window)
         )
         draft.points[draft.active] = point.resolved(cameras)
+        self._show_activity()
         if draft.points[draft.active].xyz is not None:
             detail = tr("3D fit error {error:.1f} px.").format(
                 error=draft.points[draft.active].error_px or 0.0
@@ -1443,7 +1643,32 @@ class PropsApp:
         step = next((item for item in ladder.steps if item.step_id == step_id), None)
         if step is None:
             return
+        if (
+            not ladder.context.cameras
+            and self.window._calibration_state is None
+            and len(rig_paths.open_videos(self.window.rig_paths)) >= 2
+        ):
+            calibration_controller.acquire_calibration(
+                self.window,
+                lambda: self._begin_reclick_step(name, step_id),
+                lambda: self._begin_reclick_step(name, step_id),
+            )
+            return
+        self._begin_reclick_step(name, step_id)
+
+    def _begin_reclick_step(self, name: str, step_id: str) -> None:
+        ladder = self.store.get(name)
+        if not isinstance(ladder, Ladder):
+            return
+        step = next((item for item in ladder.steps if item.step_id == step_id), None)
+        if step is None:
+            return
+        self._update_create_availability()
         self.window._cancel_competing_placement("prop")
+        if self.window.clock.state.playing:
+            self.window.transport.play_toggled.emit(False)
+        self.checking = None
+        self.visual_tracking = None
         self.draft = StepDraft(
             name,
             step.label,
@@ -1490,7 +1715,7 @@ class PropsApp:
 
     def _status(self, message: str) -> None:
         if self.panel is not None:
-            self.panel.status.setText(message)
+            self.panel.show_status(message)
         self.window.transport.set_status(message, "info")
 
     def _changed(self, _name: str | None) -> None:
@@ -1523,7 +1748,11 @@ class PropsApp:
 
     def _resolved_for_display(self, cameras: dict[str, CameraModel]) -> tuple[Ladder, ...]:
         """Cache derived positions against the current calibration and raw clicks."""
-        key = tuple(sorted((name, id(model)) for name, model in cameras.items()))
+        explicit = int(bool(getattr(self.window._calibration_state, "explicit", False)))
+        key = (
+            ("__explicit__", explicit),
+            *sorted((name, id(model)) for name, model in cameras.items()),
+        )
         if key != self._display_key:
             self._display_ladders = tuple(
                 dataclasses.replace(
@@ -1629,15 +1858,12 @@ class PropsApp:
         """Observed pixels first; only solved points may project to another view."""
         camera = rig_paths.camera_name(video)
         cameras = wheel_display.camera_models(self.window)
+        ref_t: float | None = None
         model = cameras.get(camera)
         depth_axis = model.rotation_matrix()[2] if model is not None else None
         drawings: list[PropDrawing] = []
         for ladder in self._resolved_for_display(cameras):
-            model = (
-                prop_context.camera_for(ladder, video)
-                if ladder.context.cameras
-                else cameras.get(camera)
-            )
+            model = prop_context.camera_for(ladder, video, self.window)
             depth_axis = model.rotation_matrix()[2] if model is not None else None
             step_pixels: list[list[PropPixel]] = []
             for step in ladder.steps:
@@ -1668,22 +1894,19 @@ class PropsApp:
                     ladder,
                     step_pixels,
                     project=partial(self._project_declared, model) if model is not None else None,
+                    camera_model=model,
                 )
             )
         for prop in self.store:
             if isinstance(prop, BeltProp):
-                model = (
-                    prop_context.camera_for(prop, video)
-                    if prop.context.cameras
-                    else cameras.get(camera)
-                )
+                model = prop_context.camera_for(prop, video, self.window)
                 project = self._belt_projection(prop, camera, model)
                 if project is None:
                     continue
                 camera_frame = prop_motion.frame_time(self.window, video, _time)
-                reference = prop_context.frame_and_time(
-                    self.window, prop, self.window.clock.state.t
-                )
+                if ref_t is None:
+                    ref_t = prop_context.reference_query_time(self.window, video, _time)
+                reference = prop_context.frame_and_time(self.window, prop, ref_t)
                 sample_t = (
                     camera_frame[1]
                     if camera_frame is not None
@@ -1700,9 +1923,10 @@ class PropsApp:
                     if all(pixel is not None for pixel in mesh):
                         drawings.append(("", mesh, closed))
                 if prop.corners is not None:
+                    belt_cams = prop_context.models(self.window, prop)
                     drawings.extend(
                         placement_pixels(
-                            [corner.resolved(cameras) for corner in prop.corners],
+                            [corner.resolved(belt_cams) for corner in prop.corners],
                             camera,
                             project,
                             "rollers",
@@ -1745,14 +1969,10 @@ class PropsApp:
                     )
             elif isinstance(prop, BallProp):
                 camera_frame = prop_motion.frame_time(self.window, video, _time)
-                model = (
-                    prop_context.camera_for(prop, video)
-                    if prop.context.cameras
-                    else cameras.get(camera)
-                )
-                reference = prop_context.frame_and_time(
-                    self.window, prop, self.window.clock.state.t
-                )
+                model = prop_context.camera_for(prop, video, self.window)
+                if ref_t is None:
+                    ref_t = prop_context.reference_query_time(self.window, video, _time)
+                reference = prop_context.frame_and_time(self.window, prop, ref_t)
                 sample_t = (
                     camera_frame[1]
                     if camera_frame is not None
@@ -1763,7 +1983,6 @@ class PropsApp:
                     if reference is not None
                     else (() if prop.visual_frames else self._motion_at(prop, -1, sample_t))
                 )
-                material = marks[0] if marks else None
                 for ring_index, (_plane, points) in enumerate(_ball_rings(prop)):
                     ball_pixels = tuple(self._project_declared(model, point) for point in points)
                     if any(pixel is not None for pixel in ball_pixels):
@@ -1805,12 +2024,17 @@ class PropsApp:
                     drawings.extend(
                         self._visual_pixels(prop, camera, reference[0], camera_frame[0])
                     )
+        draft_model = cameras.get(camera)
+        if self.draft is not None and self.draft.ladder:
+            draft_owner = self.store.get(self.draft.ladder)
+            if draft_owner is not None:
+                draft_model = prop_context.camera_for(draft_owner, video, self.window)
         if self.draft is not None and self.draft.purpose.startswith("belt_"):
             drawings.extend(
                 placement_pixels(
                     self.draft.points,
                     camera,
-                    lambda xyz: self._project_declared(model, xyz),
+                    lambda xyz: self._project_declared(draft_model, xyz),
                     self.draft.purpose.removeprefix("belt_"),
                 )
             )
@@ -1820,6 +2044,8 @@ class PropsApp:
                 click = next((c for c in point.clicks if c.camera == camera), None)
                 if click is not None:
                     pixels.append((click.x, click.y, True))
+                elif point.xyz is not None:
+                    pixels.append(self._project_declared(draft_model, point.xyz))
                 else:
                     pixels.append(None)
             if any(pixel is not None for pixel in pixels):
@@ -1911,7 +2137,7 @@ class PropsApp:
         if view.camera != camera or rollers is None:
             return None
         try:
-            mapping = view.plane_view(rollers)
+            mapping = prop_motion.side_plane_view(view, rollers, model)
         except PropModelError:
             return None
 
@@ -1986,7 +2212,7 @@ class PropsApp:
         if self.store.get(name) is None:
             return
         if rig_paths.pose3d_dir(self.window.rig_paths) is None:
-            self._status(tr("Open a recording before saving a prop."))
+            self._status(tr("Open a camera video or 3D tracking recording before saving a prop."))
             return
         self.persist(name)
 

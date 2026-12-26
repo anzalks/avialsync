@@ -48,15 +48,32 @@ class BeltPlacementControls(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.start = QPushButton(tr("Click 4 top corners"), self)
+        self.previous_point = QPushButton(tr("Previous placement point"), self)
         self.next_point = QPushButton(tr("Next placement point"), self)
+        self.undo_click = QPushButton(tr("Undo placement click"), self)
         self.place = QPushButton(tr("Place belt from clicks"), self)
         self.cancel = QPushButton(tr("Cancel placement clicks"), self)
-        for button in (self.start, self.next_point, self.place, self.cancel):
+        for button in (
+            self.start,
+            self.previous_point,
+            self.next_point,
+            self.undo_click,
+            self.place,
+            self.cancel,
+        ):
             button.setAccessibleName(button.text())
             layout.addWidget(button)
+        self.previous_point.setAccessibleDescription(
+            tr("Return to the previous belt placement point to add or adjust a click.")
+        )
+        self.next_point.setAccessibleDescription(tr("Advance to the next belt placement point."))
+        self.undo_click.setAccessibleDescription(
+            tr("Remove the most recent camera click from this belt placement.")
+        )
         self.place.setAccessibleDescription(
             tr("Use the clicks for position and the measurements for size.")
         )
+        self.cancel.setAccessibleDescription(tr("Discard the unfinished belt placement clicks."))
         self.status = QLabel(self)
         self.status.setWordWrap(True)
         layout.addWidget(self.status)

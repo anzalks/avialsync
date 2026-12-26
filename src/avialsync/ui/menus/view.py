@@ -25,9 +25,13 @@ Register = Callable[[QAction, str], QAction]
 def apply_overlay_state(window: MainWindow) -> None:
     """Push registered visibility to video, 3D, and live action followers."""
     window.video_grid.set_overlay_visibility(window.overlay_state.visibility_for)
-    window.tracking_3d_pane.canvas.set_point_labels_visible(
-        window.overlay_state.is_visible("tracking.3d_point_labels")
+    canvas = window.tracking_3d_pane.canvas
+    canvas.set_point_labels_visible(window.overlay_state.is_visible("tracking.3d_point_labels"))
+    canvas.set_wheel_visible(
+        window.overlay_state.is_visible("tracking.wheel"),
+        window.overlay_state.is_visible("tracking.wheel_hidden"),
     )
+    canvas.set_props_visible(window.overlay_state.is_visible("tracking.props"))
     # Action followers must hear undo as well as clicks. The toggled echo is
     # harmless: _on_overlay_toggled ignores visibility already held.
     for overlay_id, action in getattr(window, "_overlay_actions", {}).items():
@@ -398,13 +402,15 @@ def _view_video_tools(window: MainWindow, view_menu: QMenu, _reg: Register) -> N
 
 
 def _set_video_pan_mode(window: MainWindow, checked: bool) -> None:
-    """Apply Pan mode across camera panes, clearing conflicting click/drag modes."""
+    """Apply Pan mode across camera panes, clearing conflicting drag modes and restoring clicks."""
+    from avialsync.ui.prop_click_modes import has_active_place_mode
+
     if checked:
         if window._act_fix_tracker.isChecked():
             window._act_fix_tracker.setChecked(False)
-        if window._act_add_marker.isChecked():
-            window._act_add_marker.setChecked(False)
     window.video_grid.set_pan_mode(checked)
+    if not checked and has_active_place_mode(window):
+        window.video_grid.set_marker_place_mode(True)
 
 
 def _install_plot_context_actions(window: MainWindow) -> None:

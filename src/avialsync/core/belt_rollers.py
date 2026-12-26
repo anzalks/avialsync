@@ -8,12 +8,16 @@ Either way the measured centre distance and radius size it.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, overload
 
 import numpy as np
 
 from avialsync.core.errors import PropModelError
 from avialsync.core.plane_view import PlaneView
+
+if TYPE_CHECKING:
+    from avialsync.core.calibration import CameraModel
 
 Point3 = tuple[float, float, float]
 Pixel = tuple[float, float]
@@ -154,10 +158,15 @@ def rollers_from_corners(
     points = np.asarray(corners, dtype=np.float64)
     if points.shape != (4, 3) or not np.isfinite(points).all():
         raise PropModelError("A belt needs four finite clicked corners.")
+    vp = np.asarray(viewpoint, dtype=np.float64)
+    if vp.shape != (3,) or not np.isfinite(vp).all():
+        raise PropModelError("A belt viewpoint must be finite.")
     middle = points.mean(axis=0)
-    _, _, vh = np.linalg.svd(points - middle)
+    _, singular, vh = np.linalg.svd(points - middle)
+    if singular[0] < 1e-9 or singular[1] < 1e-6 * singular[0]:
+        raise PropModelError("Belt corners cannot all lie on one line; click both side edges.")
     normal = vh[-1]
-    if float(normal @ (np.asarray(viewpoint, dtype=np.float64) - middle)) < 0:
+    if float(normal @ (vp - middle)) < 0:
         normal = -normal
     flatness = float(np.max(np.abs((points - middle) @ normal)))
     run = (points[2] + points[3] - points[0] - points[1]) / 2.0
@@ -170,6 +179,8 @@ def rollers_from_corners(
     width = (
         abs(float((points[1] - points[0]) @ axle)) + abs(float((points[3] - points[2]) @ axle))
     ) / 2
+    if width <= 1e-6 * max(1.0, span):
+        raise PropModelError("Belt corners near each roller must span a nonzero belt width.")
     length = span if centre_distance is None else centre_distance
     centre = middle - radius * normal
     rollers = BeltRollers(
@@ -203,6 +214,9 @@ class BeltSideView:
     pixels: tuple[
         tuple[float, float], tuple[float, float], tuple[float, float], tuple[float, float]
     ]
+    _dimensions: tuple[float, float] | None = field(
+        default=None, init=False, repr=False, compare=False, hash=False
+    )
 
     def __post_init__(self) -> None:
         values = [value for pixel in self.pixels for value in pixel]
@@ -211,11 +225,46 @@ class BeltSideView:
         if len(values) != 8 or not all(math.isfinite(value) for value in values):
             raise PropModelError("A one-camera belt needs four finite clicks.")
 
-    def plane_view(self, rollers: BeltRollers) -> PlaneView:
+    @overload
+    def plane_view(
+        self,
+        rollers: BeltRollers,
+        camera_model: CameraModel | None = None,
+    ) -> PlaneView: ...
+
+    @overload
+    def plane_view(
+        self,
+        camera_model: CameraModel | None = None,
+        /,
+    ) -> PlaneView: ...
+
+    @overload
+    def plane_view(
+        self,
+        *,
+        camera_model: CameraModel | None = None,
+    ) -> PlaneView: ...
+
+    def plane_view(
+        self,
+        rollers: BeltRollers | CameraModel | None = None,
+        camera_model: CameraModel | None = None,
+    ) -> PlaneView:
         """The map from the side plane to this camera's pixels."""
-        length, radius = rollers.run_length, rollers.radius
+        if isinstance(rollers, BeltRollers):
+            length, radius = rollers.run_length, rollers.radius
+            object.__setattr__(self, "_dimensions", (length, radius))
+            cam = camera_model
+        else:
+            if self._dimensions is None:
+                raise PropModelError(
+                    "Belt side view needs roller dimensions before building a plane view."
+                )
+            length, radius = self._dimensions
+            cam = camera_model if rollers is None else rollers
         plane = ((0.0, 0.0), (length, 0.0), (0.0, radius), (length, radius))
-        return PlaneView(plane, self.pixels)
+        return PlaneView(plane, self.pixels, camera=cam)
 
     @staticmethod
     def is_side_frame(rollers: BeltRollers) -> bool:

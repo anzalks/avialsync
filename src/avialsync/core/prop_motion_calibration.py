@@ -159,7 +159,9 @@ def _belt_residuals(
                 raise PropMotionCalibrationError(
                     "A one-camera belt can only use checks from its placed camera."
                 )
-            pixel = belt.side_view.plane_view(belt.rollers).pixel(point[0], point[1])
+            pixel = belt.side_view.plane_view(
+                belt.rollers, cameras.get(belt.side_view.camera)
+            ).pixel(point[0], point[1])
             if pixel is None:
                 raise PropMotionCalibrationError(
                     "A saved belt check cannot be mapped into its side view."
@@ -362,15 +364,15 @@ def _ball_residuals(
         binding.reference_orientation if reference_orientation is None else reference_orientation
     )
     correction = _quaternion_from_vector(parameters)
-    ref_inv = ref_q.inverse()
     residuals: list[float] = []
     for check in binding.checks:
         if len(check.source_values) != 4:
             raise PropMotionCalibrationError(
                 "A saved ball check is missing its four orientation readings."
             )
-        relative = UnitQuaternion(*check.source_values).composed(ref_inv)
-        visual_relative = correction.composed(relative).composed(correction.inverse())
+        visual_relative = binding.visual_rotation(
+            UnitQuaternion(*check.source_values), ref_q, correction=correction
+        )
         point = ball.surface.material_point(ball.surface_marks[0], visual_relative)
         projected = _camera_pixel(cameras, check.camera, point)
         residuals.extend((projected[0] - check.x, projected[1] - check.y))
@@ -433,7 +435,12 @@ def fit_ball_motion(
             continue
         if not result.success or not np.all(np.isfinite(result.x)):
             continue
-        if np.linalg.matrix_rank(result.jac) < 3:
+        singular = np.linalg.svd(result.jac, compute_uv=False)
+        if (
+            len(singular) < 3
+            or float(singular[0]) <= 1e-12
+            or float(singular[2]) < 1e-3 * float(singular[0])
+        ):
             saw_rank_deficient = True
             continue
         if float(result.cost) < best_cost:

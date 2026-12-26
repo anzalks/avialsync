@@ -310,9 +310,12 @@ class WindowMutationTarget:
         """Accept or remove a typed prop through undo and generalized persistence."""
         from avialsync.core.physical_props import BallProp, BeltProp, Ladder
         from avialsync.core.wheel import Wheel
+        from avialsync.ui.prop_tracking_channels import cleanup_derived_prop_channels
 
         value = prop if isinstance(prop, (Ladder, BeltProp, BallProp, Wheel)) else None
         with self.replaying():
+            if value is None:
+                cleanup_derived_prop_channels(self._window, name)
             if self._window.props_app.store.set(name, value):
                 self._window.props_app.persist(name)
 

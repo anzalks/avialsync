@@ -218,6 +218,7 @@ class StepPanel(QFrame):
                 if button is watched:
                     action.setEnabled(button.isEnabled())
                     action.setText(button.text())
+                    action.setToolTip(button.toolTip() or button.accessibleDescription())
         return super().eventFilter(watched, event)
 
     def add_more(self, widget: QWidget) -> None:

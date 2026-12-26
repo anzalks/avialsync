@@ -38,7 +38,6 @@ from avialsync.core.wheel import (
     fit_issue,
     project_bars,
 )
-from avialsync.core.wheel_check import settle_sign
 from avialsync.ui import prop_context
 from avialsync.ui.controllers import rig_paths
 from avialsync.ui.controllers.wheel_placement import Marks, WheelPlacement, placement_view
@@ -190,7 +189,11 @@ def encoder_binding(
             motion_model=previous.binding.motion_model,
             motion_source=previous.binding.motion_source,
         )
-        binding = settle_sign(placement.fit.geometry, binding, camera_models(window))[0]
+        from avialsync.ui import prop_motion
+
+        binding = prop_motion.settle_wheel_binding_on_live_timemap(
+            window, placement.fit.geometry, binding, camera_models(window), wheel=previous
+        )[0]
     return binding
 
 
@@ -249,9 +252,8 @@ def alignment(
     *t_master* is that camera's presented frame time, used to read its turn
     (D-226). Its earlier exposure must not rename the shared reference frame.
     """
-    found = prop_context.frame_and_time(
-        window, wheel, window.clock.state.t if video is not None else t_master
-    )
+    ref_t = prop_context.reference_query_time(window, video, t_master)
+    found = prop_context.frame_and_time(window, wheel, ref_t)
     if found is None:
         return None
     frame, t_frame = found
@@ -272,9 +274,8 @@ def _ends(
     window: MainWindow, wheel: Wheel, t_master: float, video: str | None = None
 ) -> np.ndarray | None:
     """*wheel*'s bars on the frame at *t_master*, generated once per frame and camera."""
-    found = prop_context.frame_and_time(
-        window, wheel, window.clock.state.t if video is not None else t_master
-    )
+    ref_t = prop_context.reference_query_time(window, video, t_master)
+    found = prop_context.frame_and_time(window, wheel, ref_t)
     if found is None:
         return None
     frame = found[0]
@@ -345,25 +346,27 @@ def pane_drawing(window: MainWindow, video: str, t_master: float) -> WheelDrawin
     projections: Marks = ()
     # The canvas time is this camera's exposure, which can precede the
     # reference camera's current frame even while both panes show this click.
-    placement = _placement_on_screen(window, window.clock.state.t)
+    ref_t = prop_context.reference_query_time(window, video, t_master)
+    placement = _placement_on_screen(window, ref_t)
+    cue = ""
     if placement is not None and camera is not None:
         if placement.fit is not None:
             geometry = placement.fit.geometry
             bars += _bars(geometry, geometry.bar_ends(), camera, preview=True)
-        clicks, projections, _cue = placement.marks(rig_paths.camera_name(video))
+        clicks, projections, cue = placement.marks(rig_paths.camera_name(video))
     replacing = window.wheel_state.placement.replacing if window.wheel_state.placement else None
     for wheel in window.wheels:
         if wheel.name == replacing:
             continue
-        own_camera = prop_context.camera_for(wheel, video) if wheel.context.cameras else camera
+        own_camera = prop_context.camera_for(wheel, video, window)
         if own_camera is None:
             continue
         ends = _ends(window, wheel, t_master, video)
         if ends is not None:
             bars += _bars(wheel.geometry, ends, own_camera, preview=False)
-    if not bars and not clicks and not projections:
+    if not bars and not clicks and not projections and not cue:
         return None
-    return WheelDrawing(tuple(bars), clicks, projections)
+    return WheelDrawing(tuple(bars), clicks, projections, prompt=cue)
 
 
 def diameter(window: MainWindow, wheel: Wheel) -> float | None:

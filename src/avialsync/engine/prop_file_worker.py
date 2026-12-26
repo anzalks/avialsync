@@ -11,15 +11,28 @@ from PySide6.QtCore import QObject, Signal, Slot
 from avialsync.core.errors import PropModelError
 from avialsync.core.physical_props import PhysicalProp
 from avialsync.core.prop_file import (
+    PROP_SUFFIX,
     PropFileIssue,
     PropKind,
     PropRecord,
+    read_prop_records,
     read_props,
     write_prop,
     write_removed,
 )
 from avialsync.core.prop_write_queue import PropWriteQueue, PropWriteRequest
 from avialsync.core.wheel import Wheel
+
+_DEFAULT_READ_PROPS = read_props
+
+
+def _read_folder_records(
+    folder: Path,
+) -> tuple[list[PropRecord], list[PropFileIssue], set[str]]:
+    if read_props is not _DEFAULT_READ_PROPS:
+        props, issues = read_props(folder)
+        return props, issues, set()
+    return read_prop_records(folder)
 
 
 @dataclass(frozen=True)
@@ -62,8 +75,12 @@ class PropFileReadWorker(QObject):
     def _read_recording(self) -> tuple[list[PropRecord], list[PropFileIssue]]:
         """Find a shared recording folder even when only one nested camera is open."""
         self._wait_for_saves(self._folder)
-        props, issues = read_props(self._folder)
+        props, issues, local_tombstones = _read_folder_records(self._folder)
         self.locations = {prop.name: self._folder for prop in props}
+        blocked_folded = {prop.name.casefold() for prop in props} | {
+            tomb.casefold() for tomb in local_tombstones
+        }
+        seen_issue_files = {issue.filename.casefold() for issue in issues}
         candidates = {
             parent / "pose-3d"
             for source in self._sources
@@ -71,22 +88,38 @@ class PropFileReadWorker(QObject):
             if parent != parent.parent and parent != Path.home()
         }
         sources = {Path(source) for source in self._sources}
-        for folder in sorted(candidates - {self._folder}):
+        ordered_candidates = sorted(
+            candidates - {self._folder}, key=lambda p: (-len(p.parts), str(p))
+        )
+        for folder in ordered_candidates:
             try:
                 self._wait_for_saves(folder)
                 if not folder.is_dir():
                     continue
-                found, _issues = read_props(folder)
+                found, anc_issues, anc_tombstones = _read_folder_records(folder)
             except OSError:
                 # An unrelated ancestor must not discard readable local records.
                 continue
             for prop in found:
-                # Ancestor folders must prove ownership, never win by filename alone.
-                if prop.name not in self.locations and any(
+                folded = prop.name.casefold()
+                # Ancestor folders must prove ownership and respect tombstones & case-folding.
+                if folded not in blocked_folded and any(
                     Path(camera.source) in sources for camera in prop.context.cameras
                 ):
                     props.append(prop)
                     self.locations[prop.name] = folder
+                    blocked_folded.add(folded)
+            blocked_folded.update(tomb.casefold() for tomb in anc_tombstones)
+            for issue in anc_issues:
+                lowered_file = issue.filename.casefold()
+                stem = (
+                    lowered_file[: -len(PROP_SUFFIX)]
+                    if lowered_file.endswith(PROP_SUFFIX)
+                    else lowered_file
+                )
+                if stem not in blocked_folded and lowered_file not in seen_issue_files:
+                    issues.append(issue)
+                    seen_issue_files.add(lowered_file)
         return props, issues
 
     def _wait_for_saves(self, folder: Path) -> None:

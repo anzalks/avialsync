@@ -394,6 +394,9 @@ class Tracking3DCanvas(QWidget):
         #: Zero retains the lightweight line representation.
         self._bone_thickness = 0.0
         self._point_labels_visible = default_visible_for("tracking.3d_point_labels")
+        self._wheel_visible = default_visible_for("tracking.wheel")
+        self._wheel_hidden_visible = default_visible_for("tracking.wheel_hidden")
+        self._props_visible = default_visible_for("tracking.props")
 
         # Which world axis renders upward. Z-up is the neutral default; loading
         # data with recognisable head/foot landmarks re-orients it.
@@ -469,15 +472,28 @@ class Tracking3DCanvas(QWidget):
         self._prop_source = source
         self.set_cursor(self._time)
 
+    def _visible_wheels(self) -> list[tuple[np.ndarray, bool, float | None]]:
+        if self._wheel_visible or self._wheel_hidden_visible:
+            return self._wheels
+        return [item for item in self._wheels if item[1]]
+
+    def _visible_props(self) -> list[tuple[str, tuple[np.ndarray | None, ...], bool]]:
+        return self._prop_steps if self._props_visible else []
+
     @property
     def wheel_count(self) -> int:
         """Wheels drawn at the current time."""
-        return len(self._wheels)
+        return len(self._visible_wheels())
 
     @property
     def scene_available(self) -> bool:
         """Whether the pane has pose points or physical geometry to frame."""
-        return bool(self.point_count or self._custom_points or self._wheels or self._prop_steps)
+        return bool(
+            self.point_count
+            or self._custom_points
+            or self._visible_wheels()
+            or self._visible_props()
+        )
 
     def _drawn_positions(self) -> np.ndarray:
         """Frame the pose when present, otherwise frame standalone props and wheels."""
@@ -489,11 +505,11 @@ class Tracking3DCanvas(QWidget):
             return tracked
         geometry = [
             position
-            for _label, positions, _closed in self._prop_steps
+            for _label, positions, _closed in self._visible_props()
             for position in positions
             if position is not None
         ]
-        geometry.extend(ends.reshape(-1, 3) for ends, _preview, _diameter in self._wheels)
+        geometry.extend(ends.reshape(-1, 3) for ends, _preview, _diameter in self._visible_wheels())
         return np.vstack(geometry) if geometry else tracked
 
     @property
@@ -637,6 +653,22 @@ class Tracking3DCanvas(QWidget):
         """Apply the registered 3D label layer to widget and snapshot rendering."""
         if self._point_labels_visible != visible:
             self._point_labels_visible = visible
+            self.update()
+
+    def set_wheel_visible(self, visible: bool, hidden_bars: bool | None = None) -> None:
+        """Apply registered wheel overlay visibility to 3D rendering."""
+        next_vis = bool(visible)
+        next_hid = self._wheel_hidden_visible if hidden_bars is None else bool(hidden_bars)
+        if self._wheel_visible != next_vis or self._wheel_hidden_visible != next_hid:
+            self._wheel_visible = next_vis
+            self._wheel_hidden_visible = next_hid
+            self.update()
+
+    def set_props_visible(self, visible: bool) -> None:
+        """Apply registered physical-props overlay visibility to 3D rendering."""
+        next_vis = bool(visible)
+        if self._props_visible != next_vis:
+            self._props_visible = next_vis
             self.update()
 
     @property
@@ -850,7 +882,9 @@ class Tracking3DCanvas(QWidget):
         self._draw_wheels(painter, width, height, palette)
         self._draw_props(painter, width, height, palette)
         valid_indices = np.flatnonzero(self._valid)
-        if len(valid_indices) == 0 and (self._custom_points or self._wheels or self._prop_steps):
+        if len(valid_indices) == 0 and (
+            self._custom_points or self._visible_wheels() or self._visible_props()
+        ):
             self._draw_custom_points(painter, width, height, palette)
             self._draw_corner_axes(painter, width, height)
             return
@@ -905,6 +939,9 @@ class Tracking3DCanvas(QWidget):
 
     def _draw_props(self, painter: QPainter, width: int, height: int, palette: QPalette) -> None:
         """Draw only solved step points, without bridging unsolved ones."""
+        visible_props = self._visible_props()
+        if not visible_props:
+            return
         color = neutral_on_canvas(palette, _WHEEL_WEIGHT)
         mesh_color = QColor(color)
         mesh_color.setAlpha(170)
@@ -917,7 +954,7 @@ class Tracking3DCanvas(QWidget):
         )
         labels = LabelLayout(painter, QRectF(4, 4, width - 8, height - 8), corners, backing=backing)
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        for label, positions, closed in self._prop_steps:
+        for label, positions, closed in visible_props:
             surface_face = not label and closed and len(positions) == 4
             mesh_line = surface_face or not label or len(positions) > 8
             screen: list[QPointF | None] = []
@@ -961,11 +998,14 @@ class Tracking3DCanvas(QWidget):
         With a bar diameter set, the bars are solid cylinders drawn over
         the rims, so a rim is seen passing behind the bars it joins.
         """
+        visible_wheels = self._visible_wheels()
+        if not visible_wheels:
+            return
         color = neutral_on_canvas(palette, _WHEEL_WEIGHT)
         # The view is orthographic, so one world length is one screen length.
         target_width, target_height = self._target_size(width, height)
         pixels_per_unit = 0.38 * min(target_width, target_height) * self._zoom / self._radius
-        for ends, preview, diameter in self._wheels:
+        for ends, preview, diameter in visible_wheels:
             count = len(ends)
             if count == 0:
                 continue

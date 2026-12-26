@@ -48,7 +48,12 @@ def _pattern(ladder: Ladder) -> tuple[int, int, int] | None:
     return ids.index(pattern.first), ids.index(pattern.second), pattern.count
 
 
-def ladder_layout(ladder: Ladder, steps: Sequence[Sequence[Position | None]]) -> RungLayout:
+def ladder_layout(
+    ladder: Ladder,
+    steps: Sequence[Sequence[Position | None]],
+    *,
+    camera_model: CameraModel | None = None,
+) -> RungLayout:
     """Extrapolated rungs and walkway order for one space's step positions.
 
     *ladder* is resolved, so a step solved in 3D is placed along the run from
@@ -62,6 +67,7 @@ def ladder_layout(ladder: Ladder, steps: Sequence[Sequence[Position | None]]) ->
         pattern,
         rung_places(solved, pattern, between_endpoints=between),
         between_endpoints=between,
+        camera_model=camera_model,
     )
 
 
@@ -90,11 +96,13 @@ def rung_pixels(
     step_pixels: Sequence[Sequence[PropPixel]],
     *,
     project: Callable[[Point3], PropPixel | None] | None = None,
+    camera_model: CameraModel | None = None,
 ) -> list[PropDrawing]:
     """This camera's extrapolated rungs and support bars, all dashed."""
     layout = ladder_layout(
         ladder,
         [[None if p is None else (p[0], p[1]) for p in pixels] for pixels in step_pixels],
+        camera_model=camera_model,
     )
     pattern = _pattern(ladder)
     if (

@@ -161,6 +161,114 @@ def _proposal(
     )
 
 
+def _check_design_conditioning(design: np.ndarray, has_harmonics: bool) -> None:
+    """Reject rank-deficient or narrow-sector harmonic design matrices."""
+    parameters = design.shape[1]
+    if np.linalg.matrix_rank(design) != parameters:
+        raise RotaryCalibrationError(
+            "The selected frames do not span enough encoder positions for this rotation model."
+        )
+    if not has_harmonics:
+        return
+    col_norms = np.linalg.norm(design, axis=0)
+    if np.any(col_norms <= 1e-12):
+        raise RotaryCalibrationError(
+            "The selected frames do not span enough encoder positions for this rotation model."
+        )
+    singular = np.linalg.svd(design / col_norms[None, :], compute_uv=False)
+    if len(singular) < parameters or float(singular[-1]) <= 1e-3 * float(singular[0]):
+        raise RotaryCalibrationError(
+            "The selected frames do not span enough of a full encoder turn "
+            "to fit periodic harmonics."
+        )
+
+
+def _is_monotonic_model(model: PeriodicRotaryMotion) -> bool:
+    """Verify ``d(turn)/d(reading) > 0`` everywhere around ``[0, 360)`` degrees."""
+    if model.gain <= 0.0:
+        return False
+    if not model.harmonics:
+        return True
+    phases = np.linspace(0.0, 2.0 * math.pi, 720, endpoint=False, dtype=np.float64)
+    slope = np.full_like(phases, model.gain)
+    deg_to_rad = math.pi / 180.0
+    for term in model.harmonics:
+        k = float(term.order)
+        slope += (k * deg_to_rad) * (
+            term.sine_degrees * np.cos(k * phases) - term.cosine_degrees * np.sin(k * phases)
+        )
+    return bool(np.all(slope > 0.0))
+
+
+def _soft_l1_cost(residuals_degrees: Sequence[float], f_scale: float) -> float:
+    """Exact ``soft_l1`` robust objective without ``sqrt(1 + s) - 1`` cancellation."""
+    scaled = np.asarray(residuals_degrees, dtype=np.float64) / f_scale
+    sq = scaled * scaled
+    return float((f_scale * f_scale) * np.sum(sq / (np.sqrt(1.0 + sq) + 1.0)))
+
+
+def _solve_rotary_seed(
+    start_values: np.ndarray,
+    sign: float,
+    design: np.ndarray,
+    observed: np.ndarray,
+    period_degrees: float,
+    lower: np.ndarray,
+    upper: np.ndarray,
+    f_scale: float,
+) -> np.ndarray | None:
+    """Two-stage smooth circular chord solve followed by branch-locked linear polish."""
+    scale = period_degrees / math.pi
+    inv_period = math.pi / period_degrees
+
+    def _chord_residual(values: np.ndarray) -> np.ndarray:
+        return np.asarray(
+            scale * np.sin(inv_period * (observed - sign * (design @ values))),
+            dtype=np.float64,
+        )
+
+    def _chord_jac(values: np.ndarray) -> np.ndarray:
+        cos_term = np.cos(inv_period * (observed - sign * (design @ values)))
+        return np.asarray((-sign * cos_term)[:, None] * design, dtype=np.float64)
+
+    stage1 = least_squares(
+        _chord_residual,
+        start_values,
+        jac=_chord_jac,
+        bounds=(lower, upper),
+        loss="soft_l1",
+        f_scale=f_scale,
+        x_scale="jac",
+        ftol=1e-14,
+        xtol=1e-14,
+        gtol=1e-14,
+    )
+    if not stage1.success or not np.all(np.isfinite(stage1.x)):
+        return None
+    x1 = np.asarray(stage1.x, dtype=np.float64)
+    branches = np.rint((observed - sign * (design @ x1)) / period_degrees) * period_degrees
+    unwrapped_target = observed - branches
+    linear_jac = np.asarray(-sign * design, dtype=np.float64)
+    stage2 = least_squares(
+        lambda values: unwrapped_target - sign * (design @ values),
+        np.clip(x1, lower, upper),
+        jac=lambda _values: linear_jac,
+        bounds=(lower, upper),
+        loss="soft_l1",
+        f_scale=f_scale,
+        x_scale="jac",
+        ftol=1e-14,
+        xtol=1e-14,
+        gtol=1e-14,
+    )
+    if stage2.success and np.all(np.isfinite(stage2.x)):
+        r1 = _wrap(observed - sign * (design @ x1), period_degrees)
+        r2 = _wrap(observed - sign * (design @ stage2.x), period_degrees)
+        if _soft_l1_cost(r2.tolist(), f_scale) <= _soft_l1_cost(r1.tolist(), f_scale):
+            return np.asarray(stage2.x, dtype=np.float64)
+    return x1
+
+
 def fit_periodic_rotary(
     observations: Sequence[RotaryObservation],
     reference_reading: float,
@@ -190,10 +298,7 @@ def fit_periodic_rotary(
     )
     design = _design(readings, reference_reading, orders)
     parameters = design.shape[1]
-    if np.linalg.matrix_rank(design) != parameters:
-        raise RotaryCalibrationError(
-            "The selected frames do not span enough encoder positions for this rotation model."
-        )
+    _check_design_conditioning(design, bool(orders))
     if not math.isfinite(gain_tolerance) or not 0.0 < gain_tolerance < 1.0:
         raise RotaryCalibrationError("The rotary gain tolerance must be between zero and one.")
     start = _initial_parameters(orders, initial_gain, initial_model)
@@ -207,32 +312,35 @@ def fit_periodic_rotary(
     # cannot say which otherwise-identical full turn occurred between frames.
     gain_step = period_degrees / float(np.ptp(readings))
     starts: list[np.ndarray] = []
-    for multiple in range(-4, 5):
+    for multiple in (0, -1, 1, -2, 2, -3, 3, -4, 4):
         start_candidate = start.copy()
         start_candidate[0] = float(np.clip(start[0] + multiple * gain_step, lower[0], upper[0]))
         starts.append(start_candidate)
+    f_scale = period_degrees / 10.0
     best: RotaryCalibrationProposal | None = None
     best_cost = math.inf
+    saw_non_monotonic = False
     for sign in signs:
         for start_values in starts:
-            result = least_squares(
-                lambda values, direction=sign: _wrap(
-                    observed - direction * (design @ values), period_degrees
-                ),
-                start_values,
-                bounds=(lower, upper),
-                loss="soft_l1",
-                f_scale=period_degrees / 10.0,
-                x_scale="jac",
+            fitted = _solve_rotary_seed(
+                start_values, sign, design, observed, period_degrees, lower, upper, f_scale
             )
-            if not result.success or not np.all(np.isfinite(result.x)):
+            if fitted is None:
                 continue
-            proposal = _proposal(result.x, sign, design, observed, period_degrees, orders)
-            cost = sum(value * value for value in proposal.residuals_degrees)
+            proposal = _proposal(fitted, sign, design, observed, period_degrees, orders)
+            if not _is_monotonic_model(proposal.motion_model):
+                saw_non_monotonic = True
+                continue
+            cost = _soft_l1_cost(proposal.residuals_degrees, f_scale)
             if cost < best_cost:
                 best = proposal
                 best_cost = cost
     if best is None:
+        if saw_non_monotonic:
+            raise RotaryCalibrationError(
+                "The fitted harmonic correction is non-monotonic; "
+                "collect observations around a fuller turn."
+            )
         raise RotaryCalibrationError(
             "The rotary fit did not converge; collect clearer observations."
         )

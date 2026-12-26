@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 
 from PySide6.QtCore import QSize, Signal
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -34,6 +35,7 @@ from avialsync.core.physical_props import (
 )
 from avialsync.core.prop_file import prop_kind
 from avialsync.ui.about import docs_url
+from avialsync.ui.action_button import ActionButton
 from avialsync.ui.belt_placement_controls import BeltPlacementControls
 from avialsync.ui.empty_note import WRAP_WIDTH_PX, EmptyNote
 from avialsync.ui.i18n import tr
@@ -120,7 +122,10 @@ class PropsPanel(QWidget):
 
     create_requested = Signal(str, bool)
     place_requested = Signal(str, str, bool)
+    previous_point_requested = Signal()
     next_point_requested = Signal()
+    undo_click_requested = Signal()
+    calibration_requested = Signal()
     save_step_requested = Signal()
     save_next_step_requested = Signal()
     ladder_support_requested = Signal(str, str)
@@ -152,6 +157,8 @@ class PropsPanel(QWidget):
         # anything at all is in progress that Cancel could discard.
         self._drafting = False
         self._busy = False
+        self._can_previous = False
+        self._can_undo_click = False
         self._saving_available = False
         self.setAccessibleName(tr("Physical props inspector"))
         root_layout = QVBoxLayout(self)
@@ -203,6 +210,16 @@ class PropsPanel(QWidget):
                 str(self.kind.currentData()), self.current_prop()
             )
         )
+        self.calibrate_button = QPushButton(tr("Choose Calibration…"), self)
+        self.calibrate_button.setAccessibleName(tr("Choose camera calibration"))
+        self.calibrate_button.setAccessibleDescription(
+            tr("Import or compute a multi-camera calibration for 3D physical props.")
+        )
+        self.calibrate_button.clicked.connect(self.calibration_requested)
+        self.calibrate_button.hide()
+        root_layout.addWidget(self.calibrate_button)
+        self.pick_features_button = ActionButton(self)
+        root_layout.addWidget(self.pick_features_button)
         self.empty_note = EmptyNote(
             tr("No props yet. Choose a kind, type a name, and press Add to place one."), self
         )
@@ -262,11 +279,19 @@ class PropsPanel(QWidget):
         layout.addLayout(form)
         self.add_point = QPushButton(tr("Click foothold"), self)
         self.add_rung = QPushButton(tr("Click rung ends"), self)
+        self.previous_point = QPushButton(tr("Previous point"), self)
         self.next_point = QPushButton(tr("Next point"), self)
+        self.undo_click = QPushButton(tr("Undo click"), self)
         self.save_step = QPushButton(tr("Save step"), self)
         self.save_next_step = QPushButton(tr("Save and next step"), self)
         self.save_next_step.setAccessibleDescription(
             tr("Save this step and start clicking the next one of the same kind.")
+        )
+        self.previous_point.setAccessibleDescription(
+            tr("Return to the previous point on this step to add or adjust a camera click.")
+        )
+        self.undo_click.setAccessibleDescription(
+            tr("Remove the most recent camera click from this step.")
         )
         self.tag_step = QPushButton(tr("Set selected step's regularity"), self)
         self.cancel_step = QPushButton(tr("Cancel clicks"), self)
@@ -278,7 +303,9 @@ class PropsPanel(QWidget):
         for button in (
             self.add_point,
             self.add_rung,
+            self.previous_point,
             self.next_point,
+            self.undo_click,
             self.save_step,
             self.save_next_step,
             self.cancel_step,
@@ -299,7 +326,9 @@ class PropsPanel(QWidget):
             [
                 self.add_point,
                 self.add_rung,
+                self.previous_point,
                 self.next_point,
+                self.undo_click,
                 self.save_step,
             ]
         )
@@ -317,7 +346,9 @@ class PropsPanel(QWidget):
         layout.addWidget(self.ladder_steps)
         self.add_point.clicked.connect(lambda: self._place(False))
         self.add_rung.clicked.connect(lambda: self._place(True))
+        self.previous_point.clicked.connect(self.previous_point_requested)
         self.next_point.clicked.connect(self.next_point_requested)
+        self.undo_click.clicked.connect(self.undo_click_requested)
         self.save_step.clicked.connect(self.save_step_requested)
         self.save_next_step.clicked.connect(self.save_next_step_requested)
         self.tag_step.clicked.connect(self._tag_selected_step)
@@ -416,7 +447,9 @@ class PropsPanel(QWidget):
                 str(self.belt_geometry_mode.currentData() or "")
             )
         )
+        self.belt_placement.previous_point.clicked.connect(self.previous_point_requested)
         self.belt_placement.next_point.clicked.connect(self.next_point_requested)
+        self.belt_placement.undo_click.clicked.connect(self.undo_click_requested)
         self.belt_placement.place.clicked.connect(self.save_step_requested)
         self.belt_placement.cancel.clicked.connect(self.cancel_step_requested)
         layout.addWidget(self.belt_placement)
@@ -663,6 +696,14 @@ class PropsPanel(QWidget):
         self.ball_mark_fields[0].setValue(1.0)
         for axis, field in zip(("X", "Y", "Z"), self.ball_mark_fields, strict=True):
             motion_form.addRow(tr("Mark direction {axis}").format(axis=axis), field)
+        self.ball_invert_quaternion = QCheckBox(
+            tr("Invert orientation quaternion"), self.ball_editor
+        )
+        self.ball_invert_quaternion.setAccessibleName(self.ball_invert_quaternion.text())
+        self.ball_invert_quaternion.setAccessibleDescription(
+            tr("Invert body-frame sensor quaternions before rotating the surface mark.")
+        )
+        motion_form.addRow(self.ball_invert_quaternion)
         layout.addLayout(motion_form)
         self.bind_ball = QPushButton(tr("Bind orientation at current frame"), self.ball_editor)
         self.bind_ball.setAccessibleName(self.bind_ball.text())
@@ -904,6 +945,9 @@ class PropsPanel(QWidget):
         for field, value in zip(self.ball_mark_fields, mark, strict=True):
             field.setValue(value)
         binding = ball.binding
+        self.ball_invert_quaternion.setChecked(
+            bool(getattr(binding, "invert_quaternion", False)) if binding is not None else False
+        )
         if binding is not None:
             for combo, channel in zip(self.ball_channels, binding.channels, strict=True):
                 self.select_channel(combo, (binding.source_id, channel))
@@ -1203,7 +1247,35 @@ class PropsPanel(QWidget):
         self.prop_selected.emit(kind, name)
         self._update_record_availability()
 
-    def set_activity(self, drafting: bool, busy: bool) -> None:
+    def install_prop_features_action(self, action: QAction) -> None:
+        """Bind the live Pick Prop Tracking Features action directly in Props (Rule 15)."""
+        self.pick_features_button.set_action(action)
+        self.pick_features_button.setAccessibleName(
+            action.text().replace("&", "").rstrip("…").strip()
+        )
+        self.pick_features_button.setAccessibleDescription(action.toolTip())
+
+    def set_calibration_needed(self, needed: bool) -> None:
+        """Show a calibration button when >= 2 cameras are open without calibration."""
+        self.calibrate_button.setVisible(bool(needed))
+
+    def show_status(self, message: str) -> None:
+        """Surface status feedback on the active prop page as well as the step label."""
+        self.status.setText(message)
+        kind = str(self.kind.currentData() or "ladder")
+        if kind == "belt":
+            self.belt_steps.set_instruction(message)
+        elif kind == "ball":
+            self.ball_steps.set_instruction(message)
+
+    def set_activity(
+        self,
+        drafting: bool,
+        busy: bool,
+        *,
+        can_previous: bool = False,
+        can_undo_click: bool = False,
+    ) -> None:
         """Say whether clicks are being collected, and whether anything is in progress.
 
         *drafting* is a step or a belt placement taking clicks; *busy* also
@@ -1211,6 +1283,8 @@ class PropsPanel(QWidget):
         """
         self._drafting = drafting
         self._busy = busy or drafting
+        self._can_previous = bool(can_previous)
+        self._can_undo_click = bool(can_undo_click)
         self._update_step_enablement()
 
     def set_saving_available(self, available: bool) -> None:
@@ -1225,7 +1299,7 @@ class PropsPanel(QWidget):
         self.records.set_available(
             can_save=self._saving_available and (exists or kind in ("belt", "ball")),
             can_remove=exists,
-            save_reason=tr("Open a recording before saving a prop.")
+            save_reason=tr("Open a camera video or 3D tracking recording before saving a prop.")
             if not self._saving_available
             else tr("Select a saved prop first."),
         )
@@ -1262,11 +1336,35 @@ class PropsPanel(QWidget):
             ),
             (self.up, has_step and row > 0, no_step),
             (self.down, has_step and 0 <= row < self.steps.count() - 1, no_step),
+            (
+                self.previous_point,
+                self._drafting and self._can_previous,
+                tr("Already on the first point.") if self._drafting else no_clicks,
+            ),
             (self.next_point, self._drafting, no_clicks),
+            (
+                self.undo_click,
+                self._drafting and self._can_undo_click,
+                tr("No clicks to undo yet.") if self._drafting else no_clicks,
+            ),
             (self.save_step, self._drafting, no_clicks),
             (self.save_next_step, self._drafting, no_clicks),
             (self.cancel_step, self._busy, tr("Nothing is being clicked.")),
+            (
+                self.belt_placement.previous_point,
+                self._drafting and self._can_previous,
+                tr("Already on the first placement point.")
+                if self._drafting
+                else tr("Start placement clicks first."),
+            ),
             (self.belt_placement.next_point, self._drafting, tr("Start placement clicks first.")),
+            (
+                self.belt_placement.undo_click,
+                self._drafting and self._can_undo_click,
+                tr("No placement clicks to undo yet.")
+                if self._drafting
+                else tr("Start placement clicks first."),
+            ),
             (self.belt_placement.place, self._drafting, tr("Start placement clicks first.")),
             (self.belt_placement.cancel, self._busy, tr("Nothing is being clicked.")),
         )

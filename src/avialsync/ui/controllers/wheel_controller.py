@@ -49,7 +49,6 @@ from avialsync.core.wheel import (
     WheelCheck,
     fit_issue,
 )
-from avialsync.core.wheel_check import settle_sign
 from avialsync.ui.controllers import calibration_controller as calibration
 from avialsync.ui.controllers import rig_paths, wheel_rotation
 from avialsync.ui.controllers import wheel_display as display
@@ -259,12 +258,7 @@ def go_to_frame(window: MainWindow) -> None:
 
 
 def accept(window: MainWindow) -> None:
-    """Done Labelling: commit the wheel being placed, as one undo step.
-
-    Available once bars 1 and 2 are labelled. A fit :func:`fit_issue` rejects
-    is still saved and drawn -- the clicks are the user's work and the wheel
-    is what they built -- with a warning and a Re-place offer.
-    """
+    """Done Labelling: commit the wheel being placed as one undo step."""
     placement = window.wheel_state.placement
     if placement is None or placement.fit is None:
         return
@@ -386,7 +380,7 @@ def _check_click(window: MainWindow, video: str, x: float, y: float) -> None:
     wheel = window.wheels.get(name) if name is not None else None
     if wheel is None or wheel.binding is None:
         return
-    from avialsync.ui import prop_context
+    from avialsync.ui import prop_context, prop_motion
 
     cameras = prop_context.models(window, wheel)
     if rig_paths.camera_name(video) not in cameras:
@@ -398,12 +392,15 @@ def _check_click(window: MainWindow, video: str, x: float, y: float) -> None:
         window.transport.set_status(tr("The encoder has no reading on this frame."), "warning")
         return
     item = WheelCheck(found[0], angle, rig_paths.camera_name(video), float(x), float(y))
-    settled, results = settle_sign(
-        wheel.geometry, wheel.binding, cameras, [*wheel.binding.checks, item]
+    settled, results = prop_motion.settle_wheel_binding_on_live_timemap(
+        window,
+        wheel.geometry,
+        wheel.binding,
+        cameras,
+        [*wheel.binding.checks, item],
+        wheel=wheel,
     )
-    # A proposed periodic transfer was fitted against the old set of click
-    # evidence.  The new observation must be included in a fresh proposal,
-    # rather than silently applying an out-of-date result later.
+    # A new check invalidates any pending proposal fitted against earlier evidence.
     window.wheel_state.motion_proposals.pop(wheel.name, None)
     stop_checking(window)
     window.document.execute(
@@ -431,9 +428,7 @@ def replace(window: MainWindow, name: str) -> None:
     wheel = window.wheels.get(name)
     if wheel is None:
         return
-    # The replacement geometry changes the visual interpretation of every
-    # later-frame click, so it cannot share a pending proposal with the old
-    # geometry.
+    # Replacement geometry changes the visual interpretation of later-frame clicks.
     window.wheel_state.motion_proposals.pop(name, None)
     binding = wheel.binding
     channel = (binding.source_id, binding.channel) if binding is not None else None

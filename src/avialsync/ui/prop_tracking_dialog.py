@@ -31,7 +31,6 @@ from avialsync.core.prop_tracking_selection import (
     PropFeatureSpec,
     PropTrackingConfig,
     PropTrackingSelectionStore,
-    derived_specs_for_prop,
 )
 from avialsync.core.wheel import Wheel
 from avialsync.ui.accessibility import apply_accessibility
@@ -39,6 +38,7 @@ from avialsync.ui.batch_import_dialog import _disambiguated_video_names
 from avialsync.ui.i18n import tr
 from avialsync.ui.prop_tracking_export import (
     available_prop_targets,
+    derived_specs_for_window,
     plot_derived_prop_channels,
     prop_camera_map,
     prop_features_for_window,
@@ -248,12 +248,15 @@ class PropTrackingDialog(QDialog):
         self._rebuild_target_checks(entry, draft)
 
         has_derived = bool(entry.derived_specs)
+        has_3d_target = any(tid == "3d" for tid, _lbl in entry.targets)
         self._derived_check.blockSignals(True)
-        self._derived_check.setEnabled(has_derived)
-        self._derived_check.setChecked(draft.include_derived and has_derived)
+        self._derived_check.setEnabled(has_derived and has_3d_target)
+        self._derived_check.setChecked(draft.include_derived and has_derived and has_3d_target)
         d_names = ", ".join(cid for cid, _l, _u in entry.derived_specs)
         self._derived_check.setText(
             tr("Include derived kinematic channels in 3D CSV ({names})").format(names=d_names)
+            if has_derived and has_3d_target
+            else tr("Derived kinematic channels ({names}; 2D-only prop)").format(names=d_names)
             if has_derived
             else tr("Include derived kinematic channels in 3D CSV (none for static prop)")
         )
@@ -432,7 +435,7 @@ def _build_dialog_entries(
                 kind_label=_prop_kind_label(prop),
                 features=prop_features_for_window(window, prop),
                 targets=tuple(target_pairs),
-                derived_specs=derived_specs_for_prop(prop),
+                derived_specs=derived_specs_for_window(window, prop),
             )
         )
         initial[prop.name] = window.prop_tracking_selection.config_for(prop.name)

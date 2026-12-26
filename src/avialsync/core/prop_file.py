@@ -12,6 +12,7 @@ import dataclasses
 import logging
 import math
 import tomllib
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -72,10 +73,13 @@ PROP_VERSION = 3
 _HEADER = "# AvialSync physical prop. Camera clicks are the authority."
 PropKind = Literal["ladder", "wheel", "belt", "ball"]
 PropRecord = PhysicalProp
-_WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL"} | {
-    f"{prefix}{index}" for prefix in ("COM", "LPT") for index in range(1, 10)
-}
+_WINDOWS_RESERVED = (
+    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
+    | {f"{prefix}{index}" for prefix in ("COM", "LPT") for index in range(0, 10)}
+    | {f"{prefix}{sup}" for prefix in ("COM", "LPT") for sup in ("¹", "²", "³")}
+)
 _FORBIDDEN_NAME = set('<>:"/\\|?*')
+_MAX_FILENAME_BYTES = 255
 _Choice = TypeVar("_Choice", bound=str)
 PropFileIssueCode = Literal["damaged", "unsupported_version", "unsupported_kind", "name_mismatch"]
 
@@ -93,8 +97,9 @@ def _safe_name(name: str) -> None:
     if (
         not name
         or name.strip(" .") != name
-        or any(char in _FORBIDDEN_NAME or ord(char) < 32 for char in name)
+        or any(char in _FORBIDDEN_NAME or unicodedata.category(char)[0] == "C" for char in name)
         or name.split(".", 1)[0].upper() in _WINDOWS_RESERVED
+        or len(f"{name}{PROP_SUFFIX}".encode()) > _MAX_FILENAME_BYTES
     ):
         raise PropModelError("A prop name must be a safe filename on every platform.")
 
@@ -285,6 +290,7 @@ def _ball_sections(ball: BallProp, folder: Path) -> list[str]:
                 ),
                 ("reference_values", binding.reference_values),
                 ("orientation_correction", binding.orientation_correction),
+                ("invert_quaternion", True if binding.invert_quaternion else None),
             ],
         )
         lines += _motion_check_sections("ball", binding.checks)
@@ -666,6 +672,7 @@ def _parse_ball(head: Mapping[str, Any], document: Mapping[str, Any], folder: Pa
             (1.0, 0.0, 0.0, 0.0)
             if "orientation_correction" not in row
             else _point4(row["orientation_correction"]),
+            _flag(row, "invert_quaternion", False),
         )
     visual = table.get("visual")
     visual_table = _mapping(visual) if visual is not None else None

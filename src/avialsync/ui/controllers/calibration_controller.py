@@ -36,7 +36,7 @@ from PySide6.QtWidgets import QFileDialog
 from avialsync.core import calibration_ref
 from avialsync.core.calibration import Calibration, CameraModel, corrected, read_calibration
 from avialsync.core.errors import CalibrationError
-from avialsync.ui.controllers import rig_paths
+from avialsync.ui.controllers import rig_paths, wheel_display
 from avialsync.ui.custom_marker_dialogs import COMPUTE, IMPORT, ask_calibration_source
 from avialsync.ui.i18n import tr
 from avialsync.ui.job_manager import on_ui_thread
@@ -69,9 +69,12 @@ class CalibrationState:
 
     path: Path
     cameras: dict[str, CameraModel]
+    explicit: bool = False
 
 
-def _load_calibration(window: MainWindow, path: Path, sources: tuple[str, ...]) -> bool:
+def _load_calibration(
+    window: MainWindow, path: Path, sources: tuple[str, ...], *, explicit: bool = False
+) -> bool:
     """Adopt the calibration at *path*; report and return False if it is unusable."""
     try:
         calibration = _read(window, path)
@@ -95,7 +98,7 @@ def _load_calibration(window: MainWindow, path: Path, sources: tuple[str, ...]) 
             ),
         )
         return False
-    window._calibration_state = CalibrationState(path=path, cameras=cameras)
+    window._calibration_state = CalibrationState(path=path, cameras=cameras, explicit=explicit)
     missing = [Path(v).name for v in videos if v not in cameras]
     if missing:
         window.notifications.show_warning(
@@ -103,6 +106,10 @@ def _load_calibration(window: MainWindow, path: Path, sources: tuple[str, ...]) 
                 videos=", ".join(missing)
             )
         )
+    if hasattr(window, "props_app"):
+        window.props_app.refresh()
+    if getattr(window, "wheel_panel", None) is not None:
+        wheel_display.refresh(window)
     return True
 
 
@@ -153,7 +160,11 @@ def calibration_quietly(window: MainWindow) -> None:
         if (model := calibration.camera(name)) is not None
     }
     if len(cameras) >= 2 and (state is None or len(cameras) > len(state.cameras)):
-        window._calibration_state = CalibrationState(path=path, cameras=cameras)
+        window._calibration_state = CalibrationState(
+            path=path,
+            cameras=cameras,
+            explicit=bool(getattr(state, "explicit", False)),
+        )
 
 
 def resolve_calibration(window: MainWindow) -> bool:
@@ -184,7 +195,7 @@ def _import_calibration(window: MainWindow, folder: Path) -> bool:
     if not chosen:
         return False
     sources = tuple(Path(v).name for v in rig_paths.open_videos(window.rig_paths))
-    if not _load_calibration(window, Path(chosen), sources):
+    if not _load_calibration(window, Path(chosen), sources, explicit=True):
         return False
     kept: list[Path | None] = []
 
@@ -267,7 +278,7 @@ def _compute_calibration(
                 old=Path(kept).name
             )
         window.notifications.show_success(message)
-        if _load_calibration(window, Path(path), ()):
+        if _load_calibration(window, Path(path), (), explicit=True):
             on_ready()
         else:
             on_cancel()

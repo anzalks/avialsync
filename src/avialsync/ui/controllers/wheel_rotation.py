@@ -443,7 +443,7 @@ def fit(window: MainWindow, name: str) -> None:
     # encoder's current mapping (`wheel_display._turn`); fit against the same
     # reading, or a re-aligned encoder leaves a constant bias the fit cannot hold.
     channel = (wheel.binding.source_id, wheel.binding.channel)
-    from avialsync.ui import prop_context
+    from avialsync.ui import prop_context, prop_motion
 
     reference_time = prop_context.reference_time(window, wheel)
     reference = (
@@ -452,11 +452,12 @@ def fit(window: MainWindow, name: str) -> None:
     binding = wheel.binding
     if reference is not None:
         binding = dataclasses.replace(binding, reference_angle=reference)
+    fit_observations = prop_motion.resampled_wheel_observations(window, wheel)
     worker = RotaryCalibrationWorker(
         binding,
         wheel.spec.bar_count,
-        observations,
-        _harmonic_orders(len(observations)),
+        fit_observations,
+        _harmonic_orders(len(fit_observations)),
     )
     window.wheel_state.motion_fitting.add(name)
     display.refresh(window)

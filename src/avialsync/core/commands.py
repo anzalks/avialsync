@@ -691,6 +691,8 @@ class SetWheelCommand:
     before: Wheel | None
     after: Wheel | None
     command_id: str = "tracking.wheel"
+    before_prop_selection: dict[str, Any] | None = None
+    after_prop_selection: dict[str, Any] | None = None
 
     @property
     def label(self) -> str:
@@ -702,9 +704,13 @@ class SetWheelCommand:
 
     def apply(self, target: MutationTarget) -> None:
         target.set_wheel(self.name, self.after)
+        if self.after_prop_selection is not None:
+            target.set_prop_tracking_selection(self.after_prop_selection)
 
     def revert(self, target: MutationTarget) -> None:
         target.set_wheel(self.name, self.before)
+        if self.before_prop_selection is not None:
+            target.set_prop_tracking_selection(self.before_prop_selection)
 
     def merge_with(self, other: object) -> SetWheelCommand | None:
         """Coalesce a run of bar-diameter steps into one undo step.
@@ -714,6 +720,13 @@ class SetWheelCommand:
         diameter field are one adjustment, but a re-fit after it is not.
         """
         if not isinstance(other, SetWheelCommand) or other.name != self.name:
+            return None
+        if (
+            self.before_prop_selection is not None
+            or self.after_prop_selection is not None
+            or other.before_prop_selection is not None
+            or other.after_prop_selection is not None
+        ):
             return None
         if other.before != self.after:
             return None
@@ -750,12 +763,18 @@ class SetPhysicalPropCommand:
     after: PhysicalProp | None
     label: str
     command_id: str = "props.physical_prop"
+    before_prop_selection: dict[str, Any] | None = None
+    after_prop_selection: dict[str, Any] | None = None
 
     def apply(self, target: MutationTarget) -> None:
         target.set_physical_prop(self.name, self.after)
+        if self.after_prop_selection is not None:
+            target.set_prop_tracking_selection(self.after_prop_selection)
 
     def revert(self, target: MutationTarget) -> None:
         target.set_physical_prop(self.name, self.before)
+        if self.before_prop_selection is not None:
+            target.set_prop_tracking_selection(self.before_prop_selection)
 
 
 @dataclasses.dataclass
@@ -877,6 +896,8 @@ class RemoveSourceCommand:
 
     record: SourceRecord
     command_id: str = "source.remove"
+    before_prop_selection: dict[str, Any] | None = None
+    after_prop_selection: dict[str, Any] | None = None
 
     @property
     def label(self) -> str:
@@ -884,9 +905,13 @@ class RemoveSourceCommand:
 
     def apply(self, target: MutationTarget) -> None:
         target.remove_source(self.record.source_id)
+        if self.after_prop_selection is not None:
+            target.set_prop_tracking_selection(self.after_prop_selection)
 
     def revert(self, target: MutationTarget) -> None:
         target.add_source(self.record)
+        if self.before_prop_selection is not None:
+            target.set_prop_tracking_selection(self.before_prop_selection)
 
 
 @dataclasses.dataclass

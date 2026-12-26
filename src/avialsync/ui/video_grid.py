@@ -80,6 +80,7 @@ class VideoGrid(GridOverlayMixin, QWidget):
         self._drag_origin_global: QPoint | None = None
         self._grid_mode: bool = False
         self._pan_mode: bool = False
+        self._suspended_place_mode: bool = False
         self._batch_depth: int = 0
         self._init_grid_overlays()
 
@@ -335,10 +336,14 @@ class VideoGrid(GridOverlayMixin, QWidget):
             return
         self._pan_mode = enabled
         if enabled:
+            self._suspended_place_mode = bool(self._marker_place_mode)
             if self._point_edit_mode:
                 super().set_point_edit_mode(False)
             if self._marker_place_mode:
                 super().set_marker_place_mode(False)
+        elif self._suspended_place_mode:
+            self._suspended_place_mode = False
+            super().set_marker_place_mode(True)
         for pane in self.panes:
             if hasattr(pane, "set_pan_mode"):
                 pane.set_pan_mode(enabled)
@@ -346,12 +351,15 @@ class VideoGrid(GridOverlayMixin, QWidget):
 
     def set_point_edit_mode(self, enabled: bool) -> None:
         """Turn Fix Tracker on or off, exiting Pan mode when enabled."""
-        if enabled and self._pan_mode:
-            self.set_pan_mode(False)
+        if enabled:
+            self._suspended_place_mode = False
+            if self._pan_mode:
+                self.set_pan_mode(False)
         super().set_point_edit_mode(enabled)
 
     def set_marker_place_mode(self, enabled: bool) -> None:
         """Turn 3D-marker/prop click placement on or off, exiting Pan mode when enabled."""
+        self._suspended_place_mode = False
         if enabled and self._pan_mode:
             self.set_pan_mode(False)
         super().set_marker_place_mode(enabled)

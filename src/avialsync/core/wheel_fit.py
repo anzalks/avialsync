@@ -66,6 +66,39 @@ def _perpendicular_basis(axis: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return u, np.cross(axis, u)
 
 
+def _views_have_depth(views: Sequence[tuple[CameraModel, tuple[float, float]]]) -> bool:
+    """Require distinct camera centres and at least a 1-degree stereo ray angle."""
+    directions: list[np.ndarray] = []
+    centres: list[np.ndarray] = []
+    for camera, pixel in views:
+        x, y = camera.normalise(np.asarray([pixel], dtype=np.float64))[0]
+        inv_rot = camera.rotation_matrix().T
+        direction = inv_rot @ np.asarray((x, y, 1.0))
+        norm = float(np.linalg.norm(direction))
+        if not math.isfinite(norm) or norm <= 1e-12:
+            return False
+        directions.append(direction / norm)
+        centres.append(-inv_rot @ camera.translation)
+    threshold = math.sin(math.radians(1.0))
+    return any(
+        float(np.linalg.norm(np.cross(a, b))) >= threshold
+        and float(np.linalg.norm(centres[i] - centres[j]))
+        > 1e-9 * max(1.0, float(np.linalg.norm(centres[i])), float(np.linalg.norm(centres[j])))
+        for i, a in enumerate(directions)
+        for j, b in enumerate(directions[i + 1 :], start=i + 1)
+    )
+
+
+def _in_front_of_cameras(
+    xyz: np.ndarray, views: Sequence[tuple[CameraModel, tuple[float, float]]]
+) -> bool:
+    for camera, _pixel in views:
+        depth = float((camera.rotation_matrix() @ xyz + camera.translation)[2])
+        if not math.isfinite(depth) or depth <= 0.0:
+            return False
+    return True
+
+
 def _triangulated_bars(
     clicks: Sequence[EndClick], cameras: Mapping[str, CameraModel]
 ) -> dict[int, tuple[np.ndarray, np.ndarray]]:
@@ -73,11 +106,13 @@ def _triangulated_bars(
     ends: dict[tuple[int, str], np.ndarray] = {}
     for click in clicks:
         views = [(cameras[c], (x, y)) for c, x, y in click.views if c in cameras]
-        if len(views) < 2:
+        if len(views) < 2 or not _views_have_depth(views):
             continue
         try:
             point, _ = triangulate(views)
         except CalibrationError:
+            continue
+        if not np.isfinite(point).all() or not _in_front_of_cameras(point, views):
             continue
         ends[(click.bar, click.side)] = point
     return {
@@ -107,9 +142,11 @@ class _Problem:
     """The clicks as flat arrays, so one residual call projects them all at once."""
 
     angles: np.ndarray  # slot angle of each view's bar, radians
+    cos_angles: np.ndarray
+    sin_angles: np.ndarray
     signs: np.ndarray  # -1 left, +1 right
     observed: np.ndarray  # (V, 2) pixels
-    groups: list[tuple[CameraModel, np.ndarray]]  # camera, view mask
+    groups: list[tuple[CameraModel, np.ndarray, np.ndarray, np.ndarray]]
     labels: list[tuple[int, str, str]]  # (bar, side, camera) per view
 
 
@@ -132,11 +169,23 @@ def _problem(
             labels.append((click.bar, click.side, camera))
             owner.append(camera)
     owners = np.asarray(owner)
+    angles_arr = np.asarray(angles, dtype=np.float64)
+    groups = [
+        (
+            cameras[name],
+            owners == name,
+            cameras[name].rotation_matrix().T,
+            cameras[name].translation,
+        )
+        for name in sorted(set(owner))
+    ]
     return _Problem(
-        angles=np.asarray(angles, dtype=np.float64),
+        angles=angles_arr,
+        cos_angles=np.cos(angles_arr),
+        sin_angles=np.sin(angles_arr),
         signs=np.asarray(signs, dtype=np.float64),
         observed=np.asarray(observed, dtype=np.float64).reshape(-1, 2),
-        groups=[(cameras[name], owners == name) for name in sorted(set(owner))],
+        groups=groups,
         labels=labels,
     )
 
@@ -144,12 +193,21 @@ def _problem(
 def _geometry_from(params: np.ndarray, radius: float | None, bar_count: int) -> WheelGeometry:
     basis = Rotation.from_rotvec(params[0:3]).as_matrix()
     fitted_radius = float(params[6]) if radius is None else radius
+    half_width = float(params[-1])
+    x_col = basis[:, 0].copy()
+    z_col = basis[:, 2].copy()
+    if fitted_radius < 0.0:
+        x_col = -x_col
+        fitted_radius = -fitted_radius
+    if half_width < 0.0:
+        z_col = -z_col
+        half_width = -half_width
     return WheelGeometry(
         centre=(float(params[3]), float(params[4]), float(params[5])),
-        axle=(float(basis[0, 2]), float(basis[1, 2]), float(basis[2, 2])),
-        zero=(float(basis[0, 0]), float(basis[1, 0]), float(basis[2, 0])),
-        radius=abs(fitted_radius),
-        half_width=abs(float(params[-1])),
+        axle=(float(z_col[0]), float(z_col[1]), float(z_col[2])),
+        zero=(float(x_col[0]), float(x_col[1]), float(x_col[2])),
+        radius=max(1e-6, fitted_radius),
+        half_width=half_width,
         bar_count=bar_count,
     )
 
@@ -158,11 +216,26 @@ def _residuals(params: np.ndarray, problem: _Problem, radius: float | None) -> n
     basis = Rotation.from_rotvec(params[0:3]).as_matrix()
     x, y, z = basis[:, 0], basis[:, 1], basis[:, 2]
     r = float(params[6]) if radius is None else radius
-    radial = np.cos(problem.angles)[:, None] * x + np.sin(problem.angles)[:, None] * y
+    radial = problem.cos_angles[:, None] * x + problem.sin_angles[:, None] * y
     ends = params[3:6] + r * radial + (problem.signs * params[-1])[:, None] * z
     out = np.empty_like(problem.observed)
-    for camera, mask in problem.groups:
-        out[mask] = camera.project(ends[mask]) - problem.observed[mask]
+    for camera, mask, rot_t, trans in problem.groups:
+        cam_pts = ends[mask] @ rot_t + trans
+        depths = cam_pts[:, 2]
+        in_front = depths > 1e-3
+        if np.all(in_front):
+            norm_xy = cam_pts[:, :2] / depths[:, None]
+            out[mask] = camera.project_normalised(norm_xy) - problem.observed[mask]
+        else:
+            sub = np.empty((len(depths), 2), dtype=np.float64)
+            if np.any(in_front):
+                norm_front = cam_pts[in_front, :2] / depths[in_front, None]
+                sub[in_front] = (
+                    camera.project_normalised(norm_front) - problem.observed[mask][in_front]
+                )
+            behind = ~in_front
+            sub[behind] = 1e4 * (1e-3 - depths[behind])[:, None]
+            out[mask] = sub
     flat: np.ndarray = out.ravel()
     return flat
 

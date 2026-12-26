@@ -157,8 +157,9 @@ OVERLAY_LAYERS: tuple[OverlayLayer, ...] = (
         group="Tracking",
         default_visible=True,
         description=(
-            "User-clicked ladder steps: solid squares mark actual camera clicks; "
-            "dashed squares and lines mark projections from accepted 3D geometry."
+            "User-clicked ladders, treadmill belts, and balls: solid squares mark "
+            "actual camera clicks; dashed marks and lines show projected or "
+            "estimated 3D geometry."
         ),
     ),
     OverlayLayer(

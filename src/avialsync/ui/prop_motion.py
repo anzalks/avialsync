@@ -2,19 +2,27 @@
 
 from __future__ import annotations
 
+import dataclasses
 import math
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from avialsync.core.belt_rollers import BeltRollers, BeltSideView
+from avialsync.core.calibration import CameraModel
 from avialsync.core.physical_props import BallProp, BeltProp, MotionCheck, Point3, UnitQuaternion
+from avialsync.core.plane_view import PlaneView
+from avialsync.core.rotary_calibration import RotaryObservation
 from avialsync.core.visual_prop_tracking import (
     BallVisualState,
     BeltVisualState,
     ball_visual_state,
     belt_visual_state,
 )
+from avialsync.core.wheel import EncoderBinding, Wheel, WheelCheck, WheelGeometry
+from avialsync.core.wheel_check import CheckResult, settle_sign
 from avialsync.ui import prop_context
 from avialsync.ui.controllers import rig_paths, wheel_display
 
@@ -205,6 +213,113 @@ def visual_state(
     return ball_visual_state(prop, frame, cameras)
 
 
+def side_plane_view(
+    side: BeltSideView, rollers: BeltRollers, camera_model: CameraModel | None = None
+) -> PlaneView:
+    """Build a 1-camera belt's side-plane perspective map, lens-aware when calibrated."""
+    return side.plane_view(rollers, camera_model=camera_model)
+
+
+def settle_wheel_binding_on_live_timemap(
+    window: MainWindow,
+    geometry: WheelGeometry,
+    binding: EncoderBinding,
+    cameras: Mapping[str, CameraModel],
+    checks: Sequence[WheelCheck] | None = None,
+    *,
+    wheel: Wheel | None = None,
+) -> tuple[EncoderBinding, list[CheckResult]]:
+    """Settle *binding* against *checks*, re-sampling onto the live TimeMap when loaded."""
+    channel = (binding.source_id, binding.channel)
+    target_checks = list(binding.checks if checks is None else checks)
+    if (
+        not target_checks
+        or not getattr(window, "_video_frame_times", None)
+        or window._sensor_cache_dirs.get(binding.source_id) is None
+    ):
+        return settle_sign(geometry, binding, cameras, target_checks)
+    ref_t = prop_context.reference_time(window, wheel) if wheel is not None else None
+    live_ref = wheel_display.sample(window, channel, ref_t) if ref_t is not None else None
+    eval_b = (
+        dataclasses.replace(binding, reference_angle=live_ref) if live_ref is not None else binding
+    )
+    resampled: list[WheelCheck] = []
+    for chk in target_checks:
+        t_c = (
+            prop_context.frame_master_time(window, wheel, chk.frame)
+            if wheel is not None
+            else wheel_display.frame_master_time(window, chk.frame)
+        )
+        val = wheel_display.sample(window, channel, t_c) if t_c is not None else None
+        resampled.append(dataclasses.replace(chk, encoder_angle=val) if val is not None else chk)
+    return settle_sign(geometry, eval_b, cameras, resampled)
+
+
+def resampled_wheel_observations(window: MainWindow, wheel: Wheel) -> tuple[RotaryObservation, ...]:
+    """Re-sample *wheel*'s saved rotary observations onto the live encoder TimeMap."""
+    binding = wheel.binding
+    if binding is None or not binding.rotation_observations:
+        return ()
+    channel = (binding.source_id, binding.channel)
+    if (
+        not getattr(window, "_video_frame_times", None)
+        or window._sensor_cache_dirs.get(binding.source_id) is None
+    ):
+        return binding.rotation_observations
+    out: list[RotaryObservation] = []
+    for obs in binding.rotation_observations:
+        t_obs = (
+            prop_context.frame_master_time(window, wheel, obs.evidence_index)
+            if obs.evidence_index is not None
+            else None
+        )
+        val = wheel_display.sample(window, channel, t_obs) if t_obs is not None else None
+        out.append(dataclasses.replace(obs, reading=val) if val is not None else obs)
+    return tuple(out)
+
+
+def resampled_prop_for_fit(window: MainWindow, prop: BeltProp | BallProp) -> BeltProp | BallProp:
+    """Re-sample saved motion checks onto today's live TimeMap when the sensor is loaded."""
+    binding = prop.binding
+    if binding is None or not binding.checks:
+        return prop
+    if (
+        not getattr(window, "_video_frame_times", None)
+        or window._sensor_cache_dirs.get(binding.source_id) is None
+    ):
+        return prop
+    updated: list[MotionCheck] = []
+    for chk in binding.checks:
+        t_chk = prop_context.frame_master_time(window, prop, chk.frame)
+        if t_chk is None:
+            updated.append(chk)
+            continue
+        if isinstance(prop, BeltProp):
+            assert prop.binding is not None
+            live_scalar = scalar_reading(
+                window, prop.binding.source_id, prop.binding.channel, t_chk
+            )
+            updated.append(
+                dataclasses.replace(chk, source_values=(live_scalar,))
+                if live_scalar is not None
+                else chk
+            )
+        else:
+            live_quat = orientation_values(window, prop, t_chk)
+            updated.append(
+                dataclasses.replace(chk, source_values=live_quat) if live_quat is not None else chk
+            )
+    if isinstance(prop, BeltProp):
+        assert prop.binding is not None
+        return dataclasses.replace(
+            prop, binding=dataclasses.replace(prop.binding, checks=tuple(updated))
+        )
+    assert prop.binding is not None
+    return dataclasses.replace(
+        prop, binding=dataclasses.replace(prop.binding, checks=tuple(updated))
+    )
+
+
 def check_click(
     window: MainWindow, prop: BeltProp | BallProp, video: str, x: float, y: float
 ) -> MotionCheck | None:
@@ -212,29 +327,31 @@ def check_click(
     found = frame_time(window, video, window.clock.state.t)
     if found is None:
         return None
+    ref_found = (
+        prop_context.frame_and_time(window, prop, window.clock.state.t)
+        if hasattr(window, "rig_paths")
+        else None
+    )
+    ref_frame = ref_found[0] if ref_found is not None else found[0]
     reference = prop.binding.reference_frame if prop.binding is not None else -1
-    if found[0] == reference:
+    if ref_frame == reference:
         return None
     sampled = sampled_point(window, prop, found[1])
     if sampled is None:
         return None
     point, source_values = sampled
     camera = rig_paths.camera_name(video)
+    model = prop_context.camera_for(prop, video, window)
     side = prop.side_view if isinstance(prop, BeltProp) else None
     if side is not None and isinstance(prop, BeltProp) and prop.rollers is not None:
         # A one-camera belt is only predicted in its own view.
         if side.camera != camera:
             return None
-        pixel = side.plane_view(prop.rollers).pixel(point[0], point[1])
+        pixel = side_plane_view(side, prop.rollers, model).pixel(point[0], point[1])
         if pixel is None:
             return None
         predicted = np.asarray(pixel, dtype=np.float64)
     else:
-        model = (
-            prop_context.camera_for(prop, video)
-            if prop.context.cameras
-            else wheel_display.camera_models(window).get(camera)
-        )
         if model is None:
             return None
         xyz = np.asarray(point, dtype=np.float64)
@@ -245,7 +362,7 @@ def check_click(
         if not np.all(np.isfinite(predicted)):
             return None
     return MotionCheck(
-        found[0],
+        ref_frame,
         camera,
         float(x),
         float(y),

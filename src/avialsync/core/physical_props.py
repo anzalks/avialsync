@@ -75,6 +75,7 @@ STEP_IRREGULARITIES: tuple[StepIrregularity, ...] = (
     "other",
 )
 _MIN_RAY_ANGLE_DEG = 1.0
+_MAX_TRIANGULATION_ERROR_PX = 50.0
 
 
 def _finite_point(point: Point3) -> bool:
@@ -218,7 +219,11 @@ class LadderPoint:
         except CalibrationError:
             return dataclasses.replace(self, xyz=None, error_px=None, issue="invalid_solution")
         result: Point3 = (float(xyz[0]), float(xyz[1]), float(xyz[2]))
-        if not _finite_point(result) or not math.isfinite(error):
+        if (
+            not _finite_point(result)
+            or not math.isfinite(error)
+            or error > _MAX_TRIANGULATION_ERROR_PX
+        ):
             return dataclasses.replace(self, xyz=None, error_px=None, issue="invalid_solution")
         if not _in_front_of_views(xyz, views):
             return dataclasses.replace(self, xyz=None, error_px=None, issue="invalid_solution")
@@ -401,6 +406,10 @@ class BeltProp:
             self.rollers is None or not BeltSideView.is_side_frame(self.rollers)
         ):
             raise PropModelError("A one-camera belt needs rollers in its side plane.")
+        if self.side_view is not None and self.rollers is not None:
+            object.__setattr__(
+                self.side_view, "_dimensions", (self.rollers.run_length, self.rollers.radius)
+            )
         if self.units not in ("", "mm", "cm", "m"):
             raise PropModelError("A belt needs supported calibration units.")
         if (self.surface_width is None) != (self.surface_normal is None):
@@ -567,14 +576,7 @@ class BallProp:
         """Rotate the reference mark by live relative orientation."""
         if self.binding is None or not self.surface_marks:
             return None
-        reference = (
-            self.binding.reference_orientation
-            if reference_orientation is None
-            else reference_orientation
-        )
-        relative = orientation.composed(reference.inverse())
-        correction = UnitQuaternion(*self.binding.orientation_correction)
-        visual_relative = correction.composed(relative).composed(correction.inverse())
+        visual_relative = self.binding.visual_rotation(orientation, reference_orientation)
         return self.surface.material_point(self.surface_marks[0], visual_relative)
 
 
@@ -643,6 +645,8 @@ class BallBinding:
     #: Rotation mapping sensor axes into the ball's visual axes. Stored as a
     #: tuple because UnitQuaternion is defined below this binding record.
     orientation_correction: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0)
+    #: Invert raw sensor quaternions (world-to-body passive convention) before composition.
+    invert_quaternion: bool = False
 
     def __post_init__(self) -> None:
         if (
@@ -656,12 +660,32 @@ class BallBinding:
             math.isfinite(value) for value in self.reference_values
         ):
             raise PropModelError("Ball reference readings must be finite.")
+        if type(self.invert_quaternion) is not bool:
+            raise PropModelError("Ball quaternion inversion flag must be true or false.")
         correction = UnitQuaternion(*self.orientation_correction)
         object.__setattr__(
             self,
             "orientation_correction",
             (correction.w, correction.x, correction.y, correction.z),
         )
+
+    def visual_rotation(
+        self,
+        orientation: UnitQuaternion,
+        reference_orientation: UnitQuaternion | None = None,
+        correction: UnitQuaternion | None = None,
+    ) -> UnitQuaternion:
+        """Map sensor orientation at a frame and reference into visual world rotation."""
+        reference = (
+            self.reference_orientation if reference_orientation is None else reference_orientation
+        )
+        current = orientation.inverse() if self.invert_quaternion else orientation
+        ref_eff = reference.inverse() if self.invert_quaternion else reference
+        relative = current.composed(ref_eff.inverse())
+        axis_corr = (
+            UnitQuaternion(*self.orientation_correction) if correction is None else correction
+        )
+        return axis_corr.composed(relative).composed(axis_corr.inverse())
 
 
 PhysicalProp = Ladder | BeltProp | BallProp | Wheel
@@ -754,7 +778,16 @@ class PropStore:
 
     def load(self, props: Iterable[PhysicalProp]) -> None:
         """Replace session props with records read from disk."""
-        self._props = {prop.name: prop for prop in props}
+        loaded: dict[str, PhysicalProp] = {}
+        by_folded: dict[str, str] = {}
+        for prop in props:
+            folded = prop.name.casefold()
+            existing_key = by_folded.get(folded)
+            if existing_key is not None and existing_key != prop.name:
+                continue
+            by_folded[folded] = prop.name
+            loaded[prop.name] = prop
+        self._props = loaded
         self._notify(None)
 
     def clear(self) -> None:

@@ -164,6 +164,8 @@ def _edit_props(window: MainWindow, edit_menu: QMenu, _reg: Register) -> None:
         tr("Add a physical prop and load a camera video or 3D tracking source first."),
     )
     _reg(window._act_pick_prop_features, "Edit")
+    if window.props_app.panel is not None:
+        window.props_app.panel.install_prop_features_action(window._act_pick_prop_features)
 
 
 def _edit_annotations(window: MainWindow, edit_menu: QMenu, _reg: Register) -> None:

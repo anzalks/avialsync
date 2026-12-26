@@ -174,13 +174,39 @@ class CameraModel:
         world = np.atleast_2d(np.asarray(points, dtype=np.float64))
         camera = world @ self.rotation_matrix().T + self.translation
         normalised = camera[:, :2] / camera[:, 2:3]
-        distorted = self._distort(normalised)
+        return self.project_normalised(normalised)
+
+    def project_normalised(self, normalised: np.ndarray) -> np.ndarray:
+        """Project ideal pinhole coordinates ``(x/z, y/z)`` to pixels ``(N, 2)``."""
+        norm = np.atleast_2d(np.asarray(normalised, dtype=np.float64))
+        distorted = self._distort(norm)
         fx, fy = self.matrix[0, 0], self.matrix[1, 1]
         cx, cy = self.matrix[0, 2], self.matrix[1, 2]
         pixels: np.ndarray = np.column_stack((fx * distorted[:, 0] + cx, fy * distorted[:, 1] + cy))
         if self.correction is not None:
             pixels = self.correction.apply(pixels)
         return pixels
+
+    def valid_distortion_mask(self, normalised: np.ndarray) -> np.ndarray:
+        """Return ``(N,)`` boolean mask where the lens distortion map stays monotonic."""
+        norm = np.atleast_2d(np.asarray(normalised, dtype=np.float64))
+        finite: np.ndarray = np.isfinite(norm).all(axis=1)
+        if not np.any(self.distortions) or not np.any(finite):
+            return finite
+        k1, k2, p1, p2, k3 = self._coefficients()
+        s_limit = _radial_fold_limit(k1, k2, k3)
+        out = np.zeros(len(norm), dtype=bool)
+        sub = norm[finite]
+        x, y = sub[:, 0], sub[:, 1]
+        r2 = x * x + y * y
+        radial = 1.0 + k1 * r2 + k2 * r2 * r2 + k3 * r2 * r2 * r2
+        drad = k1 + 2.0 * k2 * r2 + 3.0 * k3 * r2 * r2
+        j_xx = radial + 2.0 * x * x * drad + 2.0 * p1 * y + 6.0 * p2 * x
+        j_xy = 2.0 * x * y * drad + 2.0 * p1 * x + 2.0 * p2 * y
+        j_yy = radial + 2.0 * y * y * drad + 6.0 * p1 * y + 2.0 * p2 * x
+        det = j_xx * j_yy - j_xy * j_xy
+        out[finite] = (r2 < s_limit) & (radial > 0.0) & (det > 1e-6)
+        return out
 
     def normalise(self, pixels: np.ndarray) -> np.ndarray:
         """Undo intrinsics and distortion: pixels ``(N, 2)`` to ideal ``x/z, y/z``.
@@ -240,6 +266,18 @@ class CameraModel:
             )
         )
         return distorted
+
+
+def _radial_fold_limit(k1: float, k2: float, k3: float) -> float:
+    """Smallest positive ``r^2`` where radial magnification ``d(r_d)/dr`` crosses zero."""
+    coeffs = [7.0 * k3, 5.0 * k2, 3.0 * k1, 1.0]
+    while len(coeffs) > 1 and abs(coeffs[0]) <= 1e-18:
+        coeffs.pop(0)
+    if len(coeffs) <= 1:
+        return float("inf")
+    roots = np.roots(np.asarray(coeffs, dtype=np.float64))
+    positive = [float(r.real) for r in roots if abs(float(r.imag)) < 1e-7 and float(r.real) > 0.0]
+    return min(positive, default=float("inf"))
 
 
 @dataclass(frozen=True)
