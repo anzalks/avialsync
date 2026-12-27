@@ -1,26 +1,23 @@
-"""Ground-truth synthetic video tests for Phase C avialsync_plugin_particle_tracker."""
+"""Ground-truth synthetic video tests for built-in ClassicalParticleTrackerPlugin."""
 
 from __future__ import annotations
 
 import ast
-import importlib
 import math
-import sys
 from collections.abc import Callable
 from fractions import Fraction
 from pathlib import Path
-from typing import Any
 
 import av
 import numpy as np
 import polars as pl
 
-from avialsync.core.analyzer_api import (
-    AnalyzerContext,
-    AnalyzerResult,
-    CameraAnalyzerInput,
-    VideoAnalyzerPlugin,
+from avialsync.analyzers.particle_tracker import (
+    ClassicalParticleTrackerPlugin,
+    de_cabling,
+    segmentation,
 )
+from avialsync.core.analyzer_api import AnalyzerContext, AnalyzerResult, CameraAnalyzerInput
 from avialsync.core.artifact_provenance import companion_path
 from avialsync.core.calibration import Calibration, CameraModel
 from avialsync.core.identity_detect import Trajectory
@@ -33,15 +30,9 @@ from avialsync.loaders.aol_eks_loader import AOLEksLoader
 from avialsync.loaders.csv_loader import CSVLoader
 from avialsync.loaders.tracking_loader import TrackingLoader
 
-PLUGIN_DIR = Path(__file__).resolve().parents[1] / "examples" / "plugins"
-PKG_DIR = PLUGIN_DIR / "avialsync_plugin_particle_tracker"
-
-
-def _load_tracker_cls_and_pkg() -> tuple[type[VideoAnalyzerPlugin], Any]:
-    registry = LoaderRegistry(plugin_dirs=[PLUGIN_DIR])
-    cls = next(c for c in registry.analyzers() if c.plugin_id() == "particle_tracker")
-    pkg = sys.modules[cls.__module__.split(".")[0]]
-    return cls, pkg
+REPO_ROOT = Path(__file__).resolve().parents[1]
+PKG_DIR = REPO_ROOT / "src" / "avialsync" / "analyzers" / "particle_tracker"
+EXAMPLE_SRC_DIR = REPO_ROOT / "examples" / "plugins" / "avialsync-plugin-particle-tracker" / "src"
 
 
 def _encode_rgb_video(path: Path, frames: list[np.ndarray], fps: int = 30) -> Path:
@@ -141,7 +132,6 @@ def _run_plugin(
     ab_range: tuple[float, float] | None = None,
     cancel: Callable[[], bool] | None = None,
 ) -> AnalyzerResult:
-    cls, _pkg = _load_tracker_cls_and_pkg()
     ctx = AnalyzerContext(
         cameras=cameras,
         calibration=calibration,
@@ -149,36 +139,48 @@ def _run_plugin(
         output_dir=out_dir,
         settings=settings,
     )
-    return cls().analyze(ctx, lambda _p, _m: None, cancel or (lambda: False))
+    is_cancelled = cancel or (lambda: False)
+    return ClassicalParticleTrackerPlugin().analyze(ctx, lambda _p, _m: None, is_cancelled)
 
 
-def test_plugin_discovery_plugin_check_and_headless_purity() -> None:
+def test_plugin_discovery_plugin_check_and_headless_purity(tmp_path: Path) -> None:
     banned = {"cv2", "PySide6", "PyQt5", "PyQt6"}
-    for py_file in sorted(PKG_DIR.glob("*.py")):
+    for py_file in [*sorted(PKG_DIR.glob("*.py")), *sorted(EXAMPLE_SRC_DIR.rglob("*.py"))]:
         tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 assert not ({alias.name.split(".")[0] for alias in node.names} & banned)
             elif isinstance(node, ast.ImportFrom) and node.module:
                 assert node.module.split(".")[0] not in banned
-    registry = LoaderRegistry(plugin_dirs=[PLUGIN_DIR])
-    assert registry.plugin_errors == []
-    assert "Classical Particle & Arena Tracker" in [c.display_name() for c in registry.analyzers()]
-    report = list_plugins(registry)
-    assert report.ok, report.text()
-    assert any("Classical Particle & Arena Tracker" in line for line in report.lines)
+    builtin_reg = LoaderRegistry(plugin_dirs=[])
+    assert (
+        builtin_reg.plugin_errors == []
+        and ClassicalParticleTrackerPlugin in builtin_reg.analyzers()
+    )
+    report = list_plugins(builtin_reg)
+    assert report.ok and "analyzer: Classical Particle & Arena Tracker (built in)" in report.lines
+    default_reg = LoaderRegistry()
+    assert default_reg.plugin_errors == []
+    assert sum(c.plugin_id() == "particle_tracker" for c in default_reg.analyzers()) == 1
+    ex_reg = LoaderRegistry(plugin_dirs=[EXAMPLE_SRC_DIR])
+    assert ex_reg.plugin_errors == []
+    ex_cls = next(c for c in ex_reg.analyzers() if c.plugin_id() == "example_particle")
+    ex_img = np.zeros((32, 32, 3), dtype=np.uint8)
+    _draw_ellipse(ex_img, 18.0, 14.0, 4.0, 4.0, 0.0, (240, 240, 240))
+    ex_vid = _encode_rgb_video(tmp_path / "ex.mkv", [ex_img, ex_img], fps=30)
+    ex_ctx = AnalyzerContext(cameras=(_cam_input("c0", ex_vid, 2),), output_dir=tmp_path)
+    ex_res = ex_cls().analyze(ex_ctx, lambda _p, _m: None, lambda: False)
+    assert len(ex_res.artifacts) == 1 and _open_tracking(ex_res.artifacts[0].path).pose_schema()
 
-    _cls, pkg = _load_tracker_cls_and_pkg()
-    seg = importlib.import_module(f"{pkg.__name__}.segmentation")
-    bg = seg.RunningBackground(np.full((24, 24), 100.0, dtype=np.float32), alpha=0.5)
+    bg = segmentation.RunningBackground(np.full((24, 24), 100.0, dtype=np.float32), alpha=0.5)
     mask = np.zeros((24, 24), dtype=bool)
     mask[8:16, 8:16] = True
     frame = np.full((24, 24), 140.0, dtype=np.float32)
     frame[mask] = 10.0
     updated = bg.update(frame, mask)
     assert float(updated[12, 12]) == 100.0 and float(updated[2, 2]) == 120.0
-    assert seg.mad_threshold(updated) > 95.0
-    assert seg.adaptive_threshold_mask(140.0 - frame, window=9, offset=10.0)[12, 12]
+    assert segmentation.mad_threshold(updated) > 95.0
+    assert segmentation.adaptive_threshold_mask(140.0 - frame, window=9, offset=10.0)[12, 12]
 
 
 def test_walking_flies_crossing_gmm_split_and_ab_window_parity(tmp_path: Path) -> None:
@@ -377,8 +379,6 @@ def test_wireless_rodent_glints_freezing_filters_and_12bit_albino(tmp_path: Path
 
 
 def test_tethered_rodent_swinging_cable_beats_naive_threshold_and_leds(tmp_path: Path) -> None:
-    _cls, pkg = _load_tracker_cls_and_pkg()
-    seg = importlib.import_module(f"{pkg.__name__}.segmentation")
     n_f, fps = 28, 30
     frames: list[np.ndarray] = []
     gt, naive_centroids, naive_motion = np.zeros((n_f, 2)), np.zeros((n_f, 2)), np.zeros(n_f)
@@ -398,9 +398,9 @@ def test_tethered_rodent_swinging_cable_beats_naive_threshold_and_leds(tmp_path:
         _draw_ellipse(img, cx + 4.0 - dx_b, cy - dy_b, 2.3, 2.3, 0.0, (20, 30, 250))
         frames.append(img)
 
-        luma = seg.to_luma_float(img)
+        luma = segmentation.to_luma_float(img)
         fg_naive = np.maximum(0.0, 228.0 - luma)
-        ys, xs = np.nonzero(fg_naive >= seg.otsu_threshold(fg_naive))
+        ys, xs = np.nonzero(fg_naive >= segmentation.otsu_threshold(fg_naive))
         naive_centroids[k] = (float(np.mean(xs)), float(np.mean(ys)))
         if prev_luma is not None:
             naive_motion[k] = float(np.count_nonzero(np.abs(luma - prev_luma) > 12.0))
@@ -444,8 +444,6 @@ def _test_stereo_cameras() -> tuple[CameraModel, CameraModel, Calibration]:
 
 
 def test_3_beacon_headstage_pose_3d() -> None:
-    _cls, pkg = _load_tracker_cls_and_pkg()
-    dec = importlib.import_module(f"{pkg.__name__}.de_cabling")
     cam_a, cam_b, _cal = _test_stereo_cameras()
     tpl = np.array([[0.0, 0.0, 0.0], [12.0, 0.0, 0.0], [0.0, 9.0, 0.0]], dtype=np.float64)
     rot_gt = np.array(
@@ -457,7 +455,7 @@ def test_3_beacon_headstage_pose_3d() -> None:
         "cam_a": [(float(p[0]), float(p[1])) for p in cam_a.project(world_b)],
         "cam_b": [(float(p[0]), float(p[1])) for p in cam_b.project(world_b)],
     }
-    solved = dec.solve_3_beacon_headstage_pose_3d({"cam_a": cam_a, "cam_b": cam_b}, b2d, tpl)
+    solved = de_cabling.solve_3_beacon_headstage_pose_3d({"cam_a": cam_a, "cam_b": cam_b}, b2d, tpl)
     assert solved is not None and float(np.linalg.norm(solved[1] - trans_gt)) < 0.5
     assert float(np.linalg.norm(solved[0] - rot_gt)) < 0.05
 

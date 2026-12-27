@@ -335,15 +335,13 @@ def _roi_polys(roi: ROISpec) -> list[tuple[str, np.ndarray]]:
 
 def _arena_uv_to_phys(uv: np.ndarray, arena: ArenaProp, calib: CalOpt, cam: CamOpt) -> np.ndarray:
     if calib is not None and calib.mode != "arena_frame_3d" and arena.clicks:
-        cid = calib.camera_id or arena.camera
-        pxs = [arena.plane_to_pixel(float(u), float(v), cid, cam) for u, v in uv]
-        if all(p is not None for p in pxs):
-            pa = np.asarray([p for p in pxs if p is not None], dtype=np.float64)
-            return _rc.map_pixels_to_physical(calib, pa, camera_model=cam)[:, :2]
+        c = calib.camera_id or arena.camera
+        ps = [p for u, v in uv if (p := arena.plane_to_pixel(float(u), float(v), c, cam))]
+        if len(ps) == len(uv):
+            return _rc.map_pixels_to_physical(calib, np.asarray(ps, float), camera_model=cam)[:, :2]
     if calib is not None and calib.rigid_3d_transform is not None and arena.has_3d():
         p3 = [arena.plane_to_3d(float(u), float(v), 0.0) for u, v in uv]
-        if all(p is not None for p in p3):
-            return _rc.map_3d_to_arena(calib, np.asarray([p for p in p3 if p is not None]))[:, :2]
+        return _rc.map_3d_to_arena(calib, np.asarray(p3, dtype=np.float64))[:, :2]
     return uv
 
 

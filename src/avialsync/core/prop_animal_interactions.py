@@ -79,7 +79,8 @@ def _sample_prop_locus_3d(prop: PhysicalProp) -> tuple[np.ndarray, float]:
                 a0, a1 = np.asarray(rung_ends[0]), np.asarray(rung_ends[1])
                 for f in np.linspace(0.0, 1.0, 7):
                     pts_l.append(a0 + f * (a1 - a0))
-            elif len(rung_ends) == 1 and rung_ends[0] is not None:
+            else:
+                assert rung_ends[0] is not None
                 pts_l.append(np.asarray(rung_ends[0]))
         return (np.asarray(pts_l, dtype=np.float64) if pts_l else np.empty((0, 3))), 0.0
     if prop.has_3d():
@@ -294,11 +295,13 @@ def _slip_plane_for(
             return origin, (vh[-1] if float(vh[-1][2]) >= 0.0 else -vh[-1]), step_refs, eff_thresh
         if len(pts_all) == 2:
             return np.mean(pts_all, axis=0), np.array([0.0, 0.0, 1.0]), step_refs, eff_thresh
-    elif isinstance(prop, ArenaProp) and prop.shape == "beam" and prop.has_3d():
-        frame = prop._frame_3d()
-        if frame is not None:
-            norm = frame[3] if float(frame[3][2]) >= 0.0 else -frame[3]
-            return frame[0], norm, step_refs, prop.param("fault_drop", eff_thresh)
+    elif (
+        isinstance(prop, ArenaProp)
+        and prop.shape == "beam"
+        and (frame := prop._frame_3d()) is not None
+    ):
+        norm = frame[3] if float(frame[3][2]) >= 0.0 else -frame[3]
+        return frame[0], norm, step_refs, prop.param("fault_drop", eff_thresh)
     return None, None, step_refs, eff_thresh
 
 
@@ -371,7 +374,7 @@ def _prepare_bodyparts(
         elif isinstance(prop, ArenaProp) and not prop.has_3d() and arr.shape[1] >= 2:
             if (mapped := prop.pixels_to_plane(arr[:, :2], camera_model=camera_model)) is not None:
                 norm[name] = mapped
-        elif arr.shape[1] >= 2:
+        elif not is_3d and arr.shape[1] >= 2:
             norm[name] = arr[:, :2]
     return norm, is_3d
 
@@ -429,13 +432,9 @@ def compute_prop_animal_interactions(
             (k for k in norm_parts if "centroid" in k.lower() or "body" in k.lower()),
             next(iter(norm_parts)),
         )
-        pts_uv = (
-            prop.world_to_plane(norm_parts[ref_n])
-            if (is_3d_pose and prop.has_3d())
-            else norm_parts[ref_n]
-        )
-        if pts_uv is not None:
-            proposals.extend(_evaluate_arena_zones(prop, times, pts_uv[:, :2], channels, units))
+        mapped_uv = prop.world_to_plane(norm_parts[ref_n]) if is_3d_pose else None
+        pts_uv = mapped_uv if mapped_uv is not None else norm_parts[ref_n]
+        proposals.extend(_evaluate_arena_zones(prop, times, pts_uv[:, :2], channels, units))
     is_slip_prop = isinstance(prop, Ladder) or (
         isinstance(prop, ArenaProp) and prop.shape == "beam"
     )

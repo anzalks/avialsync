@@ -195,7 +195,7 @@ def _seed_pnp(
     u_m, s_m, vt_m = np.linalg.svd(pm[:, :3])
     sgn = 1.0 if np.linalg.det(u_m @ vt_m) >= 0.0 else -1.0
     rot, sc = u_m @ np.diag([1.0, 1.0, sgn]) @ vt_m, float(s_m[0] + s_m[1] + sgn * s_m[2]) / 3.0
-    if sc <= 1e-12 or np.any((world @ rot.T + pm[:, 3] / sc)[:, 2] <= 1e-4):
+    if sc <= 1e-12 or np.any((world @ rot.T + pm[:, 3] / sc)[:, 2] <= 1e-3):
         return None
     tvec, rvec = pm[:, 3] / sc, Rotation.from_matrix(rot).as_rotvec()
     km = np.array([[f_px, 0.0, cx], [0.0, f_px, cy], [0.0, 0.0, 1.0]])
@@ -243,15 +243,13 @@ def fit_camera_from_roi_3d(
 
     def _res(v: np.ndarray) -> np.ndarray:
         ct = _cam(v)
-        ok_d = bool(np.all((world @ ct.rotation_matrix().T + ct.translation)[:, 2] > 1e-4))
+        ok_d = bool(np.all((world @ ct.rotation_matrix().T + ct.translation)[:, 2] > 1e-3))
         return (ct.project(world) - pixels).ravel() if ok_d else np.full(2 * len(pixels), 1e6)
 
     bnds = ([-np.inf] * 6 + [math.log(0.15 * mdim)], [np.inf] * 6 + [math.log(15.0 * mdim)])
     sol = least_squares(_res, np.concatenate([br, bt, [math.log(bf)]]), bounds=bnds, loss="soft_l1")
     cam = _cam(np.asarray(sol.x, dtype=np.float64))
     rot = cam.rotation_matrix()
-    if np.any((world @ rot.T + cam.translation)[:, 2] <= 1e-3):
-        raise CalibrationError("Fitted camera places one or more anchors behind the lens.")
     hits, df = _ray_plane(cam, pixels, world[:, 2]), world - (-rot.T @ cam.translation)[None, :]
     rays = np.column_stack([cam.normalise(pixels), np.ones(len(pixels))]) @ rot
     rays /= np.maximum(np.linalg.norm(rays, axis=1, keepdims=True), 1e-12)
@@ -295,8 +293,6 @@ def fit_arena_3d_alignment(
     d_sgn = np.array([1.0, 1.0, 1.0 if np.linalg.det(u_m) * np.linalg.det(vt_m) >= 0.0 else -1.0])
     rot = u_m @ np.diag(d_sgn) @ vt_m
     sc = float(np.sum(s_v * d_sgn) / float(np.mean(np.sum(ds**2, axis=1)))) if fit_scale else 1.0
-    if sc <= 1e-9:
-        raise CalibrationError("Fitted 3D scale is non-positive.")
     tv = mt - sc * (rot @ ms)
     ancs = tuple(
         CalibrationAnchor(

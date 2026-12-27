@@ -153,6 +153,9 @@ open_ephys = "avialsync.loaders.open_ephys_session:OpenEphysSessionSource"
 vicon = "avialsync.loaders.vicon_session_loader:ViconSessionSource"
 nwb = "avialsync.loaders.nwb_session:NWBSessionSource"
 
+[project.entry-points."avialsync.analyzers"]
+particle_tracker = "avialsync.analyzers.particle_tracker:ClassicalParticleTrackerPlugin"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/avialsync"]
 include = ["src/avialsync/resources/avialsync.png"]

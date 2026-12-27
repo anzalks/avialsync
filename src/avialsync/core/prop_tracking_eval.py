@@ -274,9 +274,9 @@ def _eval_arena(
     if arena.has_3d():
         for idx, pt in enumerate(arena.points_3d):
             static_map[f"anchor_{idx + 1}"] = pt
-        for zone in arena.zones():
-            if (z_pt := arena.plane_to_3d(*zone.centroid(), 0.0)) is not None:
-                static_map[f"zone_{zone.zone_id}"] = z_pt
+    for zone in arena.zones():
+        if (z_pt := arena.plane_to_3d(*zone.centroid(), 0.0)) is not None:
+            static_map[f"zone_{zone.zone_id}"] = z_pt
     dyn_key = "rod_mark" if arena.shape == "rotarod" else "bob" if arena.shape == "pendulum" else ""
     xyz: dict[str, np.ndarray] = {}
     for fid in wanted:
@@ -284,8 +284,9 @@ def _eval_arena(
             arr = np.full((n, 3), np.nan, dtype=np.float64)
             for i, tv in enumerate(times):
                 if (uvz := arena.dynamic_point_uvw(float(tv))) is not None:
-                    if (p3 := arena.plane_to_3d(*uvz)) is not None:
-                        arr[i] = p3
+                    p3 = arena.plane_to_3d(*uvz)
+                    assert p3 is not None
+                    arr[i] = p3
             xyz[fid] = arr
         else:
             xyz[fid] = constant_xyz(static_map.get(fid, nan_pt), n)
@@ -465,12 +466,11 @@ def _project_2d_arena(
     for fid in evaluated.features_xyz:
         arr = np.full((n, 3), np.nan, dtype=np.float64)
         if fid == dyn_key:
-            for i in np.flatnonzero(valid_t):
-                uvz = arena.dynamic_point_uvw(float(evaluated.master_times[i]))
-                if uvz is not None:
-                    px = arena.plane_to_pixel(uvz[0], uvz[1], camera_name, camera_model)
-                    if px is not None:
-                        arr[i] = (px[0], px[1], 1.0)
+            for i, mt in enumerate(evaluated.master_times):
+                if (uvz := arena.dynamic_point_uvw(float(mt))) is not None and (
+                    px := arena.plane_to_pixel(uvz[0], uvz[1], camera_name, camera_model)
+                ) is not None:
+                    arr[i] = (px[0], px[1], 1.0)
         elif (px := static_px.get(fid)) is not None and np.any(valid_t):
             arr[valid_t] = (px[0], px[1], 1.0)
         out[fid] = arr

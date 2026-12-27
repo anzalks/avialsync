@@ -336,8 +336,7 @@ def _belt_proposals(
         if not (0.05 * rl <= ps <= 0.95 * rl):
             continue
         pt3 = belt.rollers.point_at(ps) if belt.rollers else belt.track.material_point(0.0, ps)
-        if pt3 is None:
-            continue
+        assert pt3 is not None
         if side_pv is not None:
             px = side_pv.pixel(pt3[0], pt3[1])
         else:

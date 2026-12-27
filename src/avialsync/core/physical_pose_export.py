@@ -71,8 +71,8 @@ def _fmt_num(val: float) -> str:
     return f"{val:.6f}" if math.isfinite(val) else ""
 
 
-def _unique_token(raw_name: str, used: set[str]) -> str:
-    base = sanitize_feature_token(raw_name) or "part"
+def _unique_token(raw_name: str, used: set[str], *, guard_axis: bool = True) -> str:
+    base = sanitize_feature_token(raw_name, "part", guard_axis_suffix=guard_axis)
     tok = base
     idx = 2
     while tok in used:
@@ -112,11 +112,7 @@ def _select_export_columns(
         for part, tok in part_tokens:
             if part not in result.part_speeds:
                 continue
-            col = f"{tok}_speed"
-            if col in used_cols:
-                col = _unique_token(col, used_cols)
-            else:
-                used_cols.add(col)
+            col = _unique_token(f"{tok}_speed", used_cols)
             headers.append(col)
             arrays.append(result.part_speeds[part])
             derived_units[col] = spd_unit
@@ -125,11 +121,7 @@ def _select_export_columns(
         zone_ch = is_zone_channel(ch_name)
         if (zone_ch and not include_zones) or (not zone_ch and not include_form):
             continue
-        col = ch_name
-        if col in used_cols:
-            col = _unique_token(col, used_cols)
-        else:
-            used_cols.add(col)
+        col = _unique_token(ch_name, used_cols, guard_axis=False)
         headers.append(col)
         arrays.append(values)
         if split_channel(col) is None:

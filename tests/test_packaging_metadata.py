@@ -127,8 +127,8 @@ def test_distributions_ship_the_package_and_its_citation_only() -> None:
 
 
 def test_pyproject_entry_points_cover_every_builtin_loader_and_session_scanner() -> None:
-    """Every built-in loader and session scanner must also be declared as an entry point."""
-    from avialsync.core.registry import _BUILTIN_LOADERS, _BUILTIN_SESSIONS
+    """Every built-in loader, session scanner, and analyzer must be declared as an entry point."""
+    from avialsync.core.registry import _BUILTIN_ANALYZERS, _BUILTIN_LOADERS, _BUILTIN_SESSIONS
 
     root = Path(__file__).parents[1]
     project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
@@ -141,6 +141,10 @@ def test_pyproject_entry_points_cover_every_builtin_loader_and_session_scanner()
     declared_sessions = set(entry_points["avialsync.sessions"].values())
     expected_sessions = {f"{mod}:{cls}" for mod, cls in _BUILTIN_SESSIONS}
     assert expected_sessions <= declared_sessions
+
+    declared_analyzers = set(entry_points["avialsync.analyzers"].values())
+    expected_analyzers = {f"{mod}:{cls}" for mod, cls in _BUILTIN_ANALYZERS}
+    assert expected_analyzers <= declared_analyzers
 
 
 def test_about_fallback_urls_cover_every_declared_project_url() -> None:

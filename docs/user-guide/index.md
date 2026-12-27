@@ -688,12 +688,15 @@ to plot the prop's kinematic traces directly on the timeline. Exported 3D and 2D
   from **File → Export Changes…** (which re-opens directly in `3D Tracking (EKS)` with exact physical
   units).
 - **Classical Video Tracker & Analyzers (`Edit → Run Video Tracker / Analyzer…`):** run enabled
-  `VideoAnalyzerPlugin` analyzers—including the built-in zero-AI **Classical Particle & Arena Tracker**
-  (with presets for walking/tethered-WBA flies, multi-well larval zebrafish, wireless rodents with
-  noise-calibrated freezing, and wired electrophysiology/miniscope rodents with 4-stage cable erasure
-  and dual-LED headstage tracking)—across the full recording or active A–B loop. Generated 2D/3D pose
-  and kinematic CSVs import automatically so you can inspect overlays (`View → Overlays`) and refine
-  any frame immediately with **Fix Tracker**, **Fix Identities…**, and **Previous / Next Suspect Frame**.
+  `VideoAnalyzerPlugin` analyzers—including the zero-AI **Classical Particle & Arena Tracker**, which
+  ships built-in out of the box with `pip install avialsync` and standalone `.exe` / `.dmg` /
+  `.AppImage` desktop installers (no separate plugin download required), alongside any custom lab
+  analyzer packages or `~/.avialsync/plugins/` drop-ins enabled in **File → Plugins**—across the full
+  recording or active A–B loop. Built-in presets cover walking/tethered-WBA flies, multi-well larval
+  zebrafish, wireless rodents with noise-calibrated freezing, and wired electrophysiology/miniscope
+  rodents with 4-stage cable erasure and dual-LED headstage tracking. Generated 2D/3D pose and
+  kinematic CSVs import automatically so you can inspect overlays (`View → Overlays`) and refine any
+  frame immediately with **Fix Tracker**, **Fix Identities…**, and **Previous / Next Suspect Frame**.
 
 ![Pick Prop Tracking Features selecting wheel landmarks, 3D/2D CSV targets, and derived kinematic channels](../_static/screenshots/feature_prop_tracking_dialog.png)
 

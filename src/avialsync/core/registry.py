@@ -123,6 +123,11 @@ _BUILTIN_SESSIONS: tuple[tuple[str, str], ...] = (
     ("avialsync.loaders.nwb_session", "NWBSessionSource"),
 )
 
+#: The built-in active video analyzers shipped inside the package and frozen bundles.
+_BUILTIN_ANALYZERS: tuple[tuple[str, str], ...] = (
+    ("avialsync.analyzers.particle_tracker", "ClassicalParticleTrackerPlugin"),
+)
+
 
 class LoaderRegistry:
     """Discovers and loads source plugins."""
@@ -355,6 +360,7 @@ class LoaderRegistry:
         self._load_builtins(_BUILTIN_SESSIONS, self._sessions)
         self._load_entry_points("avialsync.sessions", self._sessions, SessionSource)
 
+        self._load_builtins(_BUILTIN_ANALYZERS, self._analyzers)
         self._load_entry_points("avialsync.analyzers", self._analyzers, VideoAnalyzerPlugin)
 
         self._load_builtins(_BUILTIN_TRIGGERS, self._triggers)

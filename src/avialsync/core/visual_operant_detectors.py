@@ -264,13 +264,11 @@ def detect_lickspout_bouts(
     peaks, _props = find_peaks(energy, distance=min_dist, prominence=min(prom, 0.6 * emax))
     event_t = np.asarray(times[peaks], dtype=np.float64).copy()
     for idx_p, p in enumerate(peaks):
-        if 0 < int(p) < n - 1:
-            ym, y0, yp = float(energy[p - 1]), float(energy[p]), float(energy[p + 1])
-            denom = ym - 2.0 * y0 + yp
-            if denom < -1e-12:
-                frac = float(np.clip(0.5 * (ym - yp) / denom, -0.5, 0.5))
-                dt_local = 0.5 * float(times[p + 1] - times[p - 1])
-                event_t[idx_p] = float(times[p]) + frac * dt_local
+        ym, y0, yp = float(energy[p - 1]), float(energy[p]), float(energy[p + 1])
+        denom = min(ym - 2.0 * y0 + yp, -1e-12)
+        frac = float(np.clip(0.5 * (ym - yp) / denom, -0.5, 0.5))
+        dt_local = 0.5 * float(times[p + 1] - times[p - 1])
+        event_t[idx_p] = float(times[p]) + frac * dt_local
     ttl = np.zeros(n, dtype=np.float64)
     rate = np.zeros(n, dtype=np.float64)
     max_isi = 1.0 / max(0.75 * f_low, 0.2)

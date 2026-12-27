@@ -3,12 +3,13 @@
 The contract every plugin is written against: plugin API **2**. New to plugins? Start with the
 [tutorial track](plugins/index.md).
 
-AvialSync discovers plugins from the `avialsync.loaders` and `avialsync.sessions` entry-point
-groups, and from drop-ins in `~/.avialsync/plugins/`: single `*.py` files and package folders with an
-`__init__.py`, plus pure-Python libraries in its `lib/` folder. Drop-ins load in the installed
-application exactly as from source. The highest non-zero `can_open(path)` score wins; when two
-plugins tie, the import review asks the user rather than letting load order decide. **File →
-Plugins** lists, reloads and switches plugins off. A plugin must be importable without importing Qt.
+AvialSync discovers plugins from the `avialsync.loaders`, `avialsync.sessions`, and
+`avialsync.analyzers` entry-point groups, and from drop-ins in `~/.avialsync/plugins/`: single `*.py`
+files and package folders with an `__init__.py`, plus pure-Python libraries in its `lib/` folder.
+Drop-ins load in the installed application exactly as from source. The highest non-zero
+`can_open(path)` score wins; when two plugins tie, the import review asks the user rather than letting
+load order decide. **File → Plugins** lists, reloads and switches plugins off. A plugin must be
+importable without importing Qt.
 
 Every plugin class may also define `api_version` (default: the running version; another version is
 refused), `plugin_id()`, `settings()` and `configure()` ([Plugin settings](plugins/settings.md)).
@@ -338,8 +339,13 @@ under the `avialsync.analyzers` entry-point group (or drop a single `.py` file o
 
 ```toml
 [project.entry-points."avialsync.analyzers"]
-particle_tracker = "avialsync_plugin_particle_tracker:ClassicalParticleTrackerPlugin"
+my_tracker = "my_plugin:MyTrackerPlugin"
 ```
+
+AvialSync registers its built-in **Classical Particle & Arena Tracker** through the same contract
+(`particle_tracker = "avialsync.analyzers.particle_tracker:ClassicalParticleTrackerPlugin"`, paired
+with `_BUILTIN_ANALYZERS` in `core/registry.py` so it ships out of the box in `pip install avialsync`
+wheels and standalone desktop installers).
 
 ```python
 from avialsync.core.analyzer_api import (
@@ -403,7 +409,9 @@ Key guarantees of the `VideoAnalyzerPlugin` contract (`D-263`, `D-265`):
 - **Dynamic registered overlays:** layers declared in `overlay_layers()` appear automatically in
   **View → Overlays** and per-camera right-click menus (`D-090`), painting `PluginFrameOverlay`
   ellipses, polylines, and vectors in CVD-safe colours paired with glyphs and dashes (`D-094`).
-  See `examples/plugins/avialsync_plugin_particle_tracker/` for a complete reference implementation.
+  AvialSync ships its complete built-in reference implementation in
+  `src/avialsync/analyzers/particle_tracker/` (`ClassicalParticleTrackerPlugin`), and provides an
+  installable third-party package template in `examples/plugins/avialsync-plugin-particle-tracker/`.
 
 Keep laboratory-specific parsing and semantics in the plugin. AvialSync
 preserves raw timestamps, performs the alignment, shows the matched evidence

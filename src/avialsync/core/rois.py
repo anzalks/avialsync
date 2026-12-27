@@ -192,7 +192,7 @@ ROISpec: TypeAlias = RectROI | CircleROI | PolygonROI | WellGridROI
 
 def _paint_circle(mask: NDArray[np.bool_], cx: float, cy: float, radius: float) -> None:
     height, width = mask.shape
-    if radius <= 0.0 or height <= 0 or width <= 0:
+    if radius <= 0.0:
         return
     r0, r1 = max(0, int(math.floor(cy - radius))), min(height, int(math.ceil(cy + radius)) + 1)
     c0, c1 = max(0, int(math.floor(cx - radius))), min(width, int(math.ceil(cx + radius)) + 1)
@@ -205,7 +205,7 @@ def _paint_circle(mask: NDArray[np.bool_], cx: float, cy: float, radius: float) 
 
 def _paint_polygon(mask: NDArray[np.bool_], vertices: tuple[tuple[float, float], ...]) -> None:
     height, width = mask.shape
-    if len(vertices) < 3 or height <= 0 or width <= 0:
+    if len(vertices) < 3:
         return
     pts = np.asarray(vertices, dtype=np.float64)
     c0 = max(0, int(math.floor(float(np.min(pts[:, 0])))))
@@ -277,6 +277,8 @@ def combined_arena_mask(rois: Sequence[ROISpec], shape: tuple[int, int]) -> NDAr
 
 def roi_to_dict(roi: ROISpec) -> dict[str, Any]:
     """Serialise one :data:`ROISpec` to a JSON- and TOML-compatible dict."""
+    if not isinstance(roi, (RectROI, CircleROI, PolygonROI, WellGridROI)):
+        raise TypeError(f"Unsupported ROI specification: {type(roi).__name__}")
     base = {"roi_id": roi.roi_id, "label": roi.label, "role": roi.role}
     if isinstance(roi, RectROI):
         return {
@@ -301,16 +303,14 @@ def roi_to_dict(roi: ROISpec) -> dict[str, Any]:
             **base,
             "vertices": [[float(px), float(py)] for px, py in roi.vertices],
         }
-    if isinstance(roi, WellGridROI):
-        return {
-            "kind": "well_grid",
-            **base,
-            "rows": int(roi.rows),
-            "cols": int(roi.cols),
-            "corners": [[float(px), float(py)] for px, py in roi.corners],
-            "well_radius_fraction": float(roi.well_radius_fraction),
-        }
-    raise TypeError(f"Unsupported ROI specification: {type(roi).__name__}")
+    return {
+        "kind": "well_grid",
+        **base,
+        "rows": int(roi.rows),
+        "cols": int(roi.cols),
+        "corners": [[float(px), float(py)] for px, py in roi.corners],
+        "well_radius_fraction": float(roi.well_radius_fraction),
+    }
 
 
 def _parse_pairs(raw: object, field_name: str) -> tuple[tuple[float, float], ...]:

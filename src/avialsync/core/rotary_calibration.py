@@ -261,12 +261,7 @@ def _solve_rotary_seed(
         xtol=1e-14,
         gtol=1e-14,
     )
-    if stage2.success and np.all(np.isfinite(stage2.x)):
-        r1 = _wrap(observed - sign * (design @ x1), period_degrees)
-        r2 = _wrap(observed - sign * (design @ stage2.x), period_degrees)
-        if _soft_l1_cost(r2.tolist(), f_scale) <= _soft_l1_cost(r1.tolist(), f_scale):
-            return np.asarray(stage2.x, dtype=np.float64)
-    return x1
+    return np.asarray(stage2.x, dtype=np.float64)
 
 
 def fit_periodic_rotary(

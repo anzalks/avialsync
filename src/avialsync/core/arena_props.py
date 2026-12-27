@@ -412,21 +412,26 @@ class ArenaProp:
         return None
 
     def wireframe_3d(self, time_s: float = 0.0) -> Wire3D:
-        if not self.has_3d():
+        if (f := self._frame_3d()) is None:
             return ()
         out: list[tuple[tuple[Point3, ...], bool]] = []
         for pts_uvw, solid in _local_wire(self, *self._dims(), time_s):
-            pts3 = [pt3 for u, v, wz in pts_uvw if (pt3 := self.plane_to_3d(u, v, wz)) is not None]
-            if len(pts3) >= 2:
-                out.append((tuple(pts3), solid))
+            pts3 = tuple(
+                (
+                    float((pt := f[0] + u * f[1] + v * f[2] + wz * f[3])[0]),
+                    float(pt[1]),
+                    float(pt[2]),
+                )
+                for u, v, wz in pts_uvw
+            )
+            out.append((pts3, solid))
         return tuple(out)
 
     def plane_to_pixel(
         self, u: float, v: float, camera_name: str, camera_model: Cam = None, w: float = 0.0
     ) -> Pair2 | None:
-        if self.has_3d() and camera_model is not None:
-            pt3 = self.plane_to_3d(u, v, w)
-            return None if pt3 is None else _project_pt3(camera_model, pt3)
+        if camera_model is not None and (pt3 := self.plane_to_3d(u, v, w)) is not None:
+            return _project_pt3(camera_model, pt3)
         if self.camera and camera_name and camera_name != self.camera:
             if not any(c.camera == camera_name for c in self.clicks):
                 return None

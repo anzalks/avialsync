@@ -13,6 +13,8 @@ from dataclasses import dataclass
 import numpy as np
 from scipy import ndimage
 
+from avialsync.core.errors import SourceOpenError
+
 
 @dataclass(frozen=True, slots=True)
 class BlobFeature:
@@ -50,7 +52,7 @@ def to_luma_float(frame: np.ndarray) -> np.ndarray:
         rgb = arr[:, :, :3].astype(np.float32, copy=False)
         luma = 0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]
         return np.asarray(luma, dtype=np.float32)
-    raise ValueError(f"Expected 2D greyscale or (H, W, 3) RGB frame, got shape {arr.shape}.")
+    raise SourceOpenError(f"Expected 2D greyscale or (H, W, 3) RGB frame, got shape {arr.shape}.")
 
 
 def estimate_percentile_background(
@@ -58,7 +60,7 @@ def estimate_percentile_background(
 ) -> np.ndarray:
     """Estimate a static temporal percentile background immune to animal freezing bouts."""
     if not frames:
-        raise ValueError("Cannot estimate background from an empty frame sequence.")
+        raise SourceOpenError("Cannot estimate background from an empty frame sequence.")
     lumas = np.stack([to_luma_float(f) for f in frames], axis=0)
     return np.asarray(
         np.percentile(lumas, float(np.clip(percentile, 0.0, 100.0)), axis=0), np.float32

@@ -106,8 +106,6 @@ def disambiguated_derived_prefix(
         if isinstance(all_prop_names, (set, frozenset))
         else list(dict.fromkeys(str(name) for name in all_prop_names if str(name)))
     )
-    if not ordered or prop_name not in ordered:
-        return base
     used: set[str] = set()
     for name in ordered:
         cand = sanitize_feature_token(name, "prop", guard_axis_suffix=False)
@@ -323,13 +321,13 @@ def ladder_2d_feature_pixels(
     layout = lay_out_rungs(ladder, camera=camera, camera_model=camera_model)
     for num, ends in layout.generated:
         if len(ends) == 1:
-            if ends[0] is not None:
-                fid = unique_feature_id(f"est_step_{num}", used_feature_ids)
-                px = (float(ends[0][0]), float(ends[0][1]))
-                items.append((PropFeatureSpec(fid, f"Step {num} (est.)", "Generated rungs"), px))
+            assert ends[0] is not None
+            fid = unique_feature_id(f"est_step_{num}", used_feature_ids)
+            px = (float(ends[0][0]), float(ends[0][1]))
+            items.append((PropFeatureSpec(fid, f"Step {num} (est.)", "Generated rungs"), px))
         else:
-            for side_idx, side in enumerate(("left", "right")):
-                if side_idx < len(ends) and (end_pt := ends[side_idx]) is not None:
+            for side, end_pt in zip(("left", "right"), ends, strict=False):
+                if end_pt is not None:
                     fid = unique_feature_id(f"est_rung_{num}_{side}", used_feature_ids)
                     px = (float(end_pt[0]), float(end_pt[1]))
                     spec = PropFeatureSpec(fid, f"Rung {num} ({side}, est.)", "Generated rungs")
