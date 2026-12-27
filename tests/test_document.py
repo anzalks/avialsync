@@ -31,6 +31,7 @@ from avialsync.core.commands import (
     SetOverlayVisibleCommand,
     SetPropTrackingSelectionCommand,
     SetReprojectionMarkersCommand,
+    SetROICalibrationCommand,
     SetSourceMappingCommand,
     SetSourceMappingsCommand,
     SetSourceVisibleCommand,
@@ -59,7 +60,7 @@ class FakeTarget:
         self.markers: list[MarkerRecord] = []
         self.source_visible: dict[str, bool] = {}
         self.channel_visible: dict[tuple[str, str], bool] = {}
-        self.overlay_visible: dict[tuple[str, str | None], bool] = {}
+        self.overlay_visible: dict[tuple[str, str | None], bool | None] = {}
         self.tracking_visible: dict[tuple[str, str], bool] = {}
         self.tracked_points: dict[tuple[str, str, int], tuple[float, float] | None] = {}
         self.identity_swaps: list[Any] = []
@@ -78,6 +79,7 @@ class FakeTarget:
         self.prop_tracking: dict[str, Any] = {}
         self.stimulus_blinkers: tuple[tuple[str, str], ...] = ()
         self.camera_rois: dict[str, tuple[Any, ...]] = {}
+        self.roi_calibrations: dict[str, Any] = {}
         self.cleared = 0
         self.captures = 0
 
@@ -109,7 +111,9 @@ class FakeTarget:
     def set_channel_visible(self, source_id: str, channel: str, visible: bool) -> None:
         self.channel_visible[(source_id, channel)] = visible
 
-    def set_overlay_visible(self, overlay_id: str, camera: str | None, visible: bool) -> None:
+    def set_overlay_visible(
+        self, overlay_id: str, camera: str | None, visible: bool | None
+    ) -> None:
         self.overlay_visible[(overlay_id, camera)] = visible
 
     def set_tracking_visible(self, source_id: str, surface: str, visible: bool) -> None:
@@ -167,8 +171,15 @@ class FakeTarget:
         self.props.set(name, prop)
 
     def set_ladder_step(
-        self, name: str, step_id: str, step: LadderStep | None, position: int | None = None
+        self,
+        name: str,
+        step_id: str,
+        step: LadderStep | None,
+        position: int | None = None,
+        *,
+        context: Any = None,
     ) -> None:
+        del context
         self.props.set_step(name, step_id, step, position)
 
     def move_ladder_step(self, name: str, step_id: str, position: int) -> None:
@@ -210,6 +221,12 @@ class FakeTarget:
         else:
             self.camera_rois.pop(camera_id, None)
 
+    def set_roi_calibration(self, camera_id: str, calibration: Any) -> None:
+        if calibration is None:
+            self.roi_calibrations.pop(camera_id, None)
+        else:
+            self.roi_calibrations[camera_id] = calibration
+
     def apply_sync(
         self, source_id: str, offset: float, drift_ms_per_hour: float, evidence: Any
     ) -> None:
@@ -229,6 +246,7 @@ class FakeTarget:
             "prop_tracking": dict(self.prop_tracking),
             "stimulus_blinkers": self.stimulus_blinkers,
             "camera_rois": dict(self.camera_rois),
+            "roi_calibrations": dict(self.roi_calibrations),
         }
 
     def restore_workspace(self, snapshot: Any) -> None:
@@ -242,6 +260,7 @@ class FakeTarget:
         self.prop_tracking = dict(snapshot.get("prop_tracking", {}))
         self.stimulus_blinkers = tuple(snapshot.get("stimulus_blinkers", ()))
         self.camera_rois = dict(snapshot.get("camera_rois", {}))
+        self.roi_calibrations = dict(snapshot.get("roi_calibrations", {}))
 
     def clear_workspace(self) -> None:
         self.cleared += 1
@@ -255,6 +274,7 @@ class FakeTarget:
         self.prop_tracking.clear()
         self.stimulus_blinkers = ()
         self.camera_rois.clear()
+        self.roi_calibrations.clear()
 
 
 @pytest.fixture()
@@ -292,6 +312,11 @@ def _all_commands() -> list[Any]:
             "cam1",
             before=(),
             after=(RectROI("r1", "Box", 0.0, 0.0, 50.0, 50.0),),
+        ),
+        SetROICalibrationCommand(
+            "cam1",
+            before=None,
+            after={"mode": "scale_2pt", "units": "mm"},
         ),
         SetSourceVisibleCommand("cam1", visible=False),
         SetChannelVisibleCommand("ephys", "ch3", visible=False),

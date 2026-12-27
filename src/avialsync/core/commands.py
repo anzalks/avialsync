@@ -59,6 +59,7 @@ __all__ = [
     "SetPropTrackingSelectionCommand",
     "SetStimulusBlinkersCommand",
     "SetCameraROIsCommand",
+    "SetROICalibrationCommand",
     "ResetSessionCommand",
 ]
 
@@ -994,6 +995,23 @@ class SetCameraROIsCommand:
 
     def revert(self, target: MutationTarget) -> None:
         target.set_camera_rois(self.camera_id, self.before)
+
+
+@dataclasses.dataclass
+class SetROICalibrationCommand:
+    """Set or clear the click-based physical ROI calibration for one camera."""
+
+    camera_id: str
+    before: Any
+    after: Any
+    label: str = "Set ROI physical calibration"
+    command_id: str = "rois.calibration"
+
+    def apply(self, target: MutationTarget) -> None:
+        target.set_roi_calibration(self.camera_id, self.after)
+
+    def revert(self, target: MutationTarget) -> None:
+        target.set_roi_calibration(self.camera_id, self.before)
 
 
 @dataclasses.dataclass

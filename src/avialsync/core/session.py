@@ -17,6 +17,7 @@ from avialsync.core.session_io import (
     parse_camera_rois,
     parse_imaging_entries,
     parse_marker_entries,
+    parse_roi_calibrations,
     parse_sensor_entries,
     parse_sync_provenance,
     parse_trigger_entries,
@@ -223,6 +224,8 @@ class SessionState:
     stimulus_blinkers: list[dict[str, str]] = dataclasses.field(default_factory=list)
     #: Per-camera arena, zone, operant, and exclusion ROI records.
     rois: dict[str, list[dict[str, Any]]] = dataclasses.field(default_factory=dict)
+    #: Per-camera click-based physical ROI calibration records.
+    roi_calibrations: dict[str, dict[str, Any]] = dataclasses.field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialise to a JSON-compatible dict (always writes version 15)."""
@@ -265,6 +268,11 @@ class SessionState:
             "stimulus_blinkers": [dict(item) for item in self.stimulus_blinkers],
             "rois": {
                 str(camera): [dict(item) for item in items] for camera, items in self.rois.items()
+            },
+            "roi_calibrations": {
+                str(camera): dict(cal)
+                for camera, cal in self.roi_calibrations.items()
+                if isinstance(cal, dict) and cal
             },
         }
 
@@ -318,6 +326,7 @@ class SessionState:
             prop_tracking=_parse_prop_tracking(data.get("prop_tracking")),
             stimulus_blinkers=blinkers,
             rois=parse_camera_rois(data.get("rois")),
+            roi_calibrations=parse_roi_calibrations(data.get("roi_calibrations")),
         )
 
     def save(self, path: Path) -> None:

@@ -244,6 +244,9 @@ class MutationTarget(Protocol):
     def set_camera_rois(self, camera_id: str, rois: tuple[Any, ...]) -> None:
         """Apply the arena, zone, operant, and exclusion ROIs for *camera_id*."""
 
+    def set_roi_calibration(self, camera_id: str, calibration: Any) -> None:
+        """Apply or clear the click-based physical ROI calibration for *camera_id*."""
+
     def apply_sync(
         self, source_id: str, offset: float, drift_ms_per_hour: float, evidence: Any
     ) -> None:

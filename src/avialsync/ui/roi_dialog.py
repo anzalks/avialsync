@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from avialsync.ui.accessibility import apply_accessibility
+from avialsync.ui.action_button import ActionButton
 from avialsync.ui.i18n import tr
 
 if TYPE_CHECKING:
@@ -160,6 +161,14 @@ class ROIDialog(QDialog):
         manage_row = QHBoxLayout()
         self.delete_btn = QPushButton(tr("Delete Selected ROI"), self)
         self.clear_btn = QPushButton(tr("Clear Camera ROIs"), self)
+        self.calibrate_roi_btn = ActionButton(self)
+        if hasattr(self._tool.window, "_act_calibrate_roi"):
+            act = self._tool.window._act_calibrate_roi
+            self.calibrate_roi_btn.set_action(act)
+            self.calibrate_roi_btn.setAccessibleName(
+                act.text().replace("&", "").rstrip("…").strip()
+            )
+            self.calibrate_roi_btn.setAccessibleDescription(act.toolTip())
         self.close_btn = QPushButton(tr("Close"), self)
         for btn, desc in (
             (self.delete_btn, tr("Remove the highlighted ROI from this camera (undoable).")),
@@ -170,6 +179,7 @@ class ROIDialog(QDialog):
             btn.setAccessibleDescription(desc)
         manage_row.addWidget(self.delete_btn)
         manage_row.addWidget(self.clear_btn)
+        manage_row.addWidget(self.calibrate_roi_btn)
         manage_row.addStretch(1)
         manage_row.addWidget(self.close_btn)
         root.addLayout(manage_row)

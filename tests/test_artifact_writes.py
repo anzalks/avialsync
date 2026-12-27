@@ -42,6 +42,9 @@ _KNOWN_WRITERS: dict[str, str] = {
     ),
     "core/prop_tracking_export.py:write_prop_3d_csv": "Streams into publish's temporary CSV path.",
     "core/prop_tracking_export.py:write_prop_2d_csv": "Streams into publish's temporary CSV path.",
+    "core/physical_pose_export.py:_stream_physical_pose_csv": (
+        "Streams into publish's temporary CSV path."
+    ),
     "core/classical_csv_writer.py:_stream_dlc_2d_csv": (
         "Streams into publish's temporary CSV path."
     ),

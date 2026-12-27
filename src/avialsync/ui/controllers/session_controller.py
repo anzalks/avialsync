@@ -242,6 +242,7 @@ def build_session_state(window: MainWindow) -> SessionState:
         prop_tracking=window.prop_tracking_selection.to_dict(),
         stimulus_blinkers=window.stimulus_blinkers.to_list(),
         rois=window.roi_store.to_dict(),
+        roi_calibrations=window.roi_store.calibrations_to_dict(),
     )
 
 

@@ -15,6 +15,12 @@ from numpy.typing import NDArray
 from avialsync.core import artifact_io, sidecar_names, toml_format
 from avialsync.core.errors import PropModelError
 from avialsync.core.plane_view import PlaneView
+from avialsync.core.roi_calibration import (
+    PhysicalROICalibration,
+    calibration_from_dict,
+    calibration_to_dict,
+    calibration_toml_lines,
+)
 
 __all__ = [
     "ROI_FORMAT",
@@ -29,6 +35,7 @@ __all__ = [
     "combined_arena_mask",
     "is_roi_path",
     "rasterize_roi",
+    "read_roi_calibration",
     "read_rois",
     "roi_from_dict",
     "roi_sidecar_path",
@@ -355,10 +362,11 @@ def roi_from_dict(raw: Mapping[str, Any]) -> ROISpec:
 
 
 class ROIStore:
-    """In-memory per-camera ROI collection for a loaded session."""
+    """In-memory per-camera ROI and physical ROI calibration collection for a session."""
 
     def __init__(self) -> None:
         self._by_camera: dict[str, tuple[ROISpec, ...]] = {}
+        self._calibrations: dict[str, PhysicalROICalibration] = {}
 
     def for_camera(self, camera_id: str) -> tuple[ROISpec, ...]:
         """Return the immutable tuple of ROIs configured for *camera_id*."""
@@ -373,16 +381,33 @@ class ROIStore:
             self._by_camera.pop(str(camera_id), None)
 
     def forget_camera(self, camera_id: str) -> None:
-        """Remove any stored ROIs for *camera_id*."""
+        """Remove any stored ROIs and physical calibration for *camera_id*."""
         self._by_camera.pop(str(camera_id), None)
+        self._calibrations.pop(str(camera_id), None)
 
     def all_cameras(self) -> dict[str, tuple[ROISpec, ...]]:
         """Return a shallow copy of ``camera_id -> tuple[ROISpec, ...]``."""
         return dict(self._by_camera)
 
+    def calibration_for(self, camera_id: str) -> PhysicalROICalibration | None:
+        """Return the accepted :class:`PhysicalROICalibration` for *camera_id*, or ``None``."""
+        return self._calibrations.get(str(camera_id))
+
+    def set_calibration(self, camera_id: str, calib: PhysicalROICalibration | None) -> None:
+        """Store or clear *camera_id*'s physical ROI calibration."""
+        if calib is None:
+            self._calibrations.pop(str(camera_id), None)
+        else:
+            self._calibrations[str(camera_id)] = calib
+
+    def all_calibrations(self) -> dict[str, PhysicalROICalibration]:
+        """Return a shallow copy of ``camera_id -> PhysicalROICalibration``."""
+        return dict(self._calibrations)
+
     def clear(self) -> None:
-        """Drop ROIs across all cameras."""
+        """Drop ROIs and physical calibrations across all cameras."""
         self._by_camera.clear()
+        self._calibrations.clear()
 
     def to_dict(self) -> dict[str, list[dict[str, Any]]]:
         """Serialise all non-empty camera ROI tuples for ``.avv`` persistence."""
@@ -399,6 +424,17 @@ class ROIStore:
                 if parsed:
                     self._by_camera[str(camera_id)] = parsed
 
+    def calibrations_to_dict(self) -> dict[str, dict[str, Any]]:
+        """Serialise all per-camera physical ROI calibrations for ``.avv`` persistence."""
+        return {cam: calibration_to_dict(cal) for cam, cal in self._calibrations.items()}
+
+    def load_calibrations(self, raw: Mapping[str, Any]) -> None:
+        """Replace stored physical ROI calibrations from a session dictionary payload."""
+        self._calibrations.clear()
+        for camera_id, item in raw.items():
+            if camera_id and isinstance(item, Mapping):
+                self._calibrations[str(camera_id)] = calibration_from_dict(item)
+
 
 def roi_sidecar_path(video_path: Path | str) -> Path:
     """Return the ``_avialroi.toml`` sidecar path beside *video_path* (D-160)."""
@@ -410,26 +446,50 @@ def is_roi_path(path: Path | str) -> bool:
     return Path(path).name.lower().endswith(ROI_SUFFIX)
 
 
-def write_rois(video_path: Path | str, rois: Sequence[ROISpec]) -> Path:
-    """Atomically write *rois* to *video_path*'s ``_avialroi.toml`` sidecar (D-197)."""
+def write_rois(
+    video_path: Path | str,
+    rois: Sequence[ROISpec],
+    calibration: PhysicalROICalibration | None = None,
+) -> Path:
+    """Atomically write *rois* and optional *calibration* to ``_avialroi.toml`` (D-197)."""
     target = Path(video_path) if is_roi_path(video_path) else roi_sidecar_path(video_path)
     lines = [f"format = {toml_format.toml_value(ROI_FORMAT)}", "version = 1"]
     for roi in rois:
         lines.extend(["", "[[roi]]"])
         lines.extend(f"{k} = {toml_format.toml_value(v)}" for k, v in roi_to_dict(roi).items())
+    if calibration is not None:
+        lines.extend(calibration_toml_lines(calibration))
     return toml_format.write_atomic(target, lines, kind="roi")
 
 
-def read_rois(video_path: Path | str) -> tuple[ROISpec, ...]:
-    """Read ROIs from *video_path*'s ``_avialroi.toml`` sidecar, or ``()`` if absent."""
+def _load_roi_document(video_path: Path | str) -> tuple[Path, dict[str, Any]] | None:
     target = Path(video_path) if is_roi_path(video_path) else roi_sidecar_path(video_path)
     if not target.is_file():
-        return ()
+        return None
     document = tomllib.loads(artifact_io.read_text(target))
     fmt = document.get("format", ROI_FORMAT)
     if fmt != ROI_FORMAT:
         raise ValueError(f"Unsupported ROI sidecar format in {target.name}: {fmt!r}")
+    return target, document
+
+
+def read_rois(video_path: Path | str) -> tuple[ROISpec, ...]:
+    """Read ROIs from *video_path*'s ``_avialroi.toml`` sidecar, or ``()`` if absent."""
+    loaded = _load_roi_document(video_path)
+    if loaded is None:
+        return ()
+    target, document = loaded
     entries = document.get("roi", [])
     if not isinstance(entries, list):
         raise ValueError(f"Malformed [[roi]] table list in {target.name}.")
     return tuple(roi_from_dict(item) for item in entries if isinstance(item, Mapping))
+
+
+def read_roi_calibration(video_path: Path | str) -> PhysicalROICalibration | None:
+    """Read optional ``[calibration]`` from *video_path*'s ``_avialroi.toml`` sidecar."""
+    loaded = _load_roi_document(video_path)
+    if loaded is None:
+        return None
+    _target, document = loaded
+    raw = document.get("calibration")
+    return calibration_from_dict(raw) if isinstance(raw, Mapping) else None

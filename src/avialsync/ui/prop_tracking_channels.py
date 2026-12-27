@@ -118,8 +118,8 @@ def _current_derived_revision(window: MainWindow, prop_name: str) -> int:
 
 
 def on_derived_channel_closed(window: MainWindow, source_id: str, channel: str) -> bool:
-    """Record an undoable visibility command when closing a plotted derived prop row."""
-    if not source_id.startswith(DERIVED_SOURCE_PREFIX):
+    """Record an undoable visibility command when closing a plotted derived row."""
+    if not source_id.startswith((DERIVED_SOURCE_PREFIX, "physical_pose:")):
         return False
     window._record(SetChannelVisibleCommand(source_id=source_id, channel=channel, visible=False))
     return True

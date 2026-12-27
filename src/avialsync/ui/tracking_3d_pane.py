@@ -64,6 +64,9 @@ CustomPointSource = Callable[[float], list[tuple[str, np.ndarray]]]
 #: the diameter, in world units, is None until one is set.
 WheelSceneSource = Callable[[float], list[tuple[np.ndarray, bool, float | None]]]
 PropSceneSource = Callable[[float], list[tuple[str, tuple[np.ndarray | None, ...], bool]]]
+PhysicalFormSceneSource = Callable[
+    [float], list[tuple[tuple[tuple[float, float, float], ...], bool]]
+]
 #: A wheel is structure, not a tracked point: achromatic, and behind the pose.
 _WHEEL_WEIGHT = 0.40
 _SAMPLE_TOLERANCE_S = 0.1
@@ -378,6 +381,8 @@ class Tracking3DCanvas(QWidget):
         self._wheels: list[tuple[np.ndarray, bool, float | None]] = []
         self._prop_source: PropSceneSource | None = None
         self._prop_steps: list[tuple[str, tuple[np.ndarray | None, ...], bool]] = []
+        self._physical_form_source: PhysicalFormSceneSource | None = None
+        self._physical_form_lines: list[tuple[tuple[tuple[float, float, float], ...], bool]] = []
 
         # Topology the data declared, and topology derived from its geometry.
         # They are kept apart so a declared skeleton is never diluted by a
@@ -397,6 +402,7 @@ class Tracking3DCanvas(QWidget):
         self._wheel_visible = default_visible_for("tracking.wheel")
         self._wheel_hidden_visible = default_visible_for("tracking.wheel_hidden")
         self._props_visible = default_visible_for("tracking.props")
+        self._physical_form_visible = default_visible_for("tracking.physical_form")
 
         # Which world axis renders upward. Z-up is the neutral default; loading
         # data with recognisable head/foot landmarks re-orients it.
@@ -472,6 +478,11 @@ class Tracking3DCanvas(QWidget):
         self._prop_source = source
         self.set_cursor(self._time)
 
+    def set_physical_form_source(self, source: PhysicalFormSceneSource | None) -> None:
+        """Ask for mapped physical animal body-form wireframes on cursor changes."""
+        self._physical_form_source = source
+        self.set_cursor(self._time)
+
     def _visible_wheels(self) -> list[tuple[np.ndarray, bool, float | None]]:
         if self._wheel_visible or self._wheel_hidden_visible:
             return self._wheels
@@ -479,6 +490,14 @@ class Tracking3DCanvas(QWidget):
 
     def _visible_props(self) -> list[tuple[str, tuple[np.ndarray | None, ...], bool]]:
         return self._prop_steps if self._props_visible else []
+
+    def _visible_physical_form(self) -> list[tuple[tuple[tuple[float, float, float], ...], bool]]:
+        return self._physical_form_lines if self._physical_form_visible else []
+
+    @property
+    def has_physical_form(self) -> bool:
+        """Whether a mapped physical animal body form is currently active."""
+        return bool(self._physical_form_lines)
 
     @property
     def wheel_count(self) -> int:
@@ -493,6 +512,7 @@ class Tracking3DCanvas(QWidget):
             or self._custom_points
             or self._visible_wheels()
             or self._visible_props()
+            or self._visible_physical_form()
         )
 
     def _drawn_positions(self) -> np.ndarray:
@@ -509,6 +529,10 @@ class Tracking3DCanvas(QWidget):
             for position in positions
             if position is not None
         ]
+        for pts_3d, _solid in self._visible_physical_form():
+            arr = np.asarray(pts_3d, dtype=np.float64)
+            if len(arr) and np.all(np.isfinite(arr)):
+                geometry.append(arr)
         geometry.extend(ends.reshape(-1, 3) for ends, _preview, _diameter in self._visible_wheels())
         return np.vstack(geometry) if geometry else tracked
 
@@ -671,6 +695,13 @@ class Tracking3DCanvas(QWidget):
             self._props_visible = next_vis
             self.update()
 
+    def set_physical_form_visible(self, visible: bool) -> None:
+        """Apply registered physical animal body-form overlay visibility to 3D rendering."""
+        next_vis = bool(visible)
+        if self._physical_form_visible != next_vis:
+            self._physical_form_visible = next_vis
+            self.update()
+
     @property
     def bone_thickness(self) -> float:
         """Diameter of declared bones in the calibration's coordinate units."""
@@ -748,6 +779,9 @@ class Tracking3DCanvas(QWidget):
         # size, and fitting the view to it would shrink the pose to a speck.
         self._wheels = [] if self._wheel_source is None else self._wheel_source(t_master)
         self._prop_steps = [] if self._prop_source is None else self._prop_source(t_master)
+        self._physical_form_lines = (
+            [] if self._physical_form_source is None else self._physical_form_source(t_master)
+        )
         self._expand_scene_bounds()
         self.update()
 
@@ -881,9 +915,13 @@ class Tracking3DCanvas(QWidget):
 
         self._draw_wheels(painter, width, height, palette)
         self._draw_props(painter, width, height, palette)
+        self._draw_physical_form(painter, width, height)
         valid_indices = np.flatnonzero(self._valid)
         if len(valid_indices) == 0 and (
-            self._custom_points or self._visible_wheels() or self._visible_props()
+            self._custom_points
+            or self._visible_wheels()
+            or self._visible_props()
+            or self._visible_physical_form()
         ):
             self._draw_custom_points(painter, width, height, palette)
             self._draw_corner_axes(painter, width, height)
@@ -936,6 +974,36 @@ class Tracking3DCanvas(QWidget):
 
         self._draw_custom_points(painter, width, height, palette)
         self._draw_corner_axes(painter, width, height)
+
+    def _draw_physical_form(self, painter: QPainter, width: int, height: int) -> None:
+        """Draw the mapped physical animal skeleton (solid + dots) and body ellipse (dashed)."""
+        from avialsync.ui.cvd import palette_for_surface
+
+        lines = self._visible_physical_form()
+        if not lines:
+            return
+        cvd = palette_for_surface(self.palette().color(QPalette.ColorRole.Base).lightness() < 128)
+        solid_col = QColor(*cvd[0], 235)
+        dash_col = QColor(*cvd[2], 215)
+        for pts_3d, is_solid in lines:
+            arr = np.asarray(pts_3d, dtype=np.float64)
+            finite = np.all(np.isfinite(arr), axis=1)
+            if int(np.count_nonzero(finite)) < 2:
+                continue
+            screen, _depth = self._project(arr[finite], width, height)
+            pts_2d = [QPointF(float(x), float(y)) for x, y in screen]
+            pen = QPen(
+                solid_col if is_solid else dash_col,
+                2.2 if is_solid else 1.6,
+                Qt.PenStyle.SolidLine if is_solid else Qt.PenStyle.DashLine,
+            )
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPolyline(QPolygonF(pts_2d))
+            if is_solid:
+                painter.setBrush(solid_col)
+                for pt in pts_2d:
+                    painter.drawEllipse(pt, 3.0, 3.0)
 
     def _draw_props(self, painter: QPainter, width: int, height: int, palette: QPalette) -> None:
         """Draw only solved step points, without bridging unsolved ones."""

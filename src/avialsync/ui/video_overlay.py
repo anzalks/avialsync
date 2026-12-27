@@ -424,6 +424,8 @@ class PaintCanvas(MarkerOverlayMixin):
         plugin_overlays = (
             tuple(self._plugin_overlays(self.t)) if self._plugin_overlays is not None else ()
         )
+        if self._physical_form is not None and self._physical_form_visible:
+            plugin_overlays = (*plugin_overlays, *tuple(self._physical_form(self.t)))
         want_reproject = (
             self._reprojection_visible or self._reprojection_skeleton_visible
         ) and self._reprojection is not None
@@ -872,6 +874,7 @@ class PaintCanvas(MarkerOverlayMixin):
             or self._custom
             or self._wheel is not None
             or (self._props is not None and self._props_visible)
+            or (self._physical_form is not None and self._physical_form_visible)
             or (self._blinker is not None and self._stimulus_blinker_visible)
             or (
                 self._reprojection is not None

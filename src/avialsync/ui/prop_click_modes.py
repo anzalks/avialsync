@@ -35,7 +35,7 @@ def has_active_place_mode(window: MainWindow) -> bool:
     if getattr(window, "_marker_placement", None) is not None:
         return True
     roi_tool = getattr(window, "roi_tool", None)
-    if roi_tool is not None and roi_tool.draft is not None:
+    if roi_tool is not None and (roi_tool.draft is not None or roi_tool.calib_draft is not None):
         return True
     wheel_state = getattr(window, "wheel_state", None)
     if wheel_state is not None and (
@@ -74,7 +74,7 @@ def handle_escape_key(window: MainWindow, watched: QObject, event: QEvent) -> bo
     if not _belongs_to_window(window, watched):
         return False
     roi_tool = getattr(window, "roi_tool", None)
-    if roi_tool is not None and roi_tool.draft is not None:
+    if roi_tool is not None and (roi_tool.draft is not None or roi_tool.calib_draft is not None):
         roi_tool.cancel_draft()
         window.transport.set_status(tr("ROI clicks cancelled."), "info")
         return True

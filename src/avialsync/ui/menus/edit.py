@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QMenu, QMenuBar
 from avialsync.ui import ethogram_bar, pose_suspects
 from avialsync.ui.controllers import custom_marker_controller, identity_view
 from avialsync.ui.i18n import tr
+from avialsync.ui.physical_pose_export_ui import can_map_physical_pose
 from avialsync.ui.prop_tracking_dialog import open_prop_tracking_dialog
 from avialsync.ui.prop_tracking_export import can_pick_prop_features
 from avialsync.ui.reprojected_pose_export import can_pick_reprojection_markers
@@ -147,7 +148,7 @@ def _edit_geometry(window: MainWindow, edit_menu: QMenu, _reg: Register) -> None
 
 
 def _edit_props(window: MainWindow, edit_menu: QMenu, _reg: Register) -> None:
-    """Add physical prop inspector, ROI, analyzer, and prop feature selection commands."""
+    """Add physical prop inspector and prop feature selection commands."""
     window._act_add_prop = edit_menu.addAction(tr("Add Physical Prop…"))
     window._act_add_prop.setToolTip(tr("Open the physical props inspector"))
     window._act_add_prop.triggered.connect(window.props_app.show)
@@ -166,7 +167,11 @@ def _edit_props(window: MainWindow, edit_menu: QMenu, _reg: Register) -> None:
     _reg(window._act_pick_prop_features, "Edit")
     if window.props_app.panel is not None:
         window.props_app.panel.install_prop_features_action(window._act_pick_prop_features)
+    _edit_rois_and_analyzers(window, edit_menu, _reg)
 
+
+def _edit_rois_and_analyzers(window: MainWindow, edit_menu: QMenu, _reg: Register) -> None:
+    """Add ROI, physical space calibration, physical pose mapping, and analyzer commands."""
     window._act_edit_rois = edit_menu.addAction(tr("Arena ROIs & Masks…"))
     window._act_edit_rois.setToolTip(
         tr("Draw 2D arena boundaries, multi-well grids, operant regions, and exclusion masks")
@@ -178,6 +183,35 @@ def _edit_props(window: MainWindow, edit_menu: QMenu, _reg: Register) -> None:
         tr("Load at least one camera video before editing arena ROIs and masks."),
     )
     _reg(window._act_edit_rois, "Edit")
+
+    window._act_calibrate_roi = edit_menu.addAction(tr("Calibrate Physical Space from ROI…"))
+    window._act_calibrate_roi.setToolTip(
+        tr("Click ROI or arena landmarks to calibrate physical scale, homography, or 3D camera")
+    )
+    window._act_calibrate_roi.triggered.connect(lambda: window.roi_tool.open_calibration_dialog())
+    window._require(
+        window._act_calibrate_roi,
+        lambda: bool(window.video_grid.pane_paths()),
+        tr("Load at least one camera video before calibrating physical space from an ROI."),
+    )
+    _reg(window._act_calibrate_roi, "Edit")
+
+    window._act_map_physical_pose = edit_menu.addAction(tr("Map Tracking to Physical Space…"))
+    window._act_map_physical_pose.setToolTip(
+        tr("Map 2D or 3D tracking into calibrated physical space, body form, plots, and 3D view")
+    )
+    window._act_map_physical_pose.triggered.connect(
+        lambda: window.roi_tool.open_physical_pose_dialog()
+    )
+    window._require(
+        window._act_map_physical_pose,
+        lambda: can_map_physical_pose(window),
+        tr("Load 2D or 3D tracking and apply an ROI physical calibration or Arena prop first."),
+    )
+    _reg(window._act_map_physical_pose, "Edit")
+    if window.props_app.panel is not None:
+        window.props_app.panel.install_roi_calibration_action(window._act_calibrate_roi)
+        window.props_app.panel.install_physical_pose_action(window._act_map_physical_pose)
 
     window._act_run_analyzer = edit_menu.addAction(tr("Run Video Tracker / Analyzer…"))
     window._act_run_analyzer.setToolTip(

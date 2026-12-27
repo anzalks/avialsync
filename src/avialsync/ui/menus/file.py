@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QMenu, QMenuBar
 from avialsync.ui import annotation_grid_export
 from avialsync.ui.feedback.cache_indicator import is_measuring
 from avialsync.ui.i18n import tr
+from avialsync.ui.physical_pose_export_ui import can_export_physical_pose
 from avialsync.ui.prop_tracking_export import can_export_prop_tracking
 from avialsync.ui.reprojected_pose_export import can_export_reprojected_pose
 from avialsync.ui.stimulus_grid_sources import has_annotation_grid_inputs, has_stimulus_inputs
@@ -169,6 +170,7 @@ def _file_changes(window: MainWindow, file_menu: QMenu, _reg: Register) -> None:
             or bool(window.identity_swaps.source_ids())
             or can_export_reprojected_pose(window)
             or can_export_prop_tracking(window)
+            or can_export_physical_pose(window)
         ),
         tr(
             "Flag a frame, correct a tracked point, accept an identity swap, "

@@ -52,6 +52,7 @@ from avialsync.ui.tables import ThemedTable
 __all__ = [
     "ANNOTATIONS",
     "CORRECTED_POSE",
+    "PHYSICAL_MAPPED_POSE",
     "PROP_TRACKING_2D",
     "PROP_TRACKING_3D",
     "REPROJECTED_POSE",
@@ -63,6 +64,7 @@ __all__ = [
 #: What an artifact is. The kind decides which writer runs, never the label.
 ANNOTATIONS = "annotations"
 CORRECTED_POSE = "corrected_pose"
+PHYSICAL_MAPPED_POSE = "physical_mapped_pose"
 PROP_TRACKING_3D = "prop_tracking_3d"
 PROP_TRACKING_2D = "prop_tracking_2d"
 REPROJECTED_POSE = "reprojected_pose"
@@ -101,6 +103,8 @@ class ExportChangesDialog(QDialog):
         | None = None,
         on_pick_prop_features: Callable[[ExportChangesDialog], list[ExportItem] | None]
         | None = None,
+        on_map_physical_pose: Callable[[ExportChangesDialog], list[ExportItem] | None]
+        | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(tr("Export Changes"))
@@ -109,6 +113,7 @@ class ExportChangesDialog(QDialog):
         self._items: list[ExportItem] = []
         self._on_pick_reprojection = on_pick_reprojection
         self._on_pick_prop_features = on_pick_prop_features
+        self._on_map_physical_pose = on_map_physical_pose
 
         layout = QVBoxLayout(self)
 
@@ -179,6 +184,18 @@ class ExportChangesDialog(QDialog):
             )
             prop_btn.clicked.connect(self._handle_pick_prop_features)
             self._pick_props_button = prop_btn
+        self._map_physical_button: QPushButton | None = None
+        if self._on_map_physical_pose is not None:
+            phys_btn = buttons.addButton(
+                tr("Map Tracking to Physical Space…"),
+                QDialogButtonBox.ButtonRole.ActionRole,
+            )
+            phys_btn.setAccessibleName(tr("Map tracking to physical space and body form"))
+            phys_btn.setAccessibleDescription(
+                tr("Configure physical calibration, body-form morphometry, and mapped pose columns")
+            )
+            phys_btn.clicked.connect(self._handle_map_physical_pose)
+            self._map_physical_button = phys_btn
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         self._export_button = export_btn
@@ -195,6 +212,13 @@ class ExportChangesDialog(QDialog):
         if self._on_pick_prop_features is None:
             return
         updated = self._on_pick_prop_features(self)
+        if updated is not None:
+            self.set_items(updated, preserve_edits=True)
+
+    def _handle_map_physical_pose(self) -> None:
+        if self._on_map_physical_pose is None:
+            return
+        updated = self._on_map_physical_pose(self)
         if updated is not None:
             self.set_items(updated, preserve_edits=True)
 

@@ -325,6 +325,11 @@ class WindowMutationTarget:
         with self.replaying():
             self._window.roi_tool.apply_camera_rois(camera_id, rois)
 
+    def set_roi_calibration(self, camera_id: str, calibration: Any) -> None:
+        """Apply an undoable per-camera ROI physical calibration and persist ``_avialroi.toml``."""
+        with self.replaying():
+            self._window.roi_tool.apply_roi_calibration(camera_id, calibration)
+
     def set_ladder_step(
         self,
         name: str,

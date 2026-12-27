@@ -190,6 +190,17 @@ def parse_camera_rois(raw: object) -> dict[str, list[dict[str, Any]]]:
     }
 
 
+def parse_roi_calibrations(raw: object) -> dict[str, dict[str, Any]]:
+    """Deserialise per-camera physical ROI calibration dictionaries from a session payload."""
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        str(camera): dict(cal)
+        for camera, cal in raw.items()
+        if camera and isinstance(cal, dict) and cal
+    }
+
+
 def exact_pair_filename(master: NDArray[np.float64], source: NDArray[np.float64]) -> str:
     """Return a content-addressed ``.npz`` filename for an exact mapping pair."""
     master_c = np.ascontiguousarray(master, dtype=np.float64)

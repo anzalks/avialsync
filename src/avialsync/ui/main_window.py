@@ -226,6 +226,8 @@ class MainWindow(QMainWindow):
     _act_first_session: QAction
     _act_shortcuts: QAction
     _act_edit_rois: QAction
+    _act_calibrate_roi: QAction
+    _act_map_physical_pose: QAction
     _act_run_analyzer: QAction
     _recent_menu: QMenu
     _edit_menu: QMenu

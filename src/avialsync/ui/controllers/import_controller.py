@@ -581,6 +581,7 @@ def update_tracking_pane_visibility(window: MainWindow) -> None:
     """
     has_points = (
         window.tracking_3d_pane.canvas.point_count > 0
+        or window.tracking_3d_pane.canvas.has_physical_form
         or len(window.custom_markers) > 0
         or len(window.wheels) > 0
         or window.wheel_state.placement is not None

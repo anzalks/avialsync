@@ -27,6 +27,7 @@ from avialsync.ui.controllers import corrections_controller, identity_controller
 from avialsync.ui.export_dialog import (
     ANNOTATIONS,
     CORRECTED_POSE,
+    PHYSICAL_MAPPED_POSE,
     PROP_TRACKING_2D,
     PROP_TRACKING_3D,
     REPROJECTED_POSE,
@@ -36,6 +37,12 @@ from avialsync.ui.export_dialog import (
 )
 from avialsync.ui.i18n import tr
 from avialsync.ui.job_manager import on_ui_thread
+from avialsync.ui.physical_pose_export_ui import (
+    can_map_physical_pose,
+    open_physical_pose_dialog_modal,
+    physical_pose_export_items,
+    physical_pose_job_for,
+)
 from avialsync.ui.prop_tracking_dialog import open_prop_tracking_dialog
 from avialsync.ui.prop_tracking_export import (
     can_pick_prop_features,
@@ -101,6 +108,7 @@ def available_exports(window: MainWindow) -> list[ExportItem]:
     manual = bool(items)
     items.extend(reprojected_export_items(window, has_manual_changes=manual))
     items.extend(prop_export_items(window, has_manual_changes=manual))
+    items.extend(physical_pose_export_items(window, has_manual_changes=manual))
     return items
 
 
@@ -184,13 +192,20 @@ def _present_export_dialog(window: MainWindow) -> None:
             return available_exports(window)
         return None
 
+    def _pick_physical(dlg: ExportChangesDialog) -> list[ExportItem] | None:
+        if open_physical_pose_dialog_modal(window, parent=dlg):
+            return available_exports(window)
+        return None
+
     picker = _pick_reprojection if can_pick_reprojection_markers(window) else None
     prop_picker = _pick_props if can_pick_prop_features(window) else None
+    phys_picker = _pick_physical if can_map_physical_pose(window) else None
     dialog = ExportChangesDialog(
         items,
         window,
         on_pick_reprojection=picker,
         on_pick_prop_features=prop_picker,
+        on_map_physical_pose=phys_picker,
     )
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return
@@ -268,6 +283,8 @@ def _job_for(window: MainWindow, item: ExportItem) -> object | None:
         return reprojected_job_for(window, item)
     if item.kind in (PROP_TRACKING_3D, PROP_TRACKING_2D):
         return prop_job_for(window, item)
+    if item.kind == PHYSICAL_MAPPED_POSE:
+        return physical_pose_job_for(window, item)
     return None
 
 

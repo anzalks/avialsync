@@ -223,6 +223,10 @@ class PropsPanel(QWidget):
         root_layout.addWidget(self.calibrate_button)
         self.pick_features_button = ActionButton(self)
         root_layout.addWidget(self.pick_features_button)
+        self.calibrate_roi_button = ActionButton(self)
+        root_layout.addWidget(self.calibrate_roi_button)
+        self.map_physical_pose_button = ActionButton(self)
+        root_layout.addWidget(self.map_physical_pose_button)
         self.empty_note = EmptyNote(
             tr("No props yet. Choose a kind, type a name, and press Add to place one."), self
         )
@@ -1265,6 +1269,22 @@ class PropsPanel(QWidget):
             action.text().replace("&", "").rstrip("…").strip()
         )
         self.pick_features_button.setAccessibleDescription(action.toolTip())
+
+    def install_roi_calibration_action(self, action: QAction) -> None:
+        """Bind the live Calibrate Physical Space from ROI action directly in Props (Rule 15)."""
+        self.calibrate_roi_button.set_action(action)
+        self.calibrate_roi_button.setAccessibleName(
+            action.text().replace("&", "").rstrip("…").strip()
+        )
+        self.calibrate_roi_button.setAccessibleDescription(action.toolTip())
+
+    def install_physical_pose_action(self, action: QAction) -> None:
+        """Bind the live Map Tracking to Physical Space action directly in Props (Rule 15)."""
+        self.map_physical_pose_button.set_action(action)
+        self.map_physical_pose_button.setAccessibleName(
+            action.text().replace("&", "").rstrip("…").strip()
+        )
+        self.map_physical_pose_button.setAccessibleDescription(action.toolTip())
 
     def set_calibration_needed(self, needed: bool) -> None:
         """Show a calibration button when >= 2 cameras are open without calibration."""

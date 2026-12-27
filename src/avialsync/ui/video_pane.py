@@ -1154,6 +1154,10 @@ class VideoPane(VideoTimingMixin, QWidget):
         """Draw visible plugin frame overlays for this camera."""
         self.paint_canvas.set_plugin_overlay_source(source)
 
+    def set_physical_form_source(self, source: Callable[[float], Sequence[object]] | None) -> None:
+        """Draw physical animal body form and ROI calibration preview overlays."""
+        self.paint_canvas.set_physical_form_source(source)
+
     def set_epipolar_source(
         self, source: Callable[[float], list[tuple[str, object]]] | None
     ) -> None:
@@ -1283,6 +1287,7 @@ class VideoPane(VideoTimingMixin, QWidget):
         )
         self.paint_canvas.set_props_visible(visibility.get("tracking.props", True))
         self.paint_canvas.set_rois_visible(visibility.get("tracking.rois", True))
+        self.paint_canvas.set_physical_form_visible(visibility.get("tracking.physical_form", True))
         self.paint_canvas.update()
         self.paint_canvas.set_loupe_visible(visibility.get("camera.loupe", True))
         self.paint_canvas.set_stimulus_blinker_visible(

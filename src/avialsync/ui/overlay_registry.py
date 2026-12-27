@@ -1,20 +1,8 @@
 """Every graphic drawn over video, and the switch that turns it off.
 
-Nothing is composited on a video frame that the user cannot
-turn off.  Before this module the situation had drifted in both directions at
-once.  ``PaintCanvas`` carried ``set_point_labels_visible`` and
-``set_legend_visible`` that no production code ever called — the toggles
-existed, the control surface did not — while the camera name and the timecode
-readout were drawn with no toggle at all.  Adding the next overlay without a
-registry adds the next unreachable method.
-
-So there is one declaration of what exists.  :data:`OVERLAY_LAYERS` is the
-inventory; the **View → Overlays** menu is generated from it, per-camera
-overrides use the same labels in the pane context menu, and the panes and the
-grid exporter draw only what it lists.
-
-A plugin contributing an overlay registers a layer here and gets its checkbox
-automatically — the registry is the extension point, not a fixed list.
+Nothing is composited on a video frame that the user cannot turn off.
+:data:`OVERLAY_LAYERS` is the single inventory; **View → Overlays** and per-camera
+context menus derive from it, and plugins register dynamic layers here.
 """
 
 from __future__ import annotations
@@ -176,6 +164,17 @@ OVERLAY_LAYERS: tuple[OverlayLayer, ...] = (
         per_camera=True,
         description=(
             "User-defined arena boundaries, multi-well grids, operant regions, and exclusion masks."
+        ),
+    ),
+    OverlayLayer(
+        overlay_id="tracking.physical_form",
+        label="Physical animal body form",
+        group="Tracking",
+        default_visible=True,
+        per_camera=True,
+        description=(
+            "Metric animal body-ellipse envelope, articulated skeleton, and arena heading "
+            "projected onto camera views and the 3D tracking scene."
         ),
     ),
     OverlayLayer(

@@ -32,6 +32,7 @@ def apply_overlay_state(window: MainWindow) -> None:
         window.overlay_state.is_visible("tracking.wheel_hidden"),
     )
     canvas.set_props_visible(window.overlay_state.is_visible("tracking.props"))
+    canvas.set_physical_form_visible(window.overlay_state.is_visible("tracking.physical_form"))
     # Action followers must hear undo as well as clicks. The toggled echo is
     # harmless: _on_overlay_toggled ignores visibility already held.
     for overlay_id, action in getattr(window, "_overlay_actions", {}).items():

@@ -142,6 +142,7 @@ KINDS: dict[str, ArtifactKind] = {
         _export("reprojected-pose", "DLC CSV", "companion JSON"),
         _export("prop-tracking-3d", "CSV", "companion JSON"),
         _export("prop-tracking-2d", "DLC CSV", "companion JSON"),
+        _export("physical-mapped-pose", "CSV", "companion JSON"),
         _export("classical-tracking-2d", "DLC CSV", "companion JSON"),
         _export("classical-tracking-3d", "CSV", "companion JSON"),
         _export("optical-events", "CSV", "companion JSON"),

@@ -662,6 +662,31 @@ to plot the prop's kinematic traces directly on the timeline. Exported 3D and 2D
   `rows × cols` multi-well plates (e.g. 24- or 96-well plates), operant regions, and cross-hatched
   exclusion masks on any camera view (`View → Overlays → Arena ROIs and masks`), saved undoably in
   `<video>_avialroi.toml` beside the video and in `.avv` sessions.
+- **Calibrate Physical Space from ROI (`Edit → Calibrate Physical Space from ROI…`, also in `Arena ROIs & Masks` and `Props`):**
+  turn known arena or ROI dimensions (`mm`, `cm`, or `m`) into a metric physical coordinate frame
+  without needing a checkerboard calibration video. Choose **2-Point Scale / Ruler** (2 clicks +
+  measured distance), **4+ Point Planar Floor / ROI Homography** (click 4 or more floor corners—or
+  choose **Seed from Selected ROI / Arena** to pre-fill corners from a saved rectangle, well plate,
+  polygon, or Arena prop—with optional per-bodypart height offsets `part=z` for oblique parallax
+  compensation), **6+ Point 3D Box / Arena Camera Fit** (click 6+ non-coplanar floor and wall-top
+  corners to fit a full camera model, and choose **Apply as Multi-Camera 3D Calibration** when two
+  or more cameras share those physical box axes), or **Align Existing 3D Pose to Arena** (align 3D
+  landmarks onto physical arena `(Origin, +X, +Y)` axes). Fitting previews the projected `+X`/`+Y`
+  axes and floor grid on the video together with RMS residuals in pixels and physical units, and
+  changes nothing until you choose **Apply Physical Calibration** (undoable, saved in
+  `<video>_avialroi.toml` and `.avv` sessions).
+- **Map Tracking to Physical Space & Animal Body Form (`Edit → Map Tracking to Physical Space…`, also in `Props` and `Export Changes`):**
+  map any 2D camera tracking or 3D pose recording—automatically incorporating all **Fix Tracker**
+  point corrections and **Fix Identities** swaps—into physical `(X, Y, Z)` coordinates,
+  perspective-corrected speeds, articulated **Physical Body Form** morphometry (`body_length`,
+  `nose_to_tail_distance`, `elongation_ratio`, `spine_bend_deg`, `body_width`, `body_form_area`, and
+  bilateral `stance_width_*`, auto-inferred for rodent, zebrafish, or fly landmarks), and arena zone
+  occupancy / wall / prop distances. Choose **Plot Physical Form & Kinematics** to plot live
+  decimation-pyramid traces on the timeline, **Show Physical Animal Form in 3D & Video** to view the
+  metric animal skeleton, dashed body-ellipse envelope, and arena heading vector across camera views
+  and the 3D pane (`View → Overlays → Physical animal body form`), or export `<pose>_physical_3d.csv`
+  from **File → Export Changes…** (which re-opens directly in `3D Tracking (EKS)` with exact physical
+  units).
 - **Classical Video Tracker & Analyzers (`Edit → Run Video Tracker / Analyzer…`):** run enabled
   `VideoAnalyzerPlugin` analyzers—including the built-in zero-AI **Classical Particle & Arena Tracker**
   (with presets for walking/tethered-WBA flies, multi-well larval zebrafish, wireless rodents with

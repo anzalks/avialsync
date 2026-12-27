@@ -59,6 +59,7 @@ class GridOverlayMixin:
             Callable[[str, float], tuple[Sequence[object], Sequence[tuple[float, float]], str]]
             | None
         ) = None
+        self._physical_form: Callable[[str, float], Sequence[object]] | None = None
         self._plugin_overlays: Callable[[str, float], Sequence[object]] | None = None
         self._epipolar: Callable[[str, float], list] | None = None
         self._blinker: Callable[[float], list[tuple[int, int, int]]] | None = None
@@ -92,6 +93,8 @@ class GridOverlayMixin:
             pane.set_prop_source(self._props_for(path))
         if self._rois is not None and hasattr(pane, "set_roi_source"):
             pane.set_roi_source(self._rois_for(path))
+        if self._physical_form is not None and hasattr(pane, "set_physical_form_source"):
+            pane.set_physical_form_source(self._physical_form_for(path))
         if self._plugin_overlays is not None and hasattr(pane, "set_plugin_overlay_source"):
             pane.set_plugin_overlay_source(self._plugin_overlays_for(path))
         if self._epipolar is not None and hasattr(pane, "set_epipolar_source"):
@@ -250,6 +253,19 @@ class GridOverlayMixin:
         for path, pane in zip(self._paths, self.panes, strict=False):
             if hasattr(pane, "set_plugin_overlay_source"):
                 pane.set_plugin_overlay_source(self._plugin_overlays_for(path))
+
+    def set_physical_form_source(
+        self, source: Callable[[str, float], Sequence[object]] | None
+    ) -> None:
+        """Give current and future camera panes their physical animal body form overlays."""
+        self._physical_form = source
+        for path, pane in zip(self._paths, self.panes, strict=False):
+            if hasattr(pane, "set_physical_form_source"):
+                pane.set_physical_form_source(self._physical_form_for(path))
+
+    def _physical_form_for(self, path: str) -> Callable[[float], Sequence[object]] | None:
+        source = self._physical_form
+        return None if source is None else lambda t: source(path, t)
 
     def _plugin_overlays_for(self, path: str) -> Callable[[float], Sequence[object]] | None:
         source = self._plugin_overlays

@@ -109,6 +109,8 @@ class MarkerOverlayMixin(PointEditMixin):
             Callable[[float], tuple[Sequence[object], Sequence[tuple[float, float]], str]] | None
         ) = None
         self._rois_visible = default_visible_for("tracking.rois")
+        self._physical_form: Callable[[float], Sequence[object]] | None = None
+        self._physical_form_visible = default_visible_for("tracking.physical_form")
         self._plugin_overlays: Callable[[float], Sequence[object]] | None = None
         self._epipolar: Callable[[float], list[tuple[str, object]]] | None = None
         self._epipolar_visible = default_visible_for("tracking.epipolar")
@@ -164,6 +166,16 @@ class MarkerOverlayMixin(PointEditMixin):
     def set_plugin_overlay_source(self, source: Callable[[float], Sequence[object]] | None) -> None:
         """Supply visible plugin frame overlays for this camera at master time."""
         self._plugin_overlays = source
+        self.update()
+
+    def set_physical_form_source(self, source: Callable[[float], Sequence[object]] | None) -> None:
+        """Supply physical animal body form and ROI calibration preview overlays."""
+        self._physical_form = source
+        self.update()
+
+    def set_physical_form_visible(self, visible: bool) -> None:
+        """Apply the registered physical animal body form overlay switch."""
+        self._physical_form_visible = bool(visible)
         self.update()
 
     def set_custom_markers(self, markers: dict[int, list[tuple[str, float, float]]]) -> None:
