@@ -648,55 +648,68 @@ to plot the prop's kinematic traces directly on the timeline. Exported 3D and 2D
 
 - **Arena / Apparatus (`Props` → `Kind: Arena / Apparatus`):** place standardized behavioral arenas and
   mazes (`open_field_box`, `circular_arena`, `y_maze`, `t_maze`, `plus_maze`, `radial_arm`, `barnes`,
-  `water_maze`, `beam`, `rotarod`, `zone_object`, `pendulum`) from either calibrated multi-camera 3D
-  clicks or single-camera metric `PlaneView` clicks and physical dimensions. Clicked anchors draw solid
-  while derived behavioral zones (center/border/corners, hub/arms, Barnes holes, water-maze platform,
+  `water_maze`, `beam`, `rotarod`, `zone_object`, `pendulum`) from calibrated multi-camera 3D clicks
+  or single-camera metric `PlaneView` clicks and physical dimensions. Clicked anchors draw solid while
+  derived behavioral zones (center/border/corners, hub/arms, Barnes holes, water-maze platform,
   foot-fault plane) draw dashed across 2D cameras and the 3D view (`View → Overlays → Physical props`).
+
+  ![Placing an Open Field Arena / Apparatus in Props with solid anchors and dashed behavioral zones across 2D cameras and the 3D view](../_static/screenshots/feature_props_arena.png)
+
 - **Optical & Interaction Tools (`Props`):** extract encoder-free wheel spoke rotation, rectified belt
-  speed/lap visual frames, or FicTrac-style speckled-ball 3-DOF rotation directly from video on a
-  background task—always presented as an explicit proposal for you to review and apply—or detect
-  visual operant LEDs, beam breaks, levers/doors, and lickspout bouts into trigger-ready synthetic TTL
-  CSVs, and compute animal-to-prop distance, egocentric bearing, head-gaze, zone-occupancy, and
-  ladder/beam foot-slip traces from loaded pose tracks.
+  speed and lap visual frames, or FicTrac-style speckled-ball 3-DOF rotation directly from video on a
+  background task. Each run produces an explicit proposal for you to review and apply. The same tools
+  detect visual operant LEDs, beam breaks, levers/doors, and lickspout bouts into trigger-ready
+  synthetic TTL CSVs, and compute animal-to-prop distance, egocentric bearing, head-gaze,
+  zone-occupancy, and ladder/beam foot-slip traces from loaded pose tracks.
 - **Arena ROIs & Masks (`Edit → Arena ROIs & Masks…`):** click 2D rectangles, circles, polygons,
-  `rows × cols` multi-well plates (e.g. 24- or 96-well plates), operant regions, and cross-hatched
+  `rows × cols` multi-well plates (such as 24- or 96-well plates), operant regions, and cross-hatched
   exclusion masks on any camera view (`View → Overlays → Arena ROIs and masks`), saved undoably in
   `<video>_avialroi.toml` beside the video and in `.avv` sessions.
+
+  ![Arena ROIs & Masks configuring an arena boundary, an operant region, and an exclusion mask](../_static/screenshots/feature_roi_dialog.png)
+
 - **Calibrate Physical Space from ROI (`Edit → Calibrate Physical Space from ROI…`, also in `Arena ROIs & Masks` and `Props`):**
   turn known arena or ROI dimensions (`mm`, `cm`, or `m`) into a metric physical coordinate frame
-  without needing a checkerboard calibration video. Choose **2-Point Scale / Ruler** (2 clicks +
-  measured distance), **4+ Point Planar Floor / ROI Homography** (click 4 or more floor corners—or
-  choose **Seed from Selected ROI / Arena** to pre-fill corners from a saved rectangle, well plate,
-  polygon, or Arena prop—with optional per-bodypart height offsets `part=z` for oblique parallax
+  without a checkerboard calibration video. Choose **2-Point Scale / Ruler** (2 clicks + measured
+  distance), **4+ Point Planar Floor / ROI Homography** (click 4 or more floor corners, or choose
+  **Seed from Selected ROI / Arena** to pre-fill corners from a saved rectangle, well plate, polygon,
+  or Arena prop, with optional per-bodypart height offsets `part=z` for oblique parallax
   compensation), **6+ Point 3D Box / Arena Camera Fit** (click 6+ non-coplanar floor and wall-top
-  corners to fit a full camera model, and choose **Apply as Multi-Camera 3D Calibration** when two
-  or more cameras share those physical box axes), or **Align Existing 3D Pose to Arena** (align 3D
-  landmarks onto physical arena `(Origin, +X, +Y)` axes). Fitting previews the projected `+X`/`+Y`
-  axes and floor grid on the video together with RMS residuals in pixels and physical units, and
-  changes nothing until you choose **Apply Physical Calibration** (undoable, saved in
-  `<video>_avialroi.toml` and `.avv` sessions).
+  corners to fit a camera model, and choose **Apply as Multi-Camera 3D Calibration** when two or more
+  cameras share those physical box axes), or **Align Existing 3D Pose to Arena** (align 3D landmarks
+  onto physical arena `(Origin, +X, +Y)` axes). Fitting previews the projected `+X`/`+Y` axes and
+  floor grid on the video together with RMS residuals in pixels and physical units, and changes
+  nothing until you choose **Apply Physical Calibration** (undoable, saved in `<video>_avialroi.toml`
+  and `.avv` sessions).
+
+  ![Calibrate Physical Space from ROI showing planar floor correspondences and RMS fit residuals](../_static/screenshots/feature_roi_calibration_dialog.png)
+
 - **Map Tracking to Physical Space & Animal Body Form (`Edit → Map Tracking to Physical Space…`, also in `Props` and `Export Changes`):**
-  map any 2D camera tracking or 3D pose recording—automatically incorporating all **Fix Tracker**
-  point corrections and **Fix Identities** swaps—into physical `(X, Y, Z)` coordinates,
-  perspective-corrected speeds, articulated **Physical Body Form** morphometry (`body_length`,
-  `nose_to_tail_distance`, `elongation_ratio`, `spine_bend_deg`, `body_width`, `body_form_area`, and
-  bilateral `stance_width_*`, auto-inferred for rodent, zebrafish, or fly landmarks), and arena zone
-  occupancy / wall / prop distances. Choose **Plot Physical Form & Kinematics** to plot live
+  map any 2D camera tracking or 3D pose recording, incorporating all **Fix Tracker** point corrections
+  and **Fix Identities** swaps, into physical `(X, Y, Z)` coordinates, perspective-corrected speeds,
+  articulated **Physical Body Form** morphometry (`body_length`, `nose_to_tail_distance`,
+  `elongation_ratio`, `spine_bend_deg`, `body_width`, `body_form_area`, and bilateral
+  `stance_width_*`, auto-inferred for rodent, zebrafish, or fly landmarks), and arena zone occupancy,
+  wall distance, and prop distances. Choose **Plot Physical Form & Kinematics** to plot live
   decimation-pyramid traces on the timeline, **Show Physical Animal Form in 3D & Video** to view the
   metric animal skeleton, dashed body-ellipse envelope, and arena heading vector across camera views
   and the 3D pane (`View → Overlays → Physical animal body form`), or export `<pose>_physical_3d.csv`
-  from **File → Export Changes…** (which re-opens directly in `3D Tracking (EKS)` with exact physical
-  units).
+  from **File → Export Changes…** (which re-opens in `3D Tracking (EKS)` with exact physical units).
+
+  ![Map Tracking to Physical Space configuring body-form morphometry, live pyramid plots, and 3D/2D form overlays](../_static/screenshots/feature_physical_pose_dialog.png)
+
 - **Classical Video Tracker & Analyzers (`Edit → Run Video Tracker / Analyzer…`):** run enabled
-  `VideoAnalyzerPlugin` analyzers—including the zero-AI **Classical Particle & Arena Tracker**, which
-  ships built-in out of the box with `pip install avialsync` and standalone `.exe` / `.dmg` /
-  `.AppImage` desktop installers (no separate plugin download required), alongside any custom lab
-  analyzer packages or `~/.avialsync/plugins/` drop-ins enabled in **File → Plugins**—across the full
-  recording or active A–B loop. Built-in presets cover walking/tethered-WBA flies, multi-well larval
-  zebrafish, wireless rodents with noise-calibrated freezing, and wired electrophysiology/miniscope
-  rodents with 4-stage cable erasure and dual-LED headstage tracking. Generated 2D/3D pose and
-  kinematic CSVs import automatically so you can inspect overlays (`View → Overlays`) and refine any
-  frame immediately with **Fix Tracker**, **Fix Identities…**, and **Previous / Next Suspect Frame**.
+  `VideoAnalyzerPlugin` analyzers across the full recording or active A–B loop. AvialSync includes the
+  zero-AI **Classical Particle & Arena Tracker** in `pip install avialsync` and standalone `.exe`,
+  `.dmg`, and `.AppImage` installers (no separate plugin download required), alongside custom lab
+  analyzer packages or `~/.avialsync/plugins/` drop-ins enabled in **File → Plugins**. Built-in
+  presets cover walking/tethered-WBA flies, multi-well larval zebrafish, wireless rodents with
+  noise-calibrated freezing, and wired electrophysiology/miniscope rodents with 4-stage cable erasure
+  and dual-LED headstage tracking. Generated 2D/3D pose and kinematic CSVs import automatically so you
+  can inspect overlays (`View → Overlays`) and refine any frame with **Fix Tracker**, **Fix
+  Identities…**, and **Previous / Next Suspect Frame**.
+
+  ![Run Video Tracker / Analyzer showing the built-in Classical Particle & Arena Tracker and presets](../_static/screenshots/feature_video_analyzer_dialog.png)
 
 ![Pick Prop Tracking Features selecting wheel landmarks, 3D/2D CSV targets, and derived kinematic channels](../_static/screenshots/feature_prop_tracking_dialog.png)
 

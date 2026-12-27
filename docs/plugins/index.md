@@ -17,16 +17,20 @@ These pages are a tutorial track. Read them in order the first time:
 
 The [plugin reference](../plugin-guide.md) has the full contract.
 
-## Two kinds of plugin
+## Three kinds of plugin
 
 | Kind | Subclass | Answers |
 |---|---|---|
 | Loader | `TimeSeriesSource`, `VideoSource`, `ImagingSource` | How do I read this one file? |
 | Session scanner | `SessionSource` | What does this folder contain, and when does each file's clock start? |
+| Video analyzer | `VideoAnalyzerPlugin` | How do I track features or extract events across video frames? |
 
 A loader is enough for a new file format. A session scanner is what a rig needs: it says which
 files belong together, which loader reads each, and the one fact the application cannot work out
-for itself, the UTC instant each file's `t = 0` is.
+for itself, the UTC instant each file's `t = 0` is. A video analyzer (`avialsync.analyzers`) runs
+off-thread across open cameras, reads native-depth frames and `<video>_avialroi.toml` ROIs, and
+returns standard 2D/3D/event CSVs, registered overlays, or reviewable prop motion proposals; see
+[Video analyzer plugins](../plugin-guide.md#video-analyzer-plugins).
 
 ## The one question about time
 

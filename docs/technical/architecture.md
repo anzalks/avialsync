@@ -34,10 +34,11 @@ them.
 
 | Part | Responsibility |
 | --- | --- |
-| `core/` | Headless timeline, cache, session, synchronization, command bus, settings schema, and plugin contracts. It does not import the Qt interface. |
-| `loaders/` | Built-in readers for CSV, tracking, standard video, two-photon HDF5/TIFF stacks, NWB (HDF5, Zarr, DANDI), Vicon C3D, Open Ephys / Neo, and AOL sessions. Third-party readers use the same plugin contracts. |
-| `engine/` | Background imports, cache construction, playback coordination, exports, and synchronization workers. |
-| `ui/` | The desktop window, multi-monitor detached views, video panes, decimated stacked/grouped/overlaid/heatmap plots, imaging viewer, sidebar, transport and ethogram controls, dialogs, and the registries that keep actions, overlays, and feedback single-authored. |
+| `core/` | Headless timeline, cache, session, synchronization, ROIs, ROI physical calibration, physical props/arenas and animal body-form models, command bus, settings schema, and plugin contracts. It does not import the Qt interface. |
+| `loaders/` | Built-in readers for CSV, tracking, standard video, two-photon HDF5/TIFF stacks, NWB (HDF5, Zarr, DANDI), Vicon C3D, Open Ephys / Neo, and AOL sessions. Third-party readers use the same `avialsync.loaders` and `avialsync.sessions` contracts. |
+| `analyzers/` | Built-in headless video analyzers (`analyzers/particle_tracker/`: zero-AI `Classical Particle & Arena Tracker` and wired-animal de-cabling). Third-party video analyzers use the same `VideoAnalyzerPlugin` contract (`avialsync.analyzers`). |
+| `engine/` | Background imports, cache construction, sequential native-depth frame streaming, playback coordination, video analyzer and optical-prop execution, exports, and synchronization workers. |
+| `ui/` | The desktop window, multi-monitor detached views, video panes, decimated stacked/grouped/overlaid/heatmap plots, imaging viewer, sidebar, Props/ROI/calibration/analyzer dialogs, transport and ethogram controls, and the registries that keep actions, overlays, and feedback single-authored. |
 
 The main window is a composition rather than one large class. `ui/main_window.py` builds the
 window in ordered construction phases and keeps the Qt receivers, so every signal is still
@@ -127,10 +128,11 @@ rather than a filter applied afterwards, and the lookup table never runs on the 
 
 ## Session and extension boundaries
 
-A `.avv` session stores source references, mappings, annotations, and accepted synchronization
-provenance. It does not embed, modify, or replace the original recordings. Acquisition and scientific
-analysis live outside the core viewer. Labs extend formats, event meaning, and optional analysis with
-plugins.
+A `.avv` session stores source references, mappings, camera ROIs and physical-space calibrations,
+annotations, and accepted synchronization provenance. It does not embed, modify, or replace the
+original recordings. Acquisition and scientific analysis live outside the core viewer. Labs extend
+formats, event meaning, and video tracking or optional analysis with plugins (`avialsync.loaders`,
+`avialsync.sessions`, and `avialsync.analyzers`).
 
 Contributors will find the detailed design record — the full architecture, its performance
 requirements, and the reasoning behind settled decisions — in the

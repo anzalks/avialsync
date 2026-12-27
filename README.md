@@ -68,12 +68,19 @@ pane draws. Nothing in AvialSync knows this lab's format.*
   `*_reprojected.csv` export preserving existing headers, `scorer`, and unselected columns.
 - Repair of a tracker that swapped two animals or left/right body parts, by accepting the crossings
   it proposes; the original pose file is never modified.
-- Physical apparatus — wheels, ladders, treadmill belts and balls in one Props inspector. Ladders
-  are clicked rung by rung or extrapolated from two rungs, with rails or a centre beam; belts are
-  placed from four clicks in calibrated cameras or a single side view and sized by your
-  measurements; motion comes from encoder, displacement or orientation channels, or from camera
-  clicks. Clicks stay saved when a dimension is corrected; accepted props also plot live derived
+- Physical apparatus in one Props inspector: wheels, ladders, treadmill belts, balls, and 12
+  standardized `Arena / Apparatus` shapes (open field, mazes, Barnes, water maze, balance beam,
+  rotarod). Ladders are clicked rung by rung or extrapolated from two rungs, with rails or a centre
+  beam; belts and arenas are placed in calibrated 3D cameras or a single metric plane view and sized
+  by your measurements; motion comes from encoder, displacement, or orientation channels, from
+  camera clicks, or from background optical spoke/belt/speckled-ball proposals and visual operant
+  TTL detectors. Clicks stay saved when a dimension is corrected; accepted props plot live derived
   kinematics and export frame-matched 3D (`*_prop_3d.csv`) and 2D (`*_prop_2d.csv`) tracking CSVs.
+- Click-based ROI physical space calibration (`mm`, `cm`, `m`) without a checkerboard, mapping 2D or
+  3D tracking into perspective-corrected coordinates, articulated animal body-form morphometry, 2D/3D
+  form overlays, and `*_physical_3d.csv` exports, paired with the built-in zero-AI **Classical
+  Particle & Arena Tracker** (supporting `<video>_avialroi.toml` arena/multi-well/exclusion ROIs and
+  4-stage wired-animal cable erasure).
 - Imported data cached in one per-user folder, never beside your recordings, and cleared from
   **File → Cache**.
 - Undo on every edit you make, a recovery snapshot written on quit, and no modal dialog standing
@@ -145,10 +152,12 @@ four-command gate every change must pass, and the architecture rules that exist 
 them caused real bugs. Participation is governed by our
 [Code of Conduct](CODE_OF_CONDUCT.md).
 
-Good places to start are format and session plugins (`TimeSeriesSource`, `VideoSource`,
-`ImagingSource`, and `SessionSource` — see the [plugin tutorial](https://avialsync.readthedocs.io/en/latest/plugins/index.html),
-[plugin reference](https://avialsync.readthedocs.io/en/latest/plugin-guide.html), and `avialsync plugin-check`), platform
-verification on real desktop displays and hardware, and the [open issues](https://github.com/anzalks/avialsync/issues).
+Good places to start are format, session, and video-analyzer plugins (`TimeSeriesSource`,
+`VideoSource`, `ImagingSource`, `SessionSource`, and `VideoAnalyzerPlugin` — see the
+[plugin tutorial](https://avialsync.readthedocs.io/en/latest/plugins/index.html),
+[plugin reference](https://avialsync.readthedocs.io/en/latest/plugin-guide.html), and
+`avialsync plugin-check`), platform verification on real desktop displays and hardware, and the
+[open issues](https://github.com/anzalks/avialsync/issues).
 
 ## Licence
 
@@ -159,8 +168,9 @@ including letting others use it over a network — you publish your changes unde
 
 Running it in your lab, modifying it for your own use, publishing results, and writing plugins for
 your own rig all sit inside this and cost nothing. A plugin that uses only the documented
-`TimeSeriesSource`, `VideoSource`, `ImagingSource`, and `SessionSource` interfaces is your own work
-and you choose its licence, so a loader for a proprietary instrument format need not be published.
+`TimeSeriesSource`, `VideoSource`, `ImagingSource`, `SessionSource`, and `VideoAnalyzerPlugin`
+interfaces is your own work and you choose its licence, so a loader for a proprietary instrument
+format need not be published.
 
 There is no dual licence and no contributor agreement — contributions are accepted under the same
 AGPL, and opening a pull request is the whole process.

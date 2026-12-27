@@ -5,7 +5,7 @@
 ```
 avialsync/                          # repo root = GitHub repo `avialsync`
 ├── pyproject.toml                    # hatchling; deps `av` (PyAV) + bundled ffmpeg; extras: [dev], [docs];
-│                                     #   entry point `avialsync`; groups `avialsync.loaders` & `avialsync.sessions`
+│                                     #   entry point `avialsync`; groups `avialsync.loaders`, `avialsync.sessions` & `avialsync.analyzers`
 ├── README.md                         # user-facing: what/GIFs/install (`pip` first, standalone installers second)
 ├── LICENSE                           # AGPL-3.0-or-later (D-069, D-076; supersedes D-003)
 ├── CITATION.cff                      # release citation metadata (bundled into wheel/installers for Help → Cite)
@@ -41,7 +41,7 @@ avialsync/                          # repo root = GitHub repo `avialsync`
 │   │   ├── settings_schema.py        # single settings registry for Preferences & defaults (D-092)
 │   │   ├── session.py / session_io.py # Session model + .avv JSON + `<session>_avv_sync/` sidecars (schema v15: plot mode, pins, reprojection, props, blinkers)
 │   │   ├── session_time.py / trials.py # declared session zero, multi-part placement, gap/TimeWarp math
-│   │   ├── source.py                 # Plugin API v2 ABCs (`TimeSeriesSource`, `VideoSource`, `ImagingSource`, `SessionSource`)
+│   │   ├── source.py / analyzer_api.py # Plugin API v2 ABCs (`TimeSeriesSource`, `VideoSource`, `ImagingSource`, `SessionSource`, `VideoAnalyzerPlugin`)
 │   │   ├── pyramid.py                # NaN/gap-aware min-max pyramid build + query (D-009)
 │   │   ├── channel_store.py / columns.py # percent-encoded channel stems, in-place arrays, RegularTimes (D-216)
 │   │   ├── cache.py / cache_store.py / cache_leases.py / cache_process_lock.py # per-user cache & cross-process leases (D-160, D-230)
@@ -53,8 +53,10 @@ avialsync/                          # repo root = GitHub repo `avialsync`
 │   │   ├── pose.py / pose_header.py / calibration.py / skeleton.py # 2D/3D pose schema, camera projection, bone inference
 │   │   ├── point_edits.py / identity_*.py / edit_program.py / edit_cache.py # hand edits, identity swaps, derived cache
 │   │   ├── pose_export.py / dlc_export.py / reprojection_selection.py / reprojected_pose_export.py # corrected, retraining & `*_reprojected.csv` exports (D-255)
-│   │   ├── wheel*.py / physical_props.py / belt_rollers.py / prop_file.py / prop_context.py # wheel, ladder, belt & ball models + v3 `_prop.toml` (D-245)
-│   │   ├── prop_tracking_selection.py / prop_tracking_eval.py / prop_tracking_kinematics.py / prop_tracking_export.py # 3D/2D prop CSV & derived kinematics (D-256)
+│   │   ├── wheel*.py / physical_props.py / arena_props.py / belt_rollers.py / prop_file.py / prop_context.py # wheel, ladder, belt, ball & arena models + v3 `_prop.toml` (D-245, D-264)
+│   │   ├── optical_prop_kinematics.py / visual_operant_detectors.py / prop_animal_interactions.py # encoder-free optical kinematics, operant TTLs & animal-prop distances (D-264)
+│   │   ├── rois.py / roi_calibration.py / physical_animal_form.py / physical_pose_export.py / classical_csv_writer.py # `<video>_avialroi.toml` ROIs & click calibration, physical body form & `*_physical_3d.csv` export (D-263, D-266)
+│   │   ├── prop_tracking_selection.py / prop_tracking_eval.py / prop_tracking_kinematics.py / prop_tracking_export.py # 3D/2D prop CSV & derived kinematics (D-256, D-262)
 │   │   ├── channel_reader.py         # MappedChannelReader (master-clock view) + ChannelKey identity (D-045)
 │   │   └── errors.py                 # typed exceptions (NonMonotonicTimeError, ...)
 │   ├── loaders/                      # built-in plugins (use ONLY the public core API)
@@ -69,8 +71,10 @@ avialsync/                          # repo root = GitHub repo `avialsync`
 │   │   ├── aol_*.py                  # AOL camera/pose/encoder/extraction + 2P ribbon-scan trial pairing
 │   │   ├── joined_parts.py           # multi-trial JoinedVideoSource & JoinedTimeSeriesSource
 │   │   └── trigger_csv.py            # standalone TTL/strobe/trigger evidence reader
+│   ├── analyzers/                    # built-in headless VideoAnalyzerPlugin implementations (no Qt, no OpenCV)
+│   │   └── particle_tracker/         # zero-AI `ClassicalParticleTrackerPlugin`: backgrounds, state-space/IMM/SMC, 3D & 4-stage de-cabling (D-265)
 │   ├── engine/                       # playback machinery (imports core + av, no widgets)
-│   │   ├── pyav_reader.py            # headless exact-frame reader: pts table, seek, LRU cache (D-075)
+│   │   ├── pyav_reader.py            # headless exact-frame reader: pts table, seek, LRU cache, `iter_frames` streaming (D-075, D-263)
 │   │   ├── imaging_reader.py         # off-thread ImagingSource plane reader + LRU cache + levels/averaging
 │   │   ├── display_pipeline.py       # off-thread high-bit-depth LUT windowing before 8-bit conversion (D-093)
 │   │   ├── player.py                 # clock→pane fanout; owns the clock, so no drift correction (D-075)
@@ -81,7 +85,8 @@ avialsync/                          # repo root = GitHub repo `avialsync`
 │   │   ├── snapshot.py               # composed multi-camera + 3D + imaging + full-stack snapshot figure
 │   │   ├── export.py                 # data slice (CSV/Parquet), video clip trim, region stats
 │   │   ├── stimulus_grid_export.py / blinker_render.py # event/annotation multi-camera MP4 grid encoder & worker-safe blinker circles (D-257)
-│   │   ├── changes_export_worker.py / reprojected_pose_job.py / prop_tracking_job.py # Export Changes jobs (annotations, pose, retraining, reprojection, props)
+│   │   ├── changes_export_worker.py / reprojected_pose_job.py / prop_tracking_job.py / physical_pose_job.py # Export Changes jobs (annotations, pose, retraining, reprojection, props, physical mapped pose)
+│   │   ├── analyzer_worker.py / optical_prop_worker.py # off-thread VideoAnalyzerPlugin & optical-prop/operant execution (D-263, D-264)
 │   │   ├── prop_file_worker.py / identity_worker.py / artifact_write_worker.py # sidecar & edited-cache background workers
 │   │   ├── proxy.py                  # in-process PyAV short-GOP proxies + prepare() conversion flow (D-075)
 │   │   ├── sync_worker.py            # chunked event extraction and deterministic fitting (D-026)
@@ -132,8 +137,10 @@ avialsync/                          # repo root = GitHub repo `avialsync`
 │   │   ├── pose_overlay_extras.py    # 2D/reprojected skeletons, trails, low-confidence rings, 3x loupe & epipolar guides (D-251, D-255, D-260)
 │   │   ├── pose_suspects.py          # off-thread low-confidence / jump-spike suspect frame scanner (D-251)
 │   │   ├── reprojection_markers_dialog.py / reprojected_pose_export.py # per-camera reprojection marker picker & CSV export UI (D-255)
-│   │   ├── props_app.py / props_panel.py / wheel_tab.py # Props inspector (wheel, ladder, belt, ball; D-162–D-166)
-│   │   ├── prop_tracking_dialog.py / prop_tracking_export.py / prop_tracking_channels.py # prop 3D/2D tracking picker, export & derived channels (D-256)
+│   │   ├── props_app.py / props_panel.py / wheel_tab.py / arena_prop_controls.py / optical_prop_controls.py # Props inspector (wheel, ladder, belt, ball, arena & optical tools; D-162–D-166, D-264)
+│   │   ├── roi_tool.py / roi_dialog.py / roi_calibration_dialog.py / physical_pose_dialog.py # `<video>_avialroi.toml` ROIs, click physical calibration & mapped animal body form (D-263, D-266)
+│   │   ├── analyzer_host.py / analyzer_dialog.py / plugin_overlay_painter.py # `Edit → Run Video Tracker / Analyzer…` & dynamic plugin overlays (D-263)
+│   │   ├── prop_tracking_dialog.py / prop_tracking_export.py / prop_tracking_channels.py # prop 3D/2D tracking picker, export & derived channels (D-256, D-262)
 │   │   ├── camera_timing_dialog.py / camera_timing_apply.py # Align → Align Camera Frame Timings… dialog & undoable timing switcher (D-258)
 │   │   ├── stimulus_blinker.py / annotation_grid_export.py # camera.stimulus_blinker channel pickers & Export Annotation Grid… (D-257)
 │   │   ├── demo_splash.py / demo_splash_canvas.py / demo_splash_layout.py # non-modal Demo Mode annotated workspace guide popup (D-259)
@@ -211,7 +218,7 @@ avialsync/                          # repo root = GitHub repo `avialsync`
 │
 ├── examples/
 │   ├── data/                         # user-provided sample footage and sensor/tracking data for manual testing
-│   ├── plugins/                      # installable `avialsync-plugin-example` entry-point package template
+│   ├── plugins/                      # installable `avialsync-plugin-example` & `avialsync-plugin-particle-tracker` package templates
 │   └── plugin_tutorials/             # single-file `~/.avialsync/plugins/` drop-in plugin example
 │
 ├── docs/                             # Sphinx + MyST + Furo site → Read the Docs (`.readthedocs.yaml`)
@@ -593,6 +600,17 @@ class ImagingSource(ABC):
         """Read one 2D plane on the imaging reader thread without materializing the stack."""
 
     def close(self) -> None: ...
+
+
+class VideoAnalyzerPlugin(ABC):
+    """Headless off-thread video tracker / analyzer (`avialsync.analyzers`, D-263)."""
+
+    @classmethod
+    def display_name(cls) -> str: ...
+    @classmethod
+    def overlay_layers(cls) -> tuple[OverlayLayerSpec, ...]: ...
+    def analyze(self, context: AnalyzerContext, progress, is_cancelled) -> AnalyzerResult:
+        """Stream frames via `PyAVReader.iter_frames`, emit CSV artifacts / overlays / Rule 8 prop proposals."""
 ```
 
 **No-footage / no-data state (uniform rule):** every pane must render a defined state when
@@ -624,7 +642,7 @@ Format-specific parsing is deliberately a plugin responsibility.
 
 Stores: source lists (`videos`, `imaging`, `sensors`, `triggers`), per-source mappings (`offset`,
 `drift_ms_per_hour`), `session_start_time`, `plot_view_mode`, `pinned_channels`, per-camera
-`reprojection_markers`, and `prop_tracking` feature/output selections (v15), channel visibility
+`reprojection_markers`, `rois` and `roi_calibrations` (D-263, D-266), and `prop_tracking` feature/output selections (v15), channel visibility
 overrides and persisted 2D/3D view transforms (v14–v15), per-tracker
 `Show overlay` / `Show plot` (v11) and `show_original_tracker` (v12), overlay overrides and display
 levels (v7), imaging import/display choices (v13), point-edit and identity-swap verification counts

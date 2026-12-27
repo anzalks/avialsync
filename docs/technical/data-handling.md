@@ -73,9 +73,9 @@ files that still exist?*
 |---|---|---|---|
 | Recording | — | your data folder, never written | videos, ephys, tracking CSVs, `.c3d`, a rig's own timestamp or metadata files |
 | Cache | yes | the cache folder | imported pyramids, a video's frame-timestamp table, the edited tracker built from corrections and swaps |
-| Sidecar | no — it is your work | beside the data it describes | `pose_csv_avialfix.csv` corrections and `pose_csv_avialswap.csv` identity swaps for a `pose.csv`, `<Camera>_eks_custom_markers.csv`, `pose-3d/<name>_prop.toml` physical props, `pose-3d/calibration_ref.txt` |
+| Sidecar | no — it is your work | beside the data it describes | `pose_csv_avialfix.csv` corrections and `pose_csv_avialswap.csv` identity swaps for a `pose.csv`, `<video>_avialroi.toml` arena ROIs, exclusion masks, and `[calibration]` physical space records, `<Camera>_eks_custom_markers.csv`, `pose-3d/<name>_prop.toml` physical props, `pose-3d/calibration_ref.txt` |
 | Session | no | where you saved it | `<name>.avv`, plus `<name>_avv_sync/` for large accepted sync mappings |
-| Export | yes, but you asked for the file | where you saved it | corrected pose CSV, DeepLabCut export, annotations, video clips, proxies |
+| Export | yes, but you asked for the file | where you saved it | corrected pose CSV, DeepLabCut export, `*_reprojected.csv`, `*_prop_3d.csv` / `*_prop_2d.csv` prop trajectories, `*_physical_3d.csv` physical mapped pose and body form, annotations, video clips, proxies |
 
 A sidecar takes the source's full file name with every dot made an underscore, then its own tag, so
 its only extension is its real one: `FaceCam_eks.csv` becomes `FaceCam_eks_csv_avialfix.csv`. The
@@ -157,12 +157,13 @@ and presentation preferences remain local to each user — named workspace layou
 layout belongs to the person and their screen rather than to the recording. When a source has moved,
 the session can ask the user to relink it instead of guessing a replacement.
 
-Authored pose edits and apparatus records live *outside* the session as sidecars beside the
-recording — `_avialfix.csv` point corrections, `_avialswap.csv` identity swaps,
-`*_custom_markers.csv` 3D markers, and `pose-3d/<name>_prop.toml` physical props — so they travel
-with the data rather than with one `.avv` file. For point corrections and identity swaps, the
-session records how many edits each source had; if that count and the sidecar disagree, or the
-sidecar has gone, the discrepancy is reported rather than absorbed.
+Authored pose edits, camera ROIs, and apparatus records live *outside* the session as sidecars beside
+the recording: `_avialfix.csv` point corrections, `_avialswap.csv` identity swaps,
+`<video>_avialroi.toml` arena ROIs, exclusion masks, and `[calibration]` physical space records,
+`*_custom_markers.csv` 3D markers, and `pose-3d/<name>_prop.toml` physical props. Keeping them beside
+the source files lets them travel with the data rather than with one `.avv` file. For point
+corrections and identity swaps, the session records how many edits each source had; if that count and
+the sidecar disagree, or the sidecar has gone, the discrepancy is reported rather than absorbed.
 
 Exact per-frame mappings can contain millions of timestamp pairs. Large accepted mappings live
 in compact, checksum-validated compressed files in `<session>_avv_sync/` beside the `.avv`, while

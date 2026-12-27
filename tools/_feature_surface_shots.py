@@ -14,6 +14,7 @@ import math
 from pathlib import Path
 
 import numpy as np
+from _feature_tracking_shots import capture_0118_tracking_surfaces
 from PySide6.QtCore import QEvent, QPointF, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QApplication
@@ -402,3 +403,5 @@ def capture_extended_feature_surfaces(
     _capture_blinker_and_annotation_grid(window, app, out_dir, session)
     _capture_loupe_epipolar_and_reprojection(window, app, out_dir)
     _capture_picker_and_export_dialogs(window, app, out_dir)
+    capture_0118_tracking_surfaces(window, app, out_dir, models, paths)
+    capture_0118_tracking_surfaces(window, app, out_dir, models, paths)

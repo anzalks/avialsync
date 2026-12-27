@@ -54,6 +54,7 @@ class VideoAnalyzerDialog(QDialog):
         self._build_camera_section(root)
         self._build_settings_area(root)
         self._build_footer(root)
+        self.resize(640, 650)
         self.refresh()
 
     def _build_top_form(self, root: QVBoxLayout) -> None:
@@ -91,7 +92,7 @@ class VideoAnalyzerDialog(QDialog):
     def _build_settings_area(self, root: QVBoxLayout) -> None:
         self._settings_scroll = QScrollArea(self)
         self._settings_scroll.setWidgetResizable(True)
-        self._settings_scroll.setMinimumHeight(160)
+        self._settings_scroll.setMinimumHeight(260)
         self._settings_scroll.setAccessibleName(tr("Analyzer plugin settings"))
         self._settings_page = QWidget(self._settings_scroll)
         self._settings_form = QFormLayout(self._settings_page)

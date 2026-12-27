@@ -344,8 +344,8 @@ my_tracker = "my_plugin:MyTrackerPlugin"
 
 AvialSync registers its built-in **Classical Particle & Arena Tracker** through the same contract
 (`particle_tracker = "avialsync.analyzers.particle_tracker:ClassicalParticleTrackerPlugin"`, paired
-with `_BUILTIN_ANALYZERS` in `core/registry.py` so it ships out of the box in `pip install avialsync`
-wheels and standalone desktop installers).
+with `_BUILTIN_ANALYZERS` in `core/registry.py` so it ships in `pip install avialsync` wheels and
+standalone desktop installers).
 
 ```python
 from avialsync.core.analyzer_api import (

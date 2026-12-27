@@ -169,7 +169,7 @@ class PhysicalPoseDialog(QDialog):
 
     def _build_output_toggles(self, root: QVBoxLayout) -> None:
         self.speeds_check = QCheckBox(
-            tr("Include perspective-corrected speeds & acceleration"), self
+            tr("Include perspective-corrected speeds && acceleration"), self
         )
         self.form_check = QCheckBox(
             tr(
@@ -179,7 +179,7 @@ class PhysicalPoseDialog(QDialog):
             self,
         )
         self.zones_check = QCheckBox(
-            tr("Include arena zone occupancy, wall distance & prop distances"), self
+            tr("Include arena zone occupancy, wall distance && prop distances"), self
         )
         for chk, desc in (
             (
@@ -190,7 +190,7 @@ class PhysicalPoseDialog(QDialog):
             (self.zones_check, tr("Compute active_zone_id, in_zone_*, wall, and prop distances.")),
         ):
             chk.setChecked(True)
-            chk.setAccessibleName(chk.text())
+            chk.setAccessibleName(chk.text().replace("&&", "&"))
             chk.setAccessibleDescription(desc)
             root.addWidget(chk)
 
@@ -200,13 +200,13 @@ class PhysicalPoseDialog(QDialog):
 
     def _build_action_buttons(self, root: QVBoxLayout) -> None:
         live_row = QHBoxLayout()
-        self.plot_btn = QPushButton(tr("Plot Physical Form & Kinematics"), self)
-        self.show_3d_btn = QPushButton(tr("Show Physical Animal Form in 3D & Video"), self)
+        self.plot_btn = QPushButton(tr("Plot Physical Form && Kinematics"), self)
+        self.show_3d_btn = QPushButton(tr("Show Physical Animal Form in 3D && Video"), self)
         for btn, desc in (
             (self.plot_btn, tr("Build decimation-pyramid traces and load rows in PlotPane.")),
             (self.show_3d_btn, tr("Render physical animal skeleton, body ellipse, and heading.")),
         ):
-            btn.setAccessibleName(btn.text())
+            btn.setAccessibleName(btn.text().replace("&&", "&"))
             btn.setAccessibleDescription(desc)
             live_row.addWidget(btn)
         root.addLayout(live_row)
