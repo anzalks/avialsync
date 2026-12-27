@@ -28,6 +28,7 @@ import xxhash
 from avialsync.core.cache import CacheManager
 from avialsync.core.errors import CacheError, SourceOpenError
 from avialsync.core.video_timing import frame_index_at
+from avialsync.engine.display_pipeline import _contiguous, extract_native_greyscale
 
 # Imported at module scope deliberately. The rule forbidding a top-level decoder
 # import existed because a missing libmpv crashed with a ctypes traceback
@@ -77,6 +78,14 @@ class _TimeBase(Protocol):
     def denominator(self) -> int: ...
 
     def __float__(self) -> float: ...
+
+
+def _frame_array(frame: av.VideoFrame, native_greyscale: bool) -> np.ndarray:
+    return (
+        extract_native_greyscale(frame)
+        if native_greyscale
+        else _contiguous(frame.to_ndarray(format="rgb24"))
+    )
 
 
 class PyAVReader:
@@ -359,6 +368,87 @@ class PyAVReader:
             self._seek_to_keyframe_for(target)
         return self._decode_until(target)
 
+    def iter_frames(
+        self,
+        start_index: int = 0,
+        stop_index: int | None = None,
+        *,
+        step: int = 1,
+        native_greyscale: bool = True,
+    ) -> Iterator[tuple[int, float, np.ndarray]]:
+        """Stream ``(index, source_time_s, array)`` sequentially without polluting ``_cache``."""
+        if int(step) < 1:
+            raise SourceOpenError(f"step must be >= 1, got {step}.")
+        stride = int(step)
+        total = self.frame_count
+        start = max(0, int(start_index))
+        stop = total if stop_index is None else min(total, max(0, int(stop_index)))
+        if start >= stop:
+            return
+        if not hasattr(self, "_container"):
+            for idx in range(start, stop, stride):
+                yield (
+                    idx,
+                    float(self._frame_times[idx]),
+                    _frame_array(self.frame_at_index(idx), native_greyscale),
+                )
+            return
+        yield from self._iter_container_frames(start, stop, stride, native_greyscale)
+
+    def _iter_container_frames(
+        self, start: int, stop: int, stride: int, native_greyscale: bool
+    ) -> Iterator[tuple[int, float, np.ndarray]]:
+        container = av.open(str(self.path))
+        try:
+            stream = container.streams.video[0]
+            stream.thread_type = "AUTO"
+            stream.thread_count = min(4, max(1, os.cpu_count() or 2))
+            keyframe = self._keyframe_index_for(start)
+            if keyframe > 0:
+                container.seek(
+                    int(self._pts_ticks[keyframe]), stream=stream, backward=True, any_frame=False
+                )
+            decode_iter = container.decode(stream)
+            next_wanted = start
+            while next_wanted < stop:
+                progressed = False
+                for frame in decode_iter:
+                    if frame.pts is None:
+                        continue
+                    idx = int(np.searchsorted(self._pts_ticks, frame.pts))
+                    if (
+                        idx >= self.frame_count
+                        or self._pts_ticks[idx] != frame.pts
+                        or idx < next_wanted
+                    ):
+                        continue
+                    while next_wanted < idx and next_wanted < stop:
+                        next_wanted += stride
+                    if idx == next_wanted and next_wanted < stop:
+                        yield (
+                            idx,
+                            float(self._frame_times[idx]),
+                            _frame_array(frame, native_greyscale),
+                        )
+                        next_wanted += stride
+                    if next_wanted >= stop:
+                        return
+                    if (
+                        stride > 1
+                        and next_wanted - idx
+                        > next_wanted - (kf := self._keyframe_index_for(next_wanted)) + 1
+                    ):
+                        container.seek(
+                            int(self._pts_ticks[kf]), stream=stream, backward=True, any_frame=False
+                        )
+                        decode_iter = container.decode(stream)
+                        progressed = True
+                        break
+                if not progressed:
+                    break
+        finally:
+            container.close()
+
     def _can_reach_by_decoding(self, target: int) -> bool:
         """Return True if walking forward decodes no more frames than re-seeking.
 
@@ -473,4 +563,4 @@ def to_rgb_array(frame: av.VideoFrame) -> np.ndarray:
     Costs ~0.5 ms at 1440x1080 — negligible beside the seek budget, and the
     reason frames are cached in their native pixel format rather than as RGB.
     """
-    return frame.to_ndarray(format="rgb24")
+    return _contiguous(frame.to_ndarray(format="rgb24"))

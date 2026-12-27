@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QApplication, QMenu
 from avialsync.core.commands import ClearCameraOverlayOverridesCommand
 from avialsync.ui.controllers import custom_marker_controller
 from avialsync.ui.i18n import tr
-from avialsync.ui.overlay_registry import OVERLAY_LAYERS
+from avialsync.ui.overlay_registry import all_layers
 
 if TYPE_CHECKING:
     from avialsync.ui.main_window import MainWindow
@@ -77,7 +77,7 @@ def _clear_camera_overrides(window: MainWindow, path: str) -> None:
     before_overrides = window.overlay_state.camera_overrides(path)
     if not before_overrides:
         return
-    for layer in OVERLAY_LAYERS:
+    for layer in all_layers():
         window.overlay_state.clear_override(layer.overlay_id, path)
     record = getattr(window, "_record", None)
     if callable(record):
@@ -143,7 +143,7 @@ def _add_camera_overlays(
     menu.addMenu(overlays_menu)
     menu.__dict__["_overlays_menu"] = overlays_menu
     camera_actions: dict[QAction, str] = {}
-    for layer in OVERLAY_LAYERS:
+    for layer in all_layers():
         if layer.locked or not layer.per_camera:
             continue
         act = overlays_menu.addAction(tr(layer.label))

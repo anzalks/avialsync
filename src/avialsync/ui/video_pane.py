@@ -1142,6 +1142,18 @@ class VideoPane(VideoTimingMixin, QWidget):
         """Draw this camera's clicked physical props."""
         self.paint_canvas.set_prop_source(source)
 
+    def set_roi_source(
+        self,
+        source: Callable[[float], tuple[Sequence[object], Sequence[tuple[float, float]], str]]
+        | None,
+    ) -> None:
+        """Draw this camera's arena ROIs and active draft click points."""
+        self.paint_canvas.set_roi_source(source)
+
+    def set_plugin_overlay_source(self, source: Callable[[float], Sequence[object]] | None) -> None:
+        """Draw visible plugin frame overlays for this camera."""
+        self.paint_canvas.set_plugin_overlay_source(source)
+
     def set_epipolar_source(
         self, source: Callable[[float], list[tuple[str, object]]] | None
     ) -> None:
@@ -1270,6 +1282,8 @@ class VideoPane(VideoTimingMixin, QWidget):
             visibility.get("tracking.wheel", True), visibility.get("tracking.wheel_hidden", False)
         )
         self.paint_canvas.set_props_visible(visibility.get("tracking.props", True))
+        self.paint_canvas.set_rois_visible(visibility.get("tracking.rois", True))
+        self.paint_canvas.update()
         self.paint_canvas.set_loupe_visible(visibility.get("camera.loupe", True))
         self.paint_canvas.set_stimulus_blinker_visible(
             visibility.get("camera.stimulus_blinker", True)

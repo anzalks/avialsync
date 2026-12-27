@@ -9,6 +9,7 @@ from typing import overload
 
 import numpy as np
 
+from avialsync.core.arena_props import ArenaProp
 from avialsync.core.calibration import CameraModel
 from avialsync.core.physical_props import BallProp, BeltProp, Ladder, PhysicalProp
 from avialsync.core.prop_tracking_kinematics import (
@@ -92,31 +93,18 @@ def evaluate_prop_3d(
         if derived_prefix is None
         else derived_prefix
     )
-
-    if isinstance(prop, Wheel):
-        xyz, derived, turn = _eval_wheel(
-            prop, ref_frames, times, wanted, scalar_samples, scalar_reference, prefix
-        )
-    elif isinstance(prop, Ladder):
-        xyz, derived, turn = _eval_ladder(prop, len(frames), cam_map, wanted), {}, None
-    elif isinstance(prop, BeltProp):
-        xyz, derived = _eval_belt(
-            prop, ref_frames, times, cam_map, wanted, scalar_samples, scalar_reference, prefix
-        )
-        turn = None
-    else:
-        xyz, derived = _eval_ball(
-            prop,
-            ref_frames,
-            times,
-            cam_map,
-            wanted,
-            quaternion_samples,
-            quaternion_reference,
-            prefix,
-        )
-        turn = None
-
+    xyz, derived, turn = _dispatch_prop_eval(
+        prop,
+        ref_frames,
+        times,
+        cam_map,
+        wanted,
+        scalar_samples,
+        scalar_reference,
+        quaternion_samples,
+        quaternion_reference,
+        prefix,
+    )
     derived_units = {cid: unit for cid, _lbl, unit in derived_specs_for_prop(prop, prefix=prefix)}
     return PropEvaluated3D(
         frame_indices=frames,
@@ -127,6 +115,38 @@ def evaluate_prop_3d(
         wheel_turn_deg=turn,
         linear_unit=_prop_linear_unit(prop),
     )
+
+
+def _dispatch_prop_eval(
+    prop: PhysicalProp,
+    ref_frames: np.ndarray,
+    times: np.ndarray,
+    cam_map: dict[str, CameraModel],
+    wanted: tuple[str, ...],
+    scalar_samples: np.ndarray | None,
+    scalar_reference: float | None,
+    quaternion_samples: np.ndarray | None,
+    quaternion_reference: tuple[float, float, float, float] | None,
+    prefix: str,
+) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray], np.ndarray | None]:
+    if isinstance(prop, Wheel):
+        return _eval_wheel(
+            prop, ref_frames, times, wanted, scalar_samples, scalar_reference, prefix
+        )
+    if isinstance(prop, Ladder):
+        return _eval_ladder(prop, len(ref_frames), cam_map, wanted), {}, None
+    if isinstance(prop, BeltProp):
+        xyz, derived = _eval_belt(
+            prop, ref_frames, times, cam_map, wanted, scalar_samples, scalar_reference, prefix
+        )
+        return xyz, derived, None
+    if isinstance(prop, ArenaProp):
+        xyz, derived = _eval_arena(prop, times, wanted, prefix)
+        return xyz, derived, None
+    xyz, derived = _eval_ball(
+        prop, ref_frames, times, cam_map, wanted, quaternion_samples, quaternion_reference, prefix
+    )
+    return xyz, derived, None
 
 
 def _eval_wheel(
@@ -245,6 +265,36 @@ def _eval_ball(
     return ordered_xyz, derived
 
 
+def _eval_arena(
+    arena: ArenaProp, times: np.ndarray, wanted: tuple[str, ...], prefix: str
+) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
+    n = len(times)
+    nan_pt = (float("nan"), float("nan"), float("nan"))
+    static_map: dict[str, tuple[float, float, float]] = {}
+    if arena.has_3d():
+        for idx, pt in enumerate(arena.points_3d):
+            static_map[f"anchor_{idx + 1}"] = pt
+        for zone in arena.zones():
+            if (z_pt := arena.plane_to_3d(*zone.centroid(), 0.0)) is not None:
+                static_map[f"zone_{zone.zone_id}"] = z_pt
+    dyn_key = "rod_mark" if arena.shape == "rotarod" else "bob" if arena.shape == "pendulum" else ""
+    xyz: dict[str, np.ndarray] = {}
+    for fid in wanted:
+        if fid == dyn_key and arena.has_3d():
+            arr = np.full((n, 3), np.nan, dtype=np.float64)
+            for i, tv in enumerate(times):
+                if (uvz := arena.dynamic_point_uvw(float(tv))) is not None:
+                    if (p3 := arena.plane_to_3d(*uvz)) is not None:
+                        arr[i] = p3
+            xyz[fid] = arr
+        else:
+            xyz[fid] = constant_xyz(static_map.get(fid, nan_pt), n)
+    if arena.shape != "rotarod":
+        return xyz, {}
+    rpm, speed = arena.rotarod_kinematics(times)
+    return xyz, {f"{prefix}_rpm": rpm, f"{prefix}_surface_speed": speed}
+
+
 @overload
 def project_prop_to_camera(
     prop: PhysicalProp,
@@ -300,6 +350,8 @@ def project_prop_to_camera(
         and not any(np.any(np.isfinite(xyz)) for xyz in ev.features_xyz.values())
     ):
         return _project_2d_ladder(prop, ev, cam_name, cam)
+    if isinstance(prop, ArenaProp) and cam_name and not prop.has_3d():
+        return _project_2d_arena(prop, ev, cam_name, cam)
     if cam is None:
         return {}
     return _project_3d_features(prop, cam, ev)
@@ -385,6 +437,41 @@ def _project_2d_ladder(
     for fid in evaluated.features_xyz:
         arr = np.full((n, 3), np.nan, dtype=np.float64)
         if (px := pixels.get(fid)) is not None and np.any(valid_t):
+            arr[valid_t] = (px[0], px[1], 1.0)
+        out[fid] = arr
+    return out
+
+
+def _project_2d_arena(
+    arena: ArenaProp,
+    evaluated: PropEvaluated3D,
+    camera_name: str,
+    camera_model: CameraModel | None,
+) -> dict[str, np.ndarray]:
+    n = len(evaluated.frame_indices)
+    clicks = [c for c in arena.clicks if not arena.camera or c.camera == camera_name]
+    static_px: dict[str, tuple[float, float]] = {
+        f"anchor_{i + 1}": (float(c.x), float(c.y))
+        for i, c in enumerate(clicks)
+        if c.camera == camera_name
+    }
+    for zone in arena.zones():
+        cu, cv = zone.centroid()
+        if (z_px := arena.plane_to_pixel(cu, cv, camera_name, camera_model)) is not None:
+            static_px[f"zone_{zone.zone_id}"] = z_px
+    dyn_key = "rod_mark" if arena.shape == "rotarod" else "bob" if arena.shape == "pendulum" else ""
+    valid_t = np.isfinite(evaluated.master_times)
+    out: dict[str, np.ndarray] = {}
+    for fid in evaluated.features_xyz:
+        arr = np.full((n, 3), np.nan, dtype=np.float64)
+        if fid == dyn_key:
+            for i in np.flatnonzero(valid_t):
+                uvz = arena.dynamic_point_uvw(float(evaluated.master_times[i]))
+                if uvz is not None:
+                    px = arena.plane_to_pixel(uvz[0], uvz[1], camera_name, camera_model)
+                    if px is not None:
+                        arr[i] = (px[0], px[1], 1.0)
+        elif (px := static_px.get(fid)) is not None and np.any(valid_t):
             arr[valid_t] = (px[0], px[1], 1.0)
         out[fid] = arr
     return out

@@ -241,6 +241,7 @@ def build_session_state(window: MainWindow) -> SessionState:
         reprojection_markers=window.reprojection_selection.to_dict(),
         prop_tracking=window.prop_tracking_selection.to_dict(),
         stimulus_blinkers=window.stimulus_blinkers.to_list(),
+        rois=window.roi_store.to_dict(),
     )
 
 
@@ -527,7 +528,7 @@ def on_session_load_error(window: MainWindow, error: str) -> None:
 def _restore_tracking_selections(
     window: MainWindow, state: SessionState, relink_map: dict[str, str]
 ) -> None:
-    """Restore per-camera reprojection subsets, prop features, and stimulus blinkers."""
+    """Restore per-camera reprojection subsets, prop features, blinkers, and ROIs."""
     normalized_relink = {k: str(Path(v)) for k, v in relink_map.items()}
     window.reprojection_selection.load(getattr(state, "reprojection_markers", None))
     window.reprojection_selection.relink(normalized_relink)
@@ -535,15 +536,12 @@ def _restore_tracking_selections(
     window.prop_tracking_selection.relink(normalized_relink)
     window.stimulus_blinkers.load(getattr(state, "stimulus_blinkers", None))
     window.stimulus_blinkers.relink(normalized_relink)
+    window.roi_tool.restore_session(state, normalized_relink)
 
 
 def restore_session(window: MainWindow, state: SessionState) -> None:
     """Load all sources from a SessionState object."""
-    # Sources arrive asynchronously and are indistinguishable from the user
-    # opening them; `_note_source_loaded` clears this once they drain.
     window.session_runtime.restoring = True
-    # Restored before the panes exist, so each one is built already showing the
-    # right layers rather than flashing the defaults first.
     window.overlay_state.load(state.overlays)
     window._apply_overlay_state()
     video_levels.restore(window, state.display_levels)

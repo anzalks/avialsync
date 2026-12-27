@@ -46,6 +46,7 @@ from avialsync.core.point_edits import PointEditStore
 from avialsync.core.pose import PoseSchema
 from avialsync.core.prop_tracking_selection import PropTrackingSelectionStore
 from avialsync.core.reprojection_selection import ReprojectionSelectionStore
+from avialsync.core.rois import ROIStore
 from avialsync.core.session import (
     SessionState,
     SyncProvenance,
@@ -74,6 +75,7 @@ from avialsync.ui import (
     workspaces,
 )
 from avialsync.ui.accessibility import apply_accessibility, install_show_time_sweep
+from avialsync.ui.analyzer_host import AnalyzerHost
 from avialsync.ui.annotations import AnnotationStore, Marker
 from avialsync.ui.changes_panel import ChangesPanel
 from avialsync.ui.controllers import (
@@ -223,6 +225,8 @@ class MainWindow(QMainWindow):
     _act_review_workflow: QAction
     _act_first_session: QAction
     _act_shortcuts: QAction
+    _act_edit_rois: QAction
+    _act_run_analyzer: QAction
     _recent_menu: QMenu
     _edit_menu: QMenu
     _align_menu: QMenu
@@ -275,6 +279,7 @@ class MainWindow(QMainWindow):
         self.prop_tracking_selection.observe(self._on_reprojection_selection_changed)
         self.stimulus_blinkers = stimulus_blinker.StimulusBlinkerStore()
         self.stimulus_blinkers.observe(self._on_reprojection_selection_changed)
+        self.roi_store = ROIStore()
         apply_point_labels_default(self, repaint=False)
         self.point_edits = PointEditStore()
         self.point_edits.observe(self._on_point_edits_changed)
@@ -310,14 +315,11 @@ class MainWindow(QMainWindow):
         self._expected_swap_counts: dict[str, int] = {}
         self._expected_swap_groups: dict[str, tuple[SwapGroup, ...]] = {}
         self._announced_swap_files: set[str] = set()
-        #: Pose sources already reported as drawn on assumed timing, so a
-        #: retry on the next video load does not repeat itself.
+        # Pose sources already reported as drawn on assumed timing.
         self._announced_uncalibrated_overlays: set[str] = set()
-        #: What a scan proposed, keyed by (source, group, part). Proposals, not
-        #: edits: nothing here changes what is drawn until a person accepts it.
+        # Proposed swaps, keyed by (source, group, part).
         self._swap_candidates: dict[tuple[str, str, str], tuple[Any, ...]] = {}
-        #: Cached edit programs, so the overlay can ask which column a label is
-        #: showing on every paint. Dropped whenever the flips change.
+        # Cached edit programs for overlay column routing.
         self._identity_routes: dict[str, Any] = {}
         self._identity_window: IdentityWindow | None = None
         self._identity_request_serial = 0
@@ -507,19 +509,15 @@ class MainWindow(QMainWindow):
         self.plot_pane.seek_requested.connect(self._on_plot_seek_requested)
 
     def _init_engine(self) -> None:
-        """The loader registry, the player, and the annotation store."""
-        # Engine
+        """The loader registry, ROI/analyzer hosts, player, and annotation store."""
         from avialsync.ui.controllers.plugin_controller import new_registry
+        from avialsync.ui.roi_tool import ROITool
 
         self._registry = new_registry()
-        # Discover plugins on a background thread rather than here. Constructing
-        # the registry used to import every built-in loader inline -- `neo`
-        # pulling in scipy and quantities, the AOL loader pulling in h5py --
-        # which is ~470 ms of module IO on the UI thread warm, and was measured
-        # at over four seconds cold behind on-access virus scanning, all of it
-        # before the window appeared. Nothing in this constructor needs a
-        # loader; the first file open does, and it waits on the same lock.
+        # Discover plugins on a background thread so window startup stays non-blocking.
         self._registry.start_warmup()
+        self.roi_tool = ROITool(self)
+        self.analyzer_host = AnalyzerHost(self)
 
         self.player = Player(
             self.clock,
@@ -1185,6 +1183,8 @@ class MainWindow(QMainWindow):
         self.reprojection_selection.clear()
         self.prop_tracking_selection.clear()
         self.stimulus_blinkers.clear()
+        self.roi_tool.reset()
+        self.analyzer_host.reset()
         self.changes_panel.ethogram_bar.cancel_active_bouts()
         self.transport.reset_transport_state()
         self.plot_pane.set_view_mode("stacked")
@@ -1528,7 +1528,9 @@ class MainWindow(QMainWindow):
         if getattr(self, "wheel_panel", None) is not None:
             wheel_display.refresh(self)
 
-    def _cancel_competing_placement(self, starting: Literal["marker", "wheel", "prop"]) -> None:
+    def _cancel_competing_placement(
+        self, starting: Literal["marker", "wheel", "prop", "roi"]
+    ) -> None:
         """Give the shared video click to the placement starting now."""
         if self._act_fix_tracker.isChecked():
             self._act_fix_tracker.setChecked(False)
@@ -1540,9 +1542,13 @@ class MainWindow(QMainWindow):
             wheel_rotation.stop(self)
         if starting != "prop":
             self.props_app.cancel_step()
+        if starting != "roi":
+            self.roi_tool.cancel_draft()
 
     def _on_marker_clicked(self, path: str, x: float, y: float) -> None:
-        """Route a video click to the active prop, wheel, or 3D-marker placement."""
+        """Route a video click to the active ROI, prop, wheel, or 3D-marker placement."""
+        if self.roi_tool.on_clicked(path, x, y):
+            return
         if self.props_app.on_clicked(path, x, y):
             return
         if not wheel_controller.on_clicked(self, path, x, y):

@@ -55,6 +55,11 @@ class GridOverlayMixin:
         #: ``(path, t_master) -> WheelDrawing``: the wheel model in a camera.
         self._wheel: Callable[[str, float], object] | None = None
         self._props: Callable[[str, float], list] | None = None
+        self._rois: (
+            Callable[[str, float], tuple[Sequence[object], Sequence[tuple[float, float]], str]]
+            | None
+        ) = None
+        self._plugin_overlays: Callable[[str, float], Sequence[object]] | None = None
         self._epipolar: Callable[[str, float], list] | None = None
         self._blinker: Callable[[float], list[tuple[int, int, int]]] | None = None
         self._skeleton_2d: list[tuple[str, str]] = []
@@ -85,6 +90,10 @@ class GridOverlayMixin:
             pane.set_wheel_source(self._wheel_for(path))
         if self._props is not None:
             pane.set_prop_source(self._props_for(path))
+        if self._rois is not None and hasattr(pane, "set_roi_source"):
+            pane.set_roi_source(self._rois_for(path))
+        if self._plugin_overlays is not None and hasattr(pane, "set_plugin_overlay_source"):
+            pane.set_plugin_overlay_source(self._plugin_overlays_for(path))
         if self._epipolar is not None and hasattr(pane, "set_epipolar_source"):
             pane.set_epipolar_source(self._epipolar_for(path))
         if self._blinker is not None and hasattr(pane, "set_blinker_source"):
@@ -214,6 +223,36 @@ class GridOverlayMixin:
 
     def _props_for(self, path: str) -> Callable[[float], list] | None:
         source = self._props
+        return None if source is None else lambda t: source(path, t)
+
+    def set_roi_source(
+        self,
+        source: Callable[[str, float], tuple[Sequence[object], Sequence[tuple[float, float]], str]]
+        | None,
+    ) -> None:
+        """Give current and future camera panes their arena ROI drawings."""
+        self._rois = source
+        for path, pane in zip(self._paths, self.panes, strict=False):
+            if hasattr(pane, "set_roi_source"):
+                pane.set_roi_source(self._rois_for(path))
+
+    def _rois_for(
+        self, path: str
+    ) -> Callable[[float], tuple[Sequence[object], Sequence[tuple[float, float]], str]] | None:
+        source = self._rois
+        return None if source is None else lambda t: source(path, t)
+
+    def set_plugin_overlay_source(
+        self, source: Callable[[str, float], Sequence[object]] | None
+    ) -> None:
+        """Give current and future camera panes their dynamic plugin overlays."""
+        self._plugin_overlays = source
+        for path, pane in zip(self._paths, self.panes, strict=False):
+            if hasattr(pane, "set_plugin_overlay_source"):
+                pane.set_plugin_overlay_source(self._plugin_overlays_for(path))
+
+    def _plugin_overlays_for(self, path: str) -> Callable[[float], Sequence[object]] | None:
+        source = self._plugin_overlays
         return None if source is None else lambda t: source(path, t)
 
     def set_epipolar_source(self, source: Callable[[str, float], list] | None) -> None:

@@ -58,6 +58,7 @@ __all__ = [
     "SetReprojectionMarkersCommand",
     "SetPropTrackingSelectionCommand",
     "SetStimulusBlinkersCommand",
+    "SetCameraROIsCommand",
     "ResetSessionCommand",
 ]
 
@@ -976,6 +977,23 @@ class SetStimulusBlinkersCommand:
 
     def revert(self, target: MutationTarget) -> None:
         target.set_stimulus_blinkers(self.before)
+
+
+@dataclasses.dataclass
+class SetCameraROIsCommand:
+    """Replace the arena, zone, operant, and exclusion ROIs for one camera."""
+
+    camera_id: str
+    before: tuple[Any, ...]
+    after: tuple[Any, ...]
+    label: str = "Edit arena ROIs"
+    command_id: str = "rois.camera"
+
+    def apply(self, target: MutationTarget) -> None:
+        target.set_camera_rois(self.camera_id, self.after)
+
+    def revert(self, target: MutationTarget) -> None:
+        target.set_camera_rois(self.camera_id, self.before)
 
 
 @dataclasses.dataclass

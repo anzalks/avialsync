@@ -241,6 +241,9 @@ class MutationTarget(Protocol):
     def set_stimulus_blinkers(self, channels: tuple[tuple[str, str], ...]) -> None:
         """Apply the ``(source_id, channel)`` traces driving on-video stimulus blinkers."""
 
+    def set_camera_rois(self, camera_id: str, rois: tuple[Any, ...]) -> None:
+        """Apply the arena, zone, operant, and exclusion ROIs for *camera_id*."""
+
     def apply_sync(
         self, source_id: str, offset: float, drift_ms_per_hour: float, evidence: Any
     ) -> None:

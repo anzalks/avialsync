@@ -14,6 +14,7 @@ from avialsync.core.session_io import (
     EXACT_MAPPING_DIR_SUFFIX,
     exact_mapping_dir,
     load_session_file,
+    parse_camera_rois,
     parse_imaging_entries,
     parse_marker_entries,
     parse_sensor_entries,
@@ -220,6 +221,8 @@ class SessionState:
     prop_tracking: dict[str, dict[str, Any]] = dataclasses.field(default_factory=dict)
     #: Plotted channels whose TTL highs light a colour-matched blinker circle on video.
     stimulus_blinkers: list[dict[str, str]] = dataclasses.field(default_factory=list)
+    #: Per-camera arena, zone, operant, and exclusion ROI records.
+    rois: dict[str, list[dict[str, Any]]] = dataclasses.field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialise to a JSON-compatible dict (always writes version 15)."""
@@ -260,6 +263,9 @@ class SessionState:
             },
             "prop_tracking": {str(name): dict(cfg) for name, cfg in self.prop_tracking.items()},
             "stimulus_blinkers": [dict(item) for item in self.stimulus_blinkers],
+            "rois": {
+                str(camera): [dict(item) for item in items] for camera, items in self.rois.items()
+            },
         }
 
     def exact_pairs(self) -> list[tuple[NDArray[np.float64], NDArray[np.float64]]]:
@@ -311,6 +317,7 @@ class SessionState:
             reprojection_markers=_parse_reprojection_markers(data.get("reprojection_markers")),
             prop_tracking=_parse_prop_tracking(data.get("prop_tracking")),
             stimulus_blinkers=blinkers,
+            rois=parse_camera_rois(data.get("rois")),
         )
 
     def save(self, path: Path) -> None:

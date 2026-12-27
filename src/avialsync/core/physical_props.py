@@ -22,6 +22,7 @@ from typing import Literal
 
 import numpy as np
 
+from avialsync.core.arena_props import ARENA_SHAPES, ArenaProp, ArenaZone
 from avialsync.core.belt_rollers import BeltRollers, BeltSideView
 from avialsync.core.calibration import CameraModel, triangulate
 from avialsync.core.errors import CalibrationError, PropModelError
@@ -29,6 +30,9 @@ from avialsync.core.prop_context import PropContext
 from avialsync.core.wheel import Wheel, WheelGeometry
 
 __all__ = [
+    "ARENA_SHAPES",
+    "ArenaProp",
+    "ArenaZone",
     "Point3",
     "StepClick",
     "LadderPointIssue",
@@ -688,7 +692,7 @@ class BallBinding:
         return axis_corr.composed(relative).composed(axis_corr.inverse())
 
 
-PhysicalProp = Ladder | BeltProp | BallProp | Wheel
+PhysicalProp = Ladder | BeltProp | BallProp | Wheel | ArenaProp
 
 
 class PropStore:

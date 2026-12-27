@@ -101,6 +101,7 @@ KINDS: dict[str, ArtifactKind] = {
             source_stem=True,
         ),
         _sidecar("prop", "_prop.toml", "TOML 1.0", "format field"),
+        _sidecar("roi", "_avialroi.toml", "TOML 1.0", "format field"),
         ArtifactKind(
             "calibration",
             ArtifactClass.SIDECAR,
@@ -141,6 +142,9 @@ KINDS: dict[str, ArtifactKind] = {
         _export("reprojected-pose", "DLC CSV", "companion JSON"),
         _export("prop-tracking-3d", "CSV", "companion JSON"),
         _export("prop-tracking-2d", "DLC CSV", "companion JSON"),
+        _export("classical-tracking-2d", "DLC CSV", "companion JSON"),
+        _export("classical-tracking-3d", "CSV", "companion JSON"),
+        _export("optical-events", "CSV", "companion JSON"),
         _export("dlc-retraining", "DLC CSV", "companion JSON"),
         _export("lightning-pose-retraining", "Lightning Pose CSV", "companion JSON"),
         _export("dlc-frame", "PNG", "PNG text"),

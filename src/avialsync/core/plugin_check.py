@@ -25,9 +25,11 @@ from avialsync.core.registry import LoaderRegistry
 from avialsync.core.source import (
     PLUGIN_API_VERSION,
     ImagingSource,
+    OverlayLayerSpec,
     SessionItem,
     SessionLayout,
     TimeSeriesSource,
+    VideoAnalyzerPlugin,
     VideoSource,
 )
 from avialsync.core.triggers import TriggerKind
@@ -59,12 +61,29 @@ class PluginReport:
         return "\n".join([*self.lines, verdict])
 
 
+def _check_analyzer_plugin(cls: type[VideoAnalyzerPlugin], report: PluginReport) -> None:
+    try:
+        layers = cls.overlay_layers()
+    except Exception as error:  # noqa: BLE001 - plugin boundary
+        report.problems.append(
+            f"{cls.__name__}.overlay_layers raised {type(error).__name__}: {error}"
+        )
+        return
+    for layer in layers:
+        if not isinstance(layer, OverlayLayerSpec) or not layer.overlay_id or not layer.label:
+            report.problems.append(
+                f"{cls.__name__}: overlay_layers() items must be OverlayLayerSpec with id and label"
+            )
+
+
 def list_plugins(registry: LoaderRegistry) -> PluginReport:
     """Every discovered plugin with where it came from, and every load failure."""
     report = PluginReport([f"AvialSync plugin API {PLUGIN_API_VERSION}"])
     for kind, cls, origin in registry.plugins():
         state = "" if registry.is_enabled(cls) else " [switched off]"
         report.lines.append(f"{kind}: {cls.display_name()} ({origin}){state}")  # type: ignore[attr-defined]
+        if kind == "analyzer" and isinstance(cls, type) and issubclass(cls, VideoAnalyzerPlugin):
+            _check_analyzer_plugin(cls, report)
     for name, reason in registry.plugin_errors:
         report.problems.append(f"{name}: {reason}")
     return report

@@ -20,12 +20,18 @@ automatically — the registry is the extension point, not a fixed list.
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Sequence
+from typing import Any
 
 __all__ = [
     "OverlayLayer",
     "OVERLAY_LAYERS",
     "OverlayState",
+    "all_layers",
+    "clear_plugin_layers",
+    "default_visible_for",
     "layer_for",
+    "register_plugin_layers",
 ]
 
 
@@ -157,9 +163,19 @@ OVERLAY_LAYERS: tuple[OverlayLayer, ...] = (
         group="Tracking",
         default_visible=True,
         description=(
-            "User-clicked ladders, treadmill belts, and balls: solid squares mark "
-            "actual camera clicks; dashed marks and lines show projected or "
-            "estimated 3D geometry."
+            "User-clicked ladders, treadmill belts, balls, and arenas: solid squares "
+            "mark actual camera clicks; dashed marks and lines show projected or "
+            "estimated geometry."
+        ),
+    ),
+    OverlayLayer(
+        overlay_id="tracking.rois",
+        label="Arena ROIs and masks",
+        group="Tracking",
+        default_visible=True,
+        per_camera=True,
+        description=(
+            "User-defined arena boundaries, multi-well grids, operant regions, and exclusion masks."
         ),
     ),
     OverlayLayer(
@@ -260,7 +276,46 @@ OVERLAY_LAYERS: tuple[OverlayLayer, ...] = (
     ),
 )
 
-_BY_ID = {layer.overlay_id: layer for layer in OVERLAY_LAYERS}
+_BUILTIN_BY_ID: dict[str, OverlayLayer] = {layer.overlay_id: layer for layer in OVERLAY_LAYERS}
+_PLUGIN_LAYERS: dict[str, OverlayLayer] = {}
+_BY_ID: dict[str, OverlayLayer] = dict(_BUILTIN_BY_ID)
+
+
+def all_layers() -> tuple[OverlayLayer, ...]:
+    """Built-in overlay layers followed by any dynamically registered plugin layers."""
+    return OVERLAY_LAYERS + tuple(_PLUGIN_LAYERS.values())
+
+
+def register_plugin_layers(specs: Sequence[Any]) -> tuple[OverlayLayer, ...]:
+    """Register dynamic plugin overlay specifications so View -> Overlays lists them."""
+    registered: list[OverlayLayer] = []
+    for spec in specs:
+        layer = (
+            spec
+            if isinstance(spec, OverlayLayer)
+            else OverlayLayer(
+                overlay_id=str(spec.overlay_id),
+                label=str(spec.label),
+                group=str(getattr(spec, "group", "Plugins") or "Plugins"),
+                default_visible=bool(getattr(spec, "default_visible", True)),
+                locked=False,
+                per_camera=bool(getattr(spec, "per_camera", True)),
+                description=str(getattr(spec, "description", "") or spec.label),
+            )
+        )
+        if layer.overlay_id in _BUILTIN_BY_ID:
+            continue
+        _PLUGIN_LAYERS[layer.overlay_id] = layer
+        _BY_ID[layer.overlay_id] = layer
+        registered.append(layer)
+    return tuple(registered)
+
+
+def clear_plugin_layers() -> None:
+    """Remove dynamically registered plugin layers (used when reloading or in tests)."""
+    _PLUGIN_LAYERS.clear()
+    _BY_ID.clear()
+    _BY_ID.update(_BUILTIN_BY_ID)
 
 
 def default_visible_for(overlay_id: str) -> bool:
@@ -291,9 +346,27 @@ class OverlayState:
 
     def __init__(self) -> None:
         self._global: dict[str, bool] = {
-            layer.overlay_id: layer.default_visible for layer in OVERLAY_LAYERS
+            layer.overlay_id: layer.default_visible for layer in all_layers()
         }
         self._per_camera: dict[str, dict[str, bool]] = {}
+        self._deferred_global: dict[str, bool] = {}
+        self._deferred_per_camera: dict[str, dict[str, bool]] = {}
+
+    def sync_registered_layers(self) -> None:
+        """Seed newly registered plugin layers and apply any deferred session choices."""
+        for layer in all_layers():
+            oid = layer.overlay_id
+            if oid not in self._global:
+                self._global[oid] = self._deferred_global.pop(oid, layer.default_visible)
+            elif oid in self._deferred_global and not layer.locked:
+                self._global[oid] = self._deferred_global.pop(oid)
+        for cam, overrides in list(self._deferred_per_camera.items()):
+            for oid in list(overrides):
+                found_layer = _BY_ID.get(oid)
+                if found_layer is not None and not found_layer.locked and found_layer.per_camera:
+                    self._per_camera.setdefault(cam, {})[oid] = overrides.pop(oid)
+            if not overrides:
+                self._deferred_per_camera.pop(cam, None)
 
     # ── reading ──────────────────────────────────────────────────────
 
@@ -306,12 +379,13 @@ class OverlayState:
             override = self._per_camera.get(camera, {}).get(overlay_id)
             if override is not None:
                 return override
-        return self._global.get(overlay_id, True)
+        default = layer.default_visible if layer is not None else True
+        return self._global.get(overlay_id, default)
 
     def visibility_for(self, camera: str) -> dict[str, bool]:
         """The resolved visibility of every layer for one camera."""
         return {
-            layer.overlay_id: self.is_visible(layer.overlay_id, camera) for layer in OVERLAY_LAYERS
+            layer.overlay_id: self.is_visible(layer.overlay_id, camera) for layer in all_layers()
         }
 
     def has_override(self, overlay_id: str, camera: str) -> bool:
@@ -370,11 +444,14 @@ class OverlayState:
         globals_ = {
             overlay_id: visible
             for overlay_id, visible in self._global.items()
-            if _BY_ID[overlay_id].default_visible != visible
+            if overlay_id in _BY_ID and _BY_ID[overlay_id].default_visible != visible
         }
         cameras = {
-            camera: dict(overrides) for camera, overrides in self._per_camera.items() if overrides
+            camera: {oid: vis for oid, vis in overrides.items() if oid in _BY_ID}
+            for camera, overrides in self._per_camera.items()
+            if overrides
         }
+        cameras = {cam: ov for cam, ov in cameras.items() if ov}
         payload: dict[str, object] = {}
         if globals_:
             payload["global"] = globals_
@@ -395,17 +472,25 @@ class OverlayState:
         stored_global = payload.get("global")
         if isinstance(stored_global, dict):
             for overlay_id, visible in stored_global.items():
-                if overlay_id in _BY_ID and not _BY_ID[overlay_id].locked:
-                    self._global[overlay_id] = bool(visible)
+                if overlay_id in _BY_ID:
+                    if not _BY_ID[overlay_id].locked:
+                        self._global[overlay_id] = bool(visible)
+                else:
+                    self._deferred_global[str(overlay_id)] = bool(visible)
         stored_cameras = payload.get("per_camera")
         if isinstance(stored_cameras, dict):
             for camera, overrides in stored_cameras.items():
                 if not isinstance(overrides, dict):
                     continue
-                clean = {
-                    overlay_id: bool(visible)
-                    for overlay_id, visible in overrides.items()
-                    if overlay_id in _BY_ID and not _BY_ID[overlay_id].locked
-                }
+                clean: dict[str, bool] = {}
+                deferred: dict[str, bool] = {}
+                for overlay_id, visible in overrides.items():
+                    if overlay_id in _BY_ID:
+                        if not _BY_ID[overlay_id].locked and _BY_ID[overlay_id].per_camera:
+                            clean[overlay_id] = bool(visible)
+                    else:
+                        deferred[str(overlay_id)] = bool(visible)
                 if clean:
                     self._per_camera[str(camera)] = clean
+                if deferred:
+                    self._deferred_per_camera[str(camera)] = deferred

@@ -18,6 +18,7 @@ from avialsync.core.custom_markers import is_custom_marker_path
 from avialsync.core.identity_sidecar import is_swap_path
 from avialsync.core.point_edit_sidecar import is_correction_path
 from avialsync.core.prop_file import is_prop_path
+from avialsync.core.rois import is_roi_path
 from avialsync.core.settings_schema import Setting
 from avialsync.core.source import (
     PLUGIN_API_VERSION,
@@ -25,6 +26,7 @@ from avialsync.core.source import (
     SessionSource,
     TimeSeriesSource,
     TriggerSource,
+    VideoAnalyzerPlugin,
     VideoSource,
 )
 
@@ -44,6 +46,7 @@ def is_own_sidecar(path: Path | str) -> bool:
         or is_swap_path(path)
         or is_custom_marker_path(path)
         or is_prop_path(path)
+        or is_roi_path(path)
     )
 
 
@@ -56,13 +59,16 @@ class _Capability(Protocol):
 
 #: Any capability-scored plugin class: a loader or a session scanner.
 _T = TypeVar("_T", bound=type[_Capability])
+#: Any discoverable plugin class, including active video analyzers.
+_P = TypeVar("_P", bound=type)
 
 #: The entry-point groups this application publishes and reads. Trigger lines
 #: are declared on a loader's channels (``ChannelInfo.trigger``, D-220), so
-#: there is no third group: a trigger file is just another recording.
+#: there is no separate trigger group: a trigger file is just another recording.
 _ENTRY_POINT_GROUPS: tuple[str, ...] = (
     "avialsync.loaders",
     "avialsync.sessions",
+    "avialsync.analyzers",
 )
 
 #: Inside the drop-in folder: pure-Python libraries a drop-in needs and the
@@ -124,6 +130,7 @@ class LoaderRegistry:
     def __init__(self, plugin_dirs: Iterable[Path] | None = None) -> None:
         self._loaders: list[type[TimeSeriesSource | VideoSource | ImagingSource]] = []
         self._sessions: list[type[SessionSource]] = []
+        self._analyzers: list[type[VideoAnalyzerPlugin]] = []
         self._triggers: list[type[TriggerSource]] = []
         #: Plugins that were found but could not be used, as ``(source, reason)``.
         #: A plugin that fails to import is otherwise indistinguishable from one
@@ -263,6 +270,7 @@ class LoaderRegistry:
         with self._lock:
             self._loaders.clear()
             self._sessions.clear()
+            self._analyzers.clear()
             self._triggers.clear()
             self._plugin_errors.clear()
             self._origins.clear()
@@ -286,6 +294,7 @@ class LoaderRegistry:
             ("loader", cls, self._origins.get(cls, "")) for cls in self._loaders
         ]
         found += [("session", cls, self._origins.get(cls, "")) for cls in self._sessions]
+        found += [("analyzer", cls, self._origins.get(cls, "")) for cls in self._analyzers]
         return found
 
     def plugin_settings(self) -> list[Setting]:
@@ -332,22 +341,28 @@ class LoaderRegistry:
                 )
 
     def _discover(self) -> None:
-        """Find loaders and session scanners in their entry point groups."""
+        """Find loaders, session scanners, and video analyzers in their entry point groups."""
         # Fallback for a source checkout whose entry points are not installed.
         # These are peers, not privileged: every one is also declared in
         # pyproject and reachable the same way a third-party loader is.
         self._load_builtins(_BUILTIN_LOADERS, self._loaders)
-        self._load_entry_points("avialsync.loaders", self._loaders)
+        self._load_entry_points(
+            "avialsync.loaders",
+            self._loaders,
+            (TimeSeriesSource, VideoSource, ImagingSource),
+        )
 
         self._load_builtins(_BUILTIN_SESSIONS, self._sessions)
-        self._load_entry_points("avialsync.sessions", self._sessions)
+        self._load_entry_points("avialsync.sessions", self._sessions, SessionSource)
+
+        self._load_entry_points("avialsync.analyzers", self._analyzers, VideoAnalyzerPlugin)
 
         self._load_builtins(_BUILTIN_TRIGGERS, self._triggers)
 
         for plugin_dir in self._plugin_dirs:
             self._discover_directory(plugin_dir)
 
-    def _admit(self, plugin: type, into: list[_T], origin: str) -> bool:
+    def _admit(self, plugin: type, into: list[_P], origin: str) -> bool:
         """Add *plugin* unless it is already there or targets another API version."""
         if plugin in into:
             return False
@@ -367,7 +382,7 @@ class LoaderRegistry:
         self._origins[plugin] = origin
         return True
 
-    def _load_builtins(self, specs: tuple[tuple[str, str], ...], into: list[_T]) -> None:
+    def _load_builtins(self, specs: tuple[tuple[str, str], ...], into: list[_P]) -> None:
         """Add each built-in class in *specs*, reporting any that will not import.
 
         A built-in gets the same treatment as a third-party plugin rather than a
@@ -384,7 +399,12 @@ class LoaderRegistry:
                 logger.warning("Built-in loader %s failed to load: %s", class_name, error)
                 self._plugin_errors.append((class_name, f"{type(error).__name__}: {error}"))
 
-    def _load_entry_points(self, group: str, into: list[_T]) -> None:
+    def _load_entry_points(
+        self,
+        group: str,
+        into: list[_P],
+        expected_base: type | tuple[type, ...],
+    ) -> None:
         """Add every class published under *group*, skipping ones that fail.
 
         Deduplicates by class identity, so a built-in that is also declared as
@@ -407,6 +427,8 @@ class LoaderRegistry:
                 self._plugin_errors.append(
                     (f"entry point {ep.name!r}", f"{type(error).__name__}: {error}")
                 )
+                continue
+            if not (isinstance(plugin_cls, type) and issubclass(plugin_cls, expected_base)):
                 continue
             self._admit(plugin_cls, into, f"package {ep.value.split(':')[0].split('.')[0]}")
 
@@ -448,17 +470,20 @@ class LoaderRegistry:
                 elif issubclass(candidate, SessionSource):
                     exported += 1
                     self._admit(candidate, self._sessions, f"drop-in {shown}")
+                elif issubclass(candidate, VideoAnalyzerPlugin):
+                    exported += 1
+                    self._admit(candidate, self._analyzers, f"drop-in {shown}")
             if exported == 0:
                 logger.warning(
                     "Plugin %s exported no TimeSeriesSource, VideoSource, or SessionSource "
-                    "subclass (nor ImagingSource).",
+                    "subclass (nor ImagingSource or VideoAnalyzerPlugin).",
                     shown,
                 )
                 self._plugin_errors.append(
                     (
                         shown,
                         "exported no TimeSeriesSource, VideoSource, or SessionSource "
-                        "subclass (nor ImagingSource)",
+                        "subclass (nor ImagingSource or VideoAnalyzerPlugin)",
                     )
                 )
 
@@ -614,6 +639,11 @@ class LoaderRegistry:
         """Return all enabled session scanners."""
         self.ensure_discovered()
         return [session for session in self._sessions if self.is_enabled(session)]
+
+    def analyzers(self) -> list[type[VideoAnalyzerPlugin]]:
+        """Return all enabled active video analyzer plugins."""
+        self.ensure_discovered()
+        return [analyzer for analyzer in self._analyzers if self.is_enabled(analyzer)]
 
     def triggers(self) -> list[type[TriggerSource]]:
         """Return the built-in trigger-file readers."""

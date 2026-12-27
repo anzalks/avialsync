@@ -1,6 +1,5 @@
 """Source plugin abstract base classes."""
 
-import re
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
@@ -9,19 +8,28 @@ from typing import Any
 
 import numpy as np
 
+from avialsync.core.analyzer_api import (
+    PLUGIN_API_VERSION,
+    AnalyzerContext,
+    AnalyzerResult,
+    CameraAnalyzerInput,
+    GeneratedTrackArtifact,
+    OverlayEllipse,
+    OverlayLayerSpec,
+    OverlayPolyline,
+    OverlayVector,
+    PluginFrameOverlay,
+    PropMotionProposal,
+    VideoAnalyzerPlugin,
+    _Nameable,
+    default_display_name,
+)
 from avialsync.core.calibration import CameraModel, ImageCorrection
 from avialsync.core.messages import Message
 from avialsync.core.pose import PoseSchema
 from avialsync.core.rotary_motion import PeriodicRotaryMotion
-from avialsync.core.settings_schema import Setting
 from avialsync.core.trials import FrameGaps
 from avialsync.core.wheel import WheelGeometry
-
-#: The plugin API this application implements (D-220). A plugin declares the
-#: version it was written against as ``api_version``; the registry refuses one
-#: written for another, with the reason in Help → Diagnostics, rather than let
-#: it fail halfway through a scan.
-PLUGIN_API_VERSION = 2
 
 
 @dataclass
@@ -176,102 +184,41 @@ class VideoMetadata:
     dropped_frames: int = 0
 
 
-#: Where to break a class name into words: after a lower-case run, and before
-#: the last capital of a capital run that starts a new word.  The second case is
-#: what keeps an acronym together — ``AOLSession`` is "AOL Session", not "AOL
-#: Session" spelt "AOLSession" nor "A O L Session".
-_NAME_WORD_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
-
-
-def default_display_name(cls: type) -> str:
-    """Derive a readable format name from a class name.
-
-    ``AOLEksLoader`` becomes "AOL Eks", ``CSVLoader`` becomes "CSV",
-    ``VideoStandardLoader`` becomes "Video Standard". Only a fallback: a
-    format that cares how it is listed overrides ``display_name``.
-
-    A plugin that does not override this is listed by whatever comes out, so the
-    acronym case is not cosmetic. The previous rule split only after a
-    lower-case letter, which never broke a capital run: ``AOLSession`` came back
-    as "AOLSession" — the very example this docstring claimed to handle.
-    """
-    name = cls.__name__
-    for suffix in ("Loader", "Source"):
-        if name.endswith(suffix) and name != suffix:
-            name = name[: -len(suffix)]
-    return _NAME_WORD_BOUNDARY.sub(" ", name) or cls.__name__
-
-
-class _Nameable:
-    """Naming hooks shared by every source contract.
-
-    The import dialog once held a table mapping loader class names to labels,
-    which meant adding a format meant editing the UI, and third-party plugins
-    were listed by bare class name because they were not in the table. A format
-    names itself instead.
-
-    **Convention: name the kind of data, never the rig.** ``"Video"``,
-    ``"IMU / Motion Data"``, ``"TTL Events"`` — a camera is a camera whichever
-    system recorded it, and an IMU stream is the same shape of data wherever it
-    came from. Which rig an item belongs to is the session's business and
-    already sits in its :attr:`SessionItem.label`; repeating it here produced
-    "Open Ephys Video" for something that is simply a video.
-
-    One reader commonly serves several kinds — every stream of an acquisition
-    recording goes through the same one — so a reader offers each kind it can be
-    meant as, via :meth:`display_aliases`, and a session picks between them with
-    :attr:`SessionItem.kind`. Without that an 18-channel IMU was typed
-    "Electrophysiology Data" purely because neo is what reads it.
-
-    Names must be unique across all registered plugins, aliases included: the
-    import dialog is a picker, and two identical entries cannot be told apart.
-    """
-
-    @classmethod
-    def display_name(cls) -> str:
-        """Return the human-readable name for this format."""
-        return default_display_name(cls)
-
-    @classmethod
-    def display_aliases(cls) -> list[str]:
-        """Return extra labels this loader should also be offered under.
-
-        For a general-purpose format that users think of by *purpose* rather
-        than by encoding — a CSV that is a TTL log, a trigger list, or a plain
-        trace. Each alias appears as its own choice, all resolving here.
-        """
-        return []
-
-    #: The plugin API this class was written against (:data:`PLUGIN_API_VERSION`).
-    api_version: int = PLUGIN_API_VERSION
-
-    @classmethod
-    def plugin_id(cls) -> str:
-        """Stable identifier: the prefix its settings are stored under.
-
-        Defaults to the lower-cased class name. Several classes of one plugin
-        may share an id, and then share its settings.
-        """
-        return cls.__name__.lower()
-
-    @classmethod
-    def settings(cls) -> tuple[Setting, ...]:
-        """Preferences this plugin needs: folders, tolerances, choices.
-
-        Keys are the plugin's own (``"data_folder"``); the application stores
-        them under ``plugins/<plugin_id>/`` and shows them in Preferences, one
-        tab per plugin, grouped under :meth:`display_name`. Values reach the
-        plugin through :meth:`configure`.
-        """
-        return ()
-
-    @classmethod
-    def configure(cls, values: dict[str, Any]) -> None:
-        """Receive the current values of :meth:`settings`, keyed by the plugin's keys.
-
-        Called before every drop scan and whenever a value changes, on the UI
-        thread; store what the scan will need. The default ignores them.
-        """
+__all__ = [
+    "PLUGIN_API_VERSION",
+    "AnalyzerContext",
+    "AnalyzerResult",
+    "CameraAnalyzerInput",
+    "CameraCorrectionHint",
+    "ChannelInfo",
+    "GeneratedTrackArtifact",
+    "ImagingMetadata",
+    "ImagingSource",
+    "LoadedSource",
+    "OverlayEllipse",
+    "OverlayLayerSpec",
+    "OverlayPolyline",
+    "OverlayVector",
+    "PairingHint",
+    "PartnerSearch",
+    "PluginFrameOverlay",
+    "PropMotionProposal",
+    "RotaryHint",
+    "SessionItem",
+    "SessionLayout",
+    "SessionSource",
+    "TimeSeriesSource",
+    "TriggerSource",
+    "VideoAnalyzerPlugin",
+    "VideoMetadata",
+    "VideoSource",
+    "container_of",
+    "default_display_name",
+    "display_unit",
+    "source_display_name",
+    "source_exists",
+    "source_size_bytes",
+]
 
 
 @dataclass(frozen=True)

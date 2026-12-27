@@ -28,6 +28,7 @@ from avialsync.ui.marker_overlay import (
     overlay_label_point_size,
 )
 from avialsync.ui.overlay_registry import default_visible_for
+from avialsync.ui.plugin_overlay_painter import draw_camera_rois, draw_plugin_frame_overlays
 from avialsync.ui.pose_overlay_extras import (
     SOLO_SKELETON_COLOR,
     LegendEntry,
@@ -414,6 +415,15 @@ class PaintCanvas(MarkerOverlayMixin):
         draw_custom = bool(self._custom) and (self._custom_visible or self._edit_mode)
         wheel = self._wheel(self.t) if self._wheel is not None else None
         props = self._props(self.t) if self._props is not None and self._props_visible else []
+        rois_bundle = (
+            self._rois(self.t)
+            if self._rois is not None and self._rois_visible
+            else ((), (), "arena")
+        )
+        has_rois = bool(rois_bundle[0] or rois_bundle[1])
+        plugin_overlays = (
+            tuple(self._plugin_overlays(self.t)) if self._plugin_overlays is not None else ()
+        )
         want_reproject = (
             self._reprojection_visible or self._reprojection_skeleton_visible
         ) and self._reprojection is not None
@@ -429,6 +439,8 @@ class PaintCanvas(MarkerOverlayMixin):
             and not want_reproject
             and wheel is None
             and not props
+            and not has_rois
+            and not plugin_overlays
             and not epipolar
             and not loupe
             and not blinkers
@@ -450,6 +462,8 @@ class PaintCanvas(MarkerOverlayMixin):
                 want_reproject,
                 wheel,
                 props,
+                rois_bundle,
+                plugin_overlays,
                 epipolar,
                 blinkers,
                 scale,
@@ -471,6 +485,8 @@ class PaintCanvas(MarkerOverlayMixin):
         want_reproject: bool,
         wheel: WheelDrawing | None,
         props: list[PropDrawing],
+        rois_bundle: tuple[Any, Any, str],
+        plugin_overlays: tuple[Any, ...],
         epipolar: list[tuple[str, Any]],
         blinkers: list[tuple[int, int, int]],
         scale: float,
@@ -545,8 +561,24 @@ class PaintCanvas(MarkerOverlayMixin):
             else base_chrome
         )
 
+        if rois_bundle[0] or rois_bundle[1]:
+            draw_camera_rois(
+                painter,
+                rois_bundle[0],
+                rois_bundle[1],
+                rois_bundle[2],
+                scale,
+                offset_x,
+                offset_y,
+                bounds,
+                chrome,
+            )
         if props:
             draw_props(painter, props, scale, offset_x, offset_y, bounds, chrome)
+        if plugin_overlays:
+            draw_plugin_frame_overlays(
+                painter, plugin_overlays, scale, offset_x, offset_y, bounds, chrome
+            )
         if epipolar:
             draw_epipolar_guides(painter, epipolar, scale, offset_x, offset_y)
 

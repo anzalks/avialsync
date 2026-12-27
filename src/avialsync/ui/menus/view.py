@@ -13,7 +13,7 @@ from avialsync.core.settings_schema import setting_for
 from avialsync.ui import stimulus_blinker
 from avialsync.ui.controllers import calibration_controller, gap_view
 from avialsync.ui.i18n import tr
-from avialsync.ui.overlay_registry import OVERLAY_LAYERS, layer_for
+from avialsync.ui.overlay_registry import all_layers, layer_for
 from avialsync.ui.time_format import TimeDisplayMode
 
 if TYPE_CHECKING:
@@ -39,26 +39,48 @@ def apply_overlay_state(window: MainWindow) -> None:
 
 
 def build_overlays_menu(window: MainWindow, register: Register) -> None:
-    """Generate View -> Overlays from the registry, grouped.
-
-    Generated rather than hand-written: a hand-written menu is how the next
-    overlay ships without a switch, and every overlay must have one.
-    """
+    """Generate View -> Overlays from the registry, grouped."""
+    window.__dict__["_overlay_register"] = register
     window._overlay_actions = {}
+    _populate_overlays_menu_items(window, register, existing={})
+    window._apply_overlay_state()
+
+
+def rebuild_overlays_menu(window: MainWindow) -> None:
+    """Refresh View -> Overlays after dynamic plugin overlay layers are registered."""
+    overlays_menu = getattr(window, "_overlays_menu", None)
+    register = window.__dict__.get("_overlay_register")
+    if overlays_menu is None or not callable(register):
+        return
+    window.overlay_state.sync_registered_layers()
+    existing = dict(getattr(window, "_overlay_actions", {}))
+    overlays_menu.clear()
+    _populate_overlays_menu_items(window, register, existing=existing)
+    window._apply_overlay_state()
+
+
+def _populate_overlays_menu_items(
+    window: MainWindow, register: Register, *, existing: dict[str, QAction]
+) -> None:
     current_group = ""
-    for layer in OVERLAY_LAYERS:
+    for layer in all_layers():
         if current_group and layer.group != current_group:
             window._overlays_menu.addSeparator()
         current_group = layer.group
 
-        action = window._overlays_menu.addAction(tr(layer.label))
+        prev = existing.get(layer.overlay_id)
+        if prev is not None:
+            window._overlays_menu.addAction(prev)
+            prev.setChecked(window.overlay_state.is_visible(layer.overlay_id))
+            window._overlay_actions[layer.overlay_id] = prev
+            continue
+
+        action = QAction(tr(layer.label), window)
+        window._overlays_menu.addAction(action)
         action.setCheckable(True)
         action.setChecked(window.overlay_state.is_visible(layer.overlay_id))
         action.setToolTip(tr(layer.description))
         if layer.locked:
-            # Registered and shown, but not switchable. Greyed with the
-            # reason in the tooltip, so the exception stays visible rather
-            # than becoming folklore.
             action.setEnabled(False)
         else:
             action.toggled.connect(
@@ -77,21 +99,28 @@ def build_overlays_menu(window: MainWindow, register: Register) -> None:
         lambda m=blinker_menu: stimulus_blinker.populate_blinker_menu(window, m)
     )
     window._overlays_menu.addSeparator()
-    show_all = window._overlays_menu.addAction(tr("Show All"))
+    _add_show_hide_all_actions(window, register)
+
+
+def _add_show_hide_all_actions(window: MainWindow, register: Register) -> None:
+    prev_show = window.__dict__.get("_act_overlays_show_all")
+    prev_hide = window.__dict__.get("_act_overlays_hide_all")
+    if isinstance(prev_show, QAction) and isinstance(prev_hide, QAction):
+        window._overlays_menu.addAction(prev_show)
+        window._overlays_menu.addAction(prev_hide)
+        return
+    show_all = QAction(tr("Show All"), window)
+    window._overlays_menu.addAction(show_all)
     show_all.setToolTip(tr("Turn on every switchable video and 3D overlay layer"))
     show_all.triggered.connect(lambda: window._set_all_overlays(True))
     register(show_all, "View")
-    hide_all = window._overlays_menu.addAction(tr("Hide All"))
+    window.__dict__["_act_overlays_show_all"] = show_all
+    hide_all = QAction(tr("Hide All"), window)
+    window._overlays_menu.addAction(hide_all)
     hide_all.setToolTip(tr("Turn off every switchable video and 3D overlay layer"))
     hide_all.triggered.connect(lambda: window._set_all_overlays(False))
     register(hide_all, "View")
-
-    # Install the resolver now, not on the first toggle. `apply_overlays_to`
-    # is what a newly built pane goes through, and it returns early while
-    # there is no resolver -- so before this, the first camera of a fresh
-    # session kept whatever the canvas happened to construct itself with,
-    # and only a session restore or a toggle ever corrected it.
-    window._apply_overlay_state()
+    window.__dict__["_act_overlays_hide_all"] = hide_all
 
 
 def overlay_toggled(
@@ -125,7 +154,7 @@ def overlay_toggled(
 
 def set_all_overlays(window: MainWindow, visible: bool) -> None:
     """Show or hide every overlay that is not locked."""
-    for layer in OVERLAY_LAYERS:
+    for layer in all_layers():
         if not layer.locked:
             window._on_overlay_toggled(layer.overlay_id, visible)
 

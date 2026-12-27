@@ -147,7 +147,7 @@ def _edit_geometry(window: MainWindow, edit_menu: QMenu, _reg: Register) -> None
 
 
 def _edit_props(window: MainWindow, edit_menu: QMenu, _reg: Register) -> None:
-    """Add physical prop inspector and prop tracking feature selection commands."""
+    """Add physical prop inspector, ROI, analyzer, and prop feature selection commands."""
     window._act_add_prop = edit_menu.addAction(tr("Add Physical Prop…"))
     window._act_add_prop.setToolTip(tr("Open the physical props inspector"))
     window._act_add_prop.triggered.connect(window.props_app.show)
@@ -166,6 +166,30 @@ def _edit_props(window: MainWindow, edit_menu: QMenu, _reg: Register) -> None:
     _reg(window._act_pick_prop_features, "Edit")
     if window.props_app.panel is not None:
         window.props_app.panel.install_prop_features_action(window._act_pick_prop_features)
+
+    window._act_edit_rois = edit_menu.addAction(tr("Arena ROIs & Masks…"))
+    window._act_edit_rois.setToolTip(
+        tr("Draw 2D arena boundaries, multi-well grids, operant regions, and exclusion masks")
+    )
+    window._act_edit_rois.triggered.connect(lambda: window.roi_tool.open_dialog())
+    window._require(
+        window._act_edit_rois,
+        lambda: bool(window.video_grid.pane_paths()),
+        tr("Load at least one camera video before editing arena ROIs and masks."),
+    )
+    _reg(window._act_edit_rois, "Edit")
+
+    window._act_run_analyzer = edit_menu.addAction(tr("Run Video Tracker / Analyzer…"))
+    window._act_run_analyzer.setToolTip(
+        tr("Run an enabled classical particle tracker or video analyzer plugin in the background")
+    )
+    window._act_run_analyzer.triggered.connect(lambda: window.analyzer_host.open_dialog())
+    window._require(
+        window._act_run_analyzer,
+        lambda: bool(window.video_grid.pane_paths()) and bool(window.registry.analyzers()),
+        tr("Load a camera video and enable a video analyzer plugin first."),
+    )
+    _reg(window._act_run_analyzer, "Edit")
 
 
 def _edit_annotations(window: MainWindow, edit_menu: QMenu, _reg: Register) -> None:

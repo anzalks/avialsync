@@ -31,8 +31,11 @@ __all__ = [
 
 
 def has_active_place_mode(window: MainWindow) -> bool:
-    """Return whether any 3D-marker, wheel, or physical-prop click workflow is active."""
+    """Return whether any 3D-marker, wheel, ROI, or physical-prop click workflow is active."""
     if getattr(window, "_marker_placement", None) is not None:
+        return True
+    roi_tool = getattr(window, "roi_tool", None)
+    if roi_tool is not None and roi_tool.draft is not None:
         return True
     wheel_state = getattr(window, "wheel_state", None)
     if wheel_state is not None and (
@@ -70,6 +73,11 @@ def handle_escape_key(window: MainWindow, watched: QObject, event: QEvent) -> bo
             return False
     if not _belongs_to_window(window, watched):
         return False
+    roi_tool = getattr(window, "roi_tool", None)
+    if roi_tool is not None and roi_tool.draft is not None:
+        roi_tool.cancel_draft()
+        window.transport.set_status(tr("ROI clicks cancelled."), "info")
+        return True
     props = getattr(window, "props_app", None)
     if props is not None and (
         props.draft is not None or props.checking is not None or props.visual_tracking is not None
@@ -125,7 +133,7 @@ def prop_epipolar_sources(window: MainWindow) -> list[tuple[str, str, tuple[floa
     if props is None:
         return sources
     draft = props.draft
-    if draft is not None and draft.purpose != "belt_side":
+    if draft is not None and draft.purpose not in ("belt_side", "arena_2d"):
         if 0 <= draft.active < len(draft.points):
             point = draft.points[draft.active]
             lbl = (

@@ -1,0 +1,291 @@
+"""Non-modal dialog for interactive 2D arena ROIs, multi-well grids, and exclusion masks."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QShowEvent
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDialog,
+    QDoubleSpinBox,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QPushButton,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from avialsync.ui.accessibility import apply_accessibility
+from avialsync.ui.i18n import tr
+
+if TYPE_CHECKING:
+    from avialsync.ui.roi_tool import ROITool
+
+__all__ = ["ROIDialog"]
+
+
+class ROIDialog(QDialog):
+    """Configure and click-place per-camera ROIs, well plates, and exclusion masks."""
+
+    def __init__(self, tool: ROITool, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._tool = tool
+        self.setModal(False)
+        self.setWindowTitle(tr("Arena ROIs & Masks"))
+        self.setAccessibleName(tr("Arena ROIs and Masks dialog"))
+        self.setMinimumWidth(420)
+
+        root = QVBoxLayout(self)
+        self._build_camera_and_list(root)
+        self._build_new_roi_form(root)
+        self._build_action_buttons(root)
+        self.refresh()
+
+    def _build_camera_and_list(self, root: QVBoxLayout) -> None:
+        cam_form = QFormLayout()
+        self.camera_combo = QComboBox(self)
+        self.camera_combo.setAccessibleName(tr("Target camera"))
+        self.camera_combo.setAccessibleDescription(
+            tr("Choose the camera view whose arena ROIs and masks are shown and edited.")
+        )
+        self.camera_combo.currentIndexChanged.connect(self._on_camera_changed)
+        cam_form.addRow(tr("Camera"), self.camera_combo)
+        root.addLayout(cam_form)
+
+        self.roi_list = QListWidget(self)
+        self.roi_list.setAccessibleName(tr("Saved ROIs on selected camera"))
+        self.roi_list.setAccessibleDescription(
+            tr("Lists arena boundaries, zones, operant regions, and exclusion masks.")
+        )
+        self.roi_list.setMaximumHeight(130)
+        self.roi_list.currentRowChanged.connect(lambda _row: self._sync_button_states())
+        root.addWidget(self.roi_list)
+
+    def _build_new_roi_form(self, root: QVBoxLayout) -> None:
+        form = QFormLayout()
+        self.label_edit = QLineEdit(self)
+        self.label_edit.setPlaceholderText(tr("e.g. Open Field, Well Plate, Cue LED, Tether Clamp"))
+        self.label_edit.setAccessibleName(tr("New ROI label"))
+        self.label_edit.setAccessibleDescription(tr("Human-readable label for the next ROI."))
+        form.addRow(tr("Label"), self.label_edit)
+
+        self.shape_combo = QComboBox(self)
+        self.shape_combo.addItem(tr("Rectangle (2 corners)"), "rect")
+        self.shape_combo.addItem(tr("Circle (centre + rim)"), "circle")
+        self.shape_combo.addItem(tr("Polygon (multi-click)"), "polygon")
+        self.shape_combo.addItem(tr("Multi-well grid (4 corners)"), "well_grid")
+        self.shape_combo.setAccessibleName(tr("ROI shape"))
+        self.shape_combo.setAccessibleDescription(
+            tr("Geometric shape to click on the camera view.")
+        )
+        self.shape_combo.currentIndexChanged.connect(self._on_shape_changed)
+        form.addRow(tr("Shape"), self.shape_combo)
+
+        self.role_combo = QComboBox(self)
+        self.role_combo.addItem(tr("Arena boundary"), "arena")
+        self.role_combo.addItem(tr("Named zone"), "zone")
+        self.role_combo.addItem(tr("Operant hardware / LED"), "operant")
+        self.role_combo.addItem(tr("Exclusion mask"), "exclusion")
+        self.role_combo.setAccessibleName(tr("ROI semantic role"))
+        self.role_combo.setAccessibleDescription(
+            tr("Controls whether the region includes arena area, tags events, or masks clutter.")
+        )
+        form.addRow(tr("Role"), self.role_combo)
+        root.addLayout(form)
+        self._build_grid_controls(root)
+
+    def _build_grid_controls(self, root: QVBoxLayout) -> None:
+        self.grid_widget = QWidget(self)
+        grid_row = QHBoxLayout(self.grid_widget)
+        grid_row.setContentsMargins(0, 0, 0, 0)
+        self.rows_spin = QSpinBox(self.grid_widget)
+        self.rows_spin.setRange(1, 32)
+        self.rows_spin.setValue(8)
+        self.rows_spin.setPrefix(tr("Rows: "))
+        self.rows_spin.setAccessibleName(tr("Well-plate rows"))
+        self.rows_spin.setAccessibleDescription(tr("Number of well rows in the grid."))
+        self.cols_spin = QSpinBox(self.grid_widget)
+        self.cols_spin.setRange(1, 48)
+        self.cols_spin.setValue(12)
+        self.cols_spin.setPrefix(tr("Cols: "))
+        self.cols_spin.setAccessibleName(tr("Well-plate columns"))
+        self.cols_spin.setAccessibleDescription(tr("Number of well columns in the grid."))
+        self.radius_frac_spin = QDoubleSpinBox(self.grid_widget)
+        self.radius_frac_spin.setRange(0.10, 0.50)
+        self.radius_frac_spin.setSingleStep(0.02)
+        self.radius_frac_spin.setDecimals(2)
+        self.radius_frac_spin.setValue(0.42)
+        self.radius_frac_spin.setPrefix(tr("Well r: "))
+        self.radius_frac_spin.setAccessibleName(tr("Well radius fraction"))
+        self.radius_frac_spin.setAccessibleDescription(
+            tr("Well circle radius as a fraction of cell pitch.")
+        )
+        grid_row.addWidget(self.rows_spin)
+        grid_row.addWidget(self.cols_spin)
+        grid_row.addWidget(self.radius_frac_spin)
+        self.grid_widget.setVisible(False)
+        root.addWidget(self.grid_widget)
+
+    def _build_action_buttons(self, root: QVBoxLayout) -> None:
+        self.status_label = QLabel(
+            tr("Choose a shape and role, then click Start Clicking on Video."), self
+        )
+        self.status_label.setWordWrap(True)
+        root.addWidget(self.status_label)
+
+        click_row = QHBoxLayout()
+        self.start_btn = QPushButton(tr("Start Clicking on Video"), self)
+        self.undo_click_btn = QPushButton(tr("Undo Last Click"), self)
+        self.finish_poly_btn = QPushButton(tr("Finish Polygon"), self)
+        self.cancel_clicks_btn = QPushButton(tr("Cancel Clicks"), self)
+        for btn, desc in (
+            (self.start_btn, tr("Begin interactive ROI click placement on the selected camera.")),
+            (self.undo_click_btn, tr("Remove the most recent placement click.")),
+            (self.finish_poly_btn, tr("Close and save the polygon ROI from the current vertices.")),
+            (self.cancel_clicks_btn, tr("Discard unfinished ROI clicks.")),
+        ):
+            btn.setAccessibleName(btn.text())
+            btn.setAccessibleDescription(desc)
+            click_row.addWidget(btn)
+        root.addLayout(click_row)
+
+        manage_row = QHBoxLayout()
+        self.delete_btn = QPushButton(tr("Delete Selected ROI"), self)
+        self.clear_btn = QPushButton(tr("Clear Camera ROIs"), self)
+        self.close_btn = QPushButton(tr("Close"), self)
+        for btn, desc in (
+            (self.delete_btn, tr("Remove the highlighted ROI from this camera (undoable).")),
+            (self.clear_btn, tr("Remove all ROIs from this camera (undoable).")),
+            (self.close_btn, tr("Close the Arena ROIs dialog.")),
+        ):
+            btn.setAccessibleName(btn.text())
+            btn.setAccessibleDescription(desc)
+        manage_row.addWidget(self.delete_btn)
+        manage_row.addWidget(self.clear_btn)
+        manage_row.addStretch(1)
+        manage_row.addWidget(self.close_btn)
+        root.addLayout(manage_row)
+
+        self.start_btn.clicked.connect(self._start_clicking)
+        self.undo_click_btn.clicked.connect(self._tool.undo_last_click)
+        self.finish_poly_btn.clicked.connect(self._tool.finish_polygon)
+        self.cancel_clicks_btn.clicked.connect(self._tool.cancel_draft)
+        self.delete_btn.clicked.connect(self._delete_selected)
+        self.clear_btn.clicked.connect(self._clear_camera)
+        self.close_btn.clicked.connect(self.close)
+
+    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802
+        super().showEvent(event)
+        apply_accessibility(self)
+
+    def current_camera(self) -> str:
+        return str(self.camera_combo.currentData() or "")
+
+    def _on_camera_changed(self, _index: int) -> None:
+        self._refresh_list()
+        self._sync_button_states()
+
+    def _on_shape_changed(self, _index: int) -> None:
+        self.grid_widget.setVisible(self.shape_combo.currentData() == "well_grid")
+        self._sync_button_states()
+
+    def _start_clicking(self) -> None:
+        camera = self.current_camera()
+        if not camera:
+            return
+        shape = str(self.shape_combo.currentData() or "rect")
+        role = str(self.role_combo.currentData() or "arena")
+        label = self.label_edit.text().strip()
+        self._tool.start_draft(
+            camera,
+            shape=shape,
+            role=role,
+            label=label,
+            rows=int(self.rows_spin.value()),
+            cols=int(self.cols_spin.value()),
+            well_radius_fraction=float(self.radius_frac_spin.value()),
+        )
+
+    def _delete_selected(self) -> None:
+        item = self.roi_list.currentItem()
+        camera = self.current_camera()
+        if item is None or not camera:
+            return
+        roi_id = str(item.data(Qt.ItemDataRole.UserRole) or "")
+        if roi_id:
+            self._tool.delete_roi(camera, roi_id)
+
+    def _clear_camera(self) -> None:
+        camera = self.current_camera()
+        if camera:
+            self._tool.clear_camera(camera)
+
+    def set_status(self, text: str) -> None:
+        self.status_label.setText(text)
+
+    def refresh(self) -> None:
+        """Synchronize the camera dropdown, ROI list, and action enablement."""
+        selected = self.current_camera()
+        videos = self._tool.window.video_grid.pane_paths()
+        self.camera_combo.blockSignals(True)
+        self.camera_combo.clear()
+        for path in videos:
+            self.camera_combo.addItem(Path(path).name, path)
+        idx = self.camera_combo.findData(selected)
+        if idx >= 0:
+            self.camera_combo.setCurrentIndex(idx)
+        elif videos:
+            focused = self._tool.window._focused_video_path() or videos[0]
+            f_idx = self.camera_combo.findData(focused)
+            self.camera_combo.setCurrentIndex(max(0, f_idx))
+        self.camera_combo.blockSignals(False)
+        self._refresh_list()
+        self._sync_button_states()
+
+    def _refresh_list(self) -> None:
+        self.roi_list.clear()
+        camera = self.current_camera()
+        if not camera:
+            return
+        for roi in self._tool.window.roi_store.for_camera(camera):
+            item = QListWidgetItem(_describe_roi(roi))
+            item.setData(Qt.ItemDataRole.UserRole, roi.roi_id)
+            self.roi_list.addItem(item)
+
+    def _sync_button_states(self) -> None:
+        camera = self.current_camera()
+        draft = self._tool.draft
+        has_cam = bool(camera)
+        rois = self._tool.window.roi_store.for_camera(camera) if has_cam else ()
+        self.start_btn.setEnabled(has_cam)
+        self.undo_click_btn.setEnabled(draft is not None and bool(draft.clicks))
+        self.finish_poly_btn.setEnabled(
+            draft is not None and draft.shape == "polygon" and len(draft.clicks) >= 3
+        )
+        self.cancel_clicks_btn.setEnabled(draft is not None)
+        self.delete_btn.setEnabled(self.roi_list.currentItem() is not None)
+        self.clear_btn.setEnabled(bool(rois))
+
+
+def _describe_roi(roi: Any) -> str:
+    kind = type(roi).__name__.removesuffix("ROI")
+    if hasattr(roi, "rows") and hasattr(roi, "cols"):
+        detail = f"{roi.rows}×{roi.cols}"
+    elif hasattr(roi, "width") and hasattr(roi, "height"):
+        detail = f"{roi.width:.0f}×{roi.height:.0f} px"
+    elif hasattr(roi, "radius"):
+        detail = f"r={roi.radius:.0f} px"
+    elif hasattr(roi, "vertices"):
+        detail = f"{len(roi.vertices)} pts"
+    else:
+        detail = ""
+    suffix = f" ({detail})" if detail else ""
+    return f"{roi.label} · {kind}{suffix} [{roi.role}]"

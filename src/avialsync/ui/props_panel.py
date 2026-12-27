@@ -36,10 +36,12 @@ from avialsync.core.physical_props import (
 from avialsync.core.prop_file import prop_kind
 from avialsync.ui.about import docs_url
 from avialsync.ui.action_button import ActionButton
+from avialsync.ui.arena_prop_controls import ArenaPropControls
 from avialsync.ui.belt_placement_controls import BeltPlacementControls
 from avialsync.ui.empty_note import WRAP_WIDTH_PX, EmptyNote
 from avialsync.ui.i18n import tr
 from avialsync.ui.ladder_pattern_controls import LadderPatternControls
+from avialsync.ui.optical_prop_controls import OpticalPropControls
 from avialsync.ui.prop_record_controls import PropRecordActions
 from avialsync.ui.step_panel import StepPanel
 
@@ -167,6 +169,7 @@ class PropsPanel(QWidget):
         self.kind.addItem(tr("Wheel"), "wheel")
         self.kind.addItem(tr("Belt"), "belt")
         self.kind.addItem(tr("Ball"), "ball")
+        self.kind.addItem(tr("Arena / Apparatus"), "arena")
         self.kind.setAccessibleName(tr("Physical prop kind"))
         self.kind.setAccessibleDescription(tr("Choose the apparatus to add."))
         self.name = QLineEdit(self)
@@ -776,6 +779,12 @@ class PropsPanel(QWidget):
         # together at the top instead of distributing the surplus between forms.
         layout.addStretch()
         self.editor_stack.addWidget(self.ball_editor)
+        self.arena_editor = ArenaPropControls(self.editor_stack)
+        self.editor_stack.addWidget(self.arena_editor)
+        self.optical_controls = OpticalPropControls(self)
+        panel_layout = self.layout()
+        if panel_layout is not None:
+            panel_layout.addWidget(self.optical_controls)
         for combo in self.ball_channels:
             combo.currentIndexChanged.connect(self._update_motion_enablement)
 
@@ -1119,7 +1128,7 @@ class PropsPanel(QWidget):
         kind = str(self.kind.currentData() or "ladder")
         self.empty_note.setText(
             tr("Enter a name and geometry, then choose Save.")
-            if kind in ("belt", "ball")
+            if kind in ("belt", "ball", "arena")
             else tr("Name a ladder and choose Add ladder, then click its steps.")
         )
         self.empty_note.setVisible(kind != "wheel" and not any(True for _ in self._store))
@@ -1136,12 +1145,14 @@ class PropsPanel(QWidget):
         self.create_button.setVisible(kind in {"ladder", "wheel"})
         self.create_button.setCheckable(kind == "wheel")
         self._update_create_button()
-        page = {"ladder": self.ladder_editor, "belt": self.belt_editor, "ball": self.ball_editor}
+        page = {
+            "ladder": self.ladder_editor,
+            "belt": self.belt_editor,
+            "ball": self.ball_editor,
+            "arena": self.arena_editor,
+        }
         if kind in page:
             self.editor_stack.setCurrentWidget(page[kind])
-            # A stack is as wide as its widest page, hidden ones included, so
-            # the belt editor set the width of the ladder editor too. Only the
-            # page on show takes part in layout.
             for widget in page.values():
                 policy = (
                     QSizePolicy.Policy.Preferred
@@ -1267,6 +1278,8 @@ class PropsPanel(QWidget):
             self.belt_steps.set_instruction(message)
         elif kind == "ball":
             self.ball_steps.set_instruction(message)
+        elif kind == "arena":
+            self.arena_editor.step_panel.set_instruction(message)
 
     def set_activity(
         self,
@@ -1297,7 +1310,7 @@ class PropsPanel(QWidget):
         selected = self._store.get(self.current_prop())
         exists = selected is not None and prop_kind(selected) == kind
         self.records.set_available(
-            can_save=self._saving_available and (exists or kind in ("belt", "ball")),
+            can_save=self._saving_available and (exists or kind in ("belt", "ball", "arena")),
             can_remove=exists,
             save_reason=tr("Open a camera video or 3D tracking recording before saving a prop.")
             if not self._saving_available
@@ -1367,6 +1380,19 @@ class PropsPanel(QWidget):
             ),
             (self.belt_placement.place, self._drafting, tr("Start placement clicks first.")),
             (self.belt_placement.cancel, self._busy, tr("Nothing is being clicked.")),
+            (
+                self.arena_editor.previous_point,
+                self._drafting and self._can_previous,
+                tr("Already on the first anchor.") if self._drafting else no_clicks,
+            ),
+            (self.arena_editor.next_point, self._drafting, no_clicks),
+            (
+                self.arena_editor.undo_click,
+                self._drafting and self._can_undo_click,
+                tr("No clicks to undo yet.") if self._drafting else no_clicks,
+            ),
+            (self.arena_editor.place_button, self._drafting, no_clicks),
+            (self.arena_editor.cancel_button, self._busy, tr("Nothing is being clicked.")),
         )
         for button, ready, reason in offers:
             button.setEnabled(ready)

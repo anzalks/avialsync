@@ -9,6 +9,7 @@ from typing import Any
 from avialsync.core.prop_feature_catalog import (
     DERIVED_CHANNEL_UNITS,
     PropFeatureSpec,
+    _arena_features,
     _ball_features,
     _belt_features,
     _ladder_features,
@@ -31,6 +32,7 @@ __all__ = [
     "PropFeatureSpec",
     "PropTrackingConfig",
     "PropTrackingSelectionStore",
+    "_arena_features",
     "_ball_features",
     "_belt_features",
     "_ladder_features",

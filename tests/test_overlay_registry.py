@@ -9,6 +9,8 @@ production code called, and the camera name and timecode had no switch at all.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from PySide6.QtWidgets import QApplication
 from shiboken6 import isValid
@@ -16,11 +18,15 @@ from shiboken6 import isValid
 from avialsync.core.session import SessionState
 from avialsync.ui import recovery
 from avialsync.ui.main_window import MainWindow
+from avialsync.ui.menus.view import rebuild_overlays_menu
 from avialsync.ui.overlay_registry import (
     OVERLAY_LAYERS,
     OverlayState,
+    all_layers,
+    clear_plugin_layers,
     default_visible_for,
     layer_for,
+    register_plugin_layers,
 )
 from avialsync.ui.video_overlay import PaintCanvas
 
@@ -39,6 +45,7 @@ EXPECTED_INVENTORY = {
     "tracking.wheel",
     "tracking.wheel_hidden",
     "tracking.props",
+    "tracking.rois",
     "tracking.reprojection",
     "tracking.reprojection_skeleton",
     "tracking.3d_point_labels",
@@ -50,6 +57,13 @@ EXPECTED_INVENTORY = {
     "camera.no_footage",
     "export.frame_number",
 }
+
+
+@pytest.fixture(autouse=True)
+def clean_dynamic_plugin_layers():
+    clear_plugin_layers()
+    yield
+    clear_plugin_layers()
 
 
 @pytest.fixture(autouse=True)
@@ -289,6 +303,7 @@ def test_the_canvas_starts_at_the_registry_default_not_its_own(qapp: QApplicatio
     assert canvas._corrections_visible is default_visible_for("tracking.corrections")
     assert canvas._show_legend is default_visible_for("tracking.legend")
     assert canvas._props_visible is default_visible_for("tracking.props")
+    assert canvas._rois_visible is default_visible_for("tracking.rois")
     assert canvas._reprojection_visible is default_visible_for("tracking.reprojection")
     assert canvas._reprojection_skeleton_visible is default_visible_for(
         "tracking.reprojection_skeleton"
@@ -359,3 +374,31 @@ def test_3d_labels_follow_the_action_and_undo_independently_of_video(
     window._apply_overlay_state()
     assert not canvas.point_labels_visible
     assert not checkbox.isChecked()
+
+
+def test_dynamic_plugin_overlay_registration_rebuilds_menu_and_persists(
+    window: MainWindow,
+) -> None:
+    """Plugin-declared overlay layers register dynamically and support undoable toggles."""
+    spec = SimpleNamespace(
+        overlay_id="plugin.particle_tracker.detections",
+        label="Particle tracker ellipses & headings",
+        group="Plugins",
+        default_visible=True,
+        per_camera=True,
+        description="Classical segmentation ellipses, headings, and tail polylines.",
+    )
+    added = register_plugin_layers((spec,))
+    assert len(added) == 1
+    assert any(layer.overlay_id == spec.overlay_id for layer in all_layers())
+    rebuild_overlays_menu(window)
+
+    assert spec.overlay_id in window._overlay_actions
+    action = window._overlay_actions[spec.overlay_id]
+    assert action.isChecked() is True
+    window._on_overlay_toggled(spec.overlay_id, False, camera="/tmp/cam1.mp4")
+    assert window.overlay_state.is_visible(spec.overlay_id, "/tmp/cam1.mp4") is False
+    assert window.overlay_state.is_visible(spec.overlay_id, "/tmp/cam2.mp4") is True
+
+    window.document.undo(window._mutations)
+    assert window.overlay_state.is_visible(spec.overlay_id, "/tmp/cam1.mp4") is True

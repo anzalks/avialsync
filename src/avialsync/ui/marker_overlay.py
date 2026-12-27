@@ -105,6 +105,11 @@ class MarkerOverlayMixin(PointEditMixin):
         self._wheel_hidden_visible = False
         self._props: Callable[[float], list[PropDrawing]] | None = None
         self._props_visible = default_visible_for("tracking.props")
+        self._rois: (
+            Callable[[float], tuple[Sequence[object], Sequence[tuple[float, float]], str]] | None
+        ) = None
+        self._rois_visible = default_visible_for("tracking.rois")
+        self._plugin_overlays: Callable[[float], Sequence[object]] | None = None
         self._epipolar: Callable[[float], list[tuple[str, object]]] | None = None
         self._epipolar_visible = default_visible_for("tracking.epipolar")
         self._blinker: Callable[[float], list[tuple[int, int, int]]] | None = None
@@ -140,6 +145,25 @@ class MarkerOverlayMixin(PointEditMixin):
     def set_props_visible(self, visible: bool) -> None:
         """Apply the registered props overlay switch."""
         self._props_visible = visible
+        self.update()
+
+    def set_roi_source(
+        self,
+        source: Callable[[float], tuple[Sequence[object], Sequence[tuple[float, float]], str]]
+        | None,
+    ) -> None:
+        """Supply per-camera arena ROIs and active draft click points."""
+        self._rois = source
+        self.update()
+
+    def set_rois_visible(self, visible: bool) -> None:
+        """Apply the registered arena ROIs overlay switch."""
+        self._rois_visible = bool(visible)
+        self.update()
+
+    def set_plugin_overlay_source(self, source: Callable[[float], Sequence[object]] | None) -> None:
+        """Supply visible plugin frame overlays for this camera at master time."""
+        self._plugin_overlays = source
         self.update()
 
     def set_custom_markers(self, markers: dict[int, list[tuple[str, float, float]]]) -> None:

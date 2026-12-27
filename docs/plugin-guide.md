@@ -330,6 +330,81 @@ There is no trigger-plugin kind. A loader declares a trigger line on the channel
 `frame_trigger`, `sync_train` or `sparse_events`. The sync wizard starts from the declared kind;
 the user still accepts the fit. See [Trigger lines](plugins/trigger-lines.md).
 
+## Video analyzer plugins
+
+Subclass `VideoAnalyzerPlugin` (`avialsync.core.source` / `avialsync.core.analyzer_api`) and publish
+under the `avialsync.analyzers` entry-point group (or drop a single `.py` file or package folder into
+`~/.avialsync/plugins/`):
+
+```toml
+[project.entry-points."avialsync.analyzers"]
+particle_tracker = "avialsync_plugin_particle_tracker:ClassicalParticleTrackerPlugin"
+```
+
+```python
+from avialsync.core.analyzer_api import (
+    AnalyzerContext,
+    AnalyzerResult,
+    GeneratedTrackArtifact,
+    OverlayLayerSpec,
+    VideoAnalyzerPlugin,
+)
+from avialsync.engine.pyav_reader import PyAVReader
+
+
+class MyTrackerPlugin(VideoAnalyzerPlugin):
+    @classmethod
+    def display_name(cls) -> str:
+        return "Classical Particle & Arena Tracker"
+
+    @classmethod
+    def overlay_layers(cls) -> tuple[OverlayLayerSpec, ...]:
+        return (
+            OverlayLayerSpec(
+                overlay_id="plugin.my_tracker.detections",
+                label="Tracker ellipses & headings",
+                group="Plugins",
+                default_visible=True,
+                per_camera=True,
+                description="Detected body ellipses and orientation vectors.",
+            ),
+        )
+
+    def analyze(self, context: AnalyzerContext, progress, is_cancelled) -> AnalyzerResult:
+        for cam in context.cameras:
+            reader = PyAVReader(cam.media_path)
+            try:
+                for frame_idx, pts, grey in reader.iter_frames(native_greyscale=True):
+                    if is_cancelled():
+                        return AnalyzerResult()
+                    ...
+            finally:
+                reader.close()
+        return AnalyzerResult(artifacts=(...), overlays={...}, summary="Tracked 1 camera.")
+```
+
+Key guarantees of the `VideoAnalyzerPlugin` contract (`D-263`, `D-265`):
+
+- **Headless & cooperative:** `analyze(context, progress, is_cancelled)` runs off the UI thread on a
+  registered `VideoAnalyzerWorker` (`Edit → Run Video Tracker / Analyzer…`), must not import `PySide6`
+  or `cv2`, and checks `is_cancelled()` during frame iteration.
+- **Native-depth sequential streaming:** `PyAVReader.iter_frames(..., native_greyscale=True)` yields
+  `(frame_index, pts_seconds, array)` sequentially without thrashing the interactive scrub cache,
+  preserving `uint16` dynamic range on 10/12/14/16-bit greyscale footage (`D-093`).
+- **Arena ROIs & exclusion masks:** each `CameraAnalyzerInput` carries user-authored `rois` (`RectROI`,
+  `CircleROI`, `PolygonROI`, `WellGridROI` from `<video>_avialroi.toml`); use
+  `avialsync.core.rois.combined_arena_mask(cam.rois, shape)` for vectorized NumPy inclusion/exclusion masking.
+- **Standard CSV outputs & non-mutating prop proposals:** write 1-row-per-frame DeepLabCut 2D CSVs,
+  3D coordinate CSVs, and trigger-tagged event/kinematic CSVs via `avialsync.core.classical_csv_writer`
+  (`write_dlc_2d_csv`, `write_tracked_3d_csv`, `write_event_timeseries_csv`) so outputs immediately
+  unlock `Fix Tracker`, `Fix Identities…`, `Previous/Next Suspect Frame`, `Align`, and `Stimulus Blinker`.
+  Any `PropMotionProposal` returned in `AnalyzerResult.prop_proposals` is shown to the user for explicit
+  review and acceptance (`Rule 8`) before mutating a physical prop.
+- **Dynamic registered overlays:** layers declared in `overlay_layers()` appear automatically in
+  **View → Overlays** and per-camera right-click menus (`D-090`), painting `PluginFrameOverlay`
+  ellipses, polylines, and vectors in CVD-safe colours paired with glyphs and dashes (`D-094`).
+  See `examples/plugins/avialsync_plugin_particle_tracker/` for a complete reference implementation.
+
 Keep laboratory-specific parsing and semantics in the plugin. AvialSync
 preserves raw timestamps, performs the alignment, shows the matched evidence
 and fit quality, and requires user acceptance before changing a source mapping.

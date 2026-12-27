@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, TypeVar
 
+from avialsync.core.arena_prop_io import arena_sections, parse_arena_document
+from avialsync.core.arena_props import ArenaProp
 from avialsync.core.artifact_io import read_text
 from avialsync.core.errors import PropModelError
 from avialsync.core.physical_props import (
@@ -62,6 +64,7 @@ __all__ = [
     "write_belt",
     "write_ball",
     "write_wheel",
+    "write_arena",
     "write_removed",
     "read_prop_records",
     "read_props",
@@ -71,7 +74,7 @@ logger = logging.getLogger(__name__)
 PROP_SUFFIX = "_prop.toml"
 PROP_VERSION = 3
 _HEADER = "# AvialSync physical prop. Camera clicks are the authority."
-PropKind = Literal["ladder", "wheel", "belt", "ball"]
+PropKind = Literal["ladder", "wheel", "belt", "ball", "arena"]
 PropRecord = PhysicalProp
 _WINDOWS_RESERVED = (
     {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
@@ -133,7 +136,7 @@ def _assert_owned(target: Path, name: str, kind: PropKind) -> bool:
         stored_kind = head.get("kind")
         if (
             _integer(head["version"]) != PROP_VERSION
-            or stored_kind not in ("ladder", "wheel", "belt", "ball")
+            or stored_kind not in ("ladder", "wheel", "belt", "ball", "arena")
             or _text(head["name"]) != name
         ):
             raise PropModelError("A different or newer prop file already uses this name.")
@@ -342,6 +345,8 @@ def prop_kind(prop: PropRecord) -> PropKind:
         return "belt"
     if isinstance(prop, BallProp):
         return "ball"
+    if isinstance(prop, ArenaProp):
+        return "arena"
     raise PropModelError("This physical-prop kind cannot be saved.")
 
 
@@ -377,6 +382,8 @@ def write_prop(folder: Path | str, prop: PropRecord, *, overwrite_existing: bool
         lines += _belt_sections(prop, folder)
     elif isinstance(prop, BallProp):
         lines += _ball_sections(prop, folder)
+    elif isinstance(prop, ArenaProp):
+        lines += arena_sections(prop)
     else:
         lines += wheel_sections(prop, folder)
     lines += context_sections(prop.context, folder)
@@ -401,6 +408,11 @@ def write_ball(folder: Path | str, ball: BallProp, *, overwrite_existing: bool =
 def write_wheel(folder: Path | str, wheel: Wheel, *, overwrite_existing: bool = True) -> Path:
     """Write wheel clicks, fit, and binding in the generalized format."""
     return write_prop(folder, wheel, overwrite_existing=overwrite_existing)
+
+
+def write_arena(folder: Path | str, arena: ArenaProp, *, overwrite_existing: bool = True) -> Path:
+    """Write arena geometry, parameters, and placement clicks in the generalized format."""
+    return write_prop(folder, arena, overwrite_existing=overwrite_existing)
 
 
 def write_removed(
@@ -720,7 +732,7 @@ def _parse(
     if _flag(head, "removed"):
         return None, None
     kind = head.get("kind")
-    if kind not in ("ladder", "wheel", "belt", "ball"):
+    if kind not in ("ladder", "wheel", "belt", "ball", "arena"):
         return None, PropFileIssue(path.name, "unsupported_kind", str(kind))
     prop: PropRecord
     if kind == "ladder":
@@ -732,6 +744,8 @@ def _parse(
         prop = wheel
     elif kind == "belt":
         prop = _parse_belt(head, document, path.parent)
+    elif kind == "arena":
+        prop = parse_arena_document(head, document)
     else:
         prop = _parse_ball(head, document, path.parent)
     if prop.name != _text(head["name"]) or prop_path(path.parent, prop.name) != path:
@@ -756,7 +770,7 @@ def read_prop_records(
             head = _mapping(document["prop"])
             if (
                 _integer(head["version"]) == PROP_VERSION
-                and head.get("kind") in ("ladder", "wheel", "belt", "ball")
+                and head.get("kind") in ("ladder", "wheel", "belt", "ball", "arena")
                 and _flag(head, "removed")
             ):
                 name = _text(head["name"])

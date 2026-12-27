@@ -48,6 +48,7 @@ def toggle_point_edit_mode(window: MainWindow, enabled: bool) -> None:
         wheel_controller.stop_checking(window)
         wheel_rotation.stop(window)
         window.props_app.cancel_step()
+        window.roi_tool.cancel_draft()
     if enabled and window.clock.state.playing:
         # Same route the K shortcut takes, so the transport button, the
         # player, and the clock stay in agreement.

@@ -633,16 +633,42 @@ be cleared or undone. Clicking a visual mark replaces the prop's channel motion 
 
 The wheel has its own workflow, described in [Placing a running wheel](#placing-a-running-wheel).
 
-Any accepted wheel, ladder, belt, or ball can also export frame-matched 3D (`<Prop>_prop_3d.csv`) and
+Any accepted wheel, ladder, belt, ball, or arena can also export frame-matched 3D (`<Prop>_prop_3d.csv`) and
 per-camera 2D (`<Camera>_<Prop>_prop_2d.csv`) tracking CSVs from **File → Export Changes…** or the
-**Exports** tab (one-camera side-view belts and one-camera uncalibrated ladders offer their 2D camera
+**Exports** tab (one-camera side-view belts, one-camera arenas, and one-camera uncalibrated ladders offer their 2D camera
 CSV targets without inventing a 3D CSV). Use **Edit → Pick Prop Tracking Features…** (also on the
 **Props** tab and in **Export Changes**) to choose which landmarks (including **Clicked Reference
 Only** for clicked wheel bars or ladder steps), output targets (3D, per-camera 2D), and optional
 derived kinematic channels (`turn_deg`, `angular_velocity_deg_s`, `rim_speed`, `travel`, `speed`,
-`quat_w` / `qx` / `qy` / `qz`, `angular_speed_deg_s`) are written, or select **Plot Derived Channels**
+`quat_w` / `qx` / `qy` / `qz`, `angular_speed_deg_s`, `rpm`, `surface_speed`) are written, or select **Plot Derived Channels**
 to plot the prop's kinematic traces directly on the timeline. Exported 3D and 2D prop CSVs re-open
 1-to-1 in AvialSync through `3D Tracking (EKS)` and `Tracking Data (2D/3D)`.
+
+### Arenas, optical prop kinematics, operant TTLs, and classical video tracking
+
+- **Arena / Apparatus (`Props` → `Kind: Arena / Apparatus`):** place standardized behavioral arenas and
+  mazes (`open_field_box`, `circular_arena`, `y_maze`, `t_maze`, `plus_maze`, `radial_arm`, `barnes`,
+  `water_maze`, `beam`, `rotarod`, `zone_object`, `pendulum`) from either calibrated multi-camera 3D
+  clicks or single-camera metric `PlaneView` clicks and physical dimensions. Clicked anchors draw solid
+  while derived behavioral zones (center/border/corners, hub/arms, Barnes holes, water-maze platform,
+  foot-fault plane) draw dashed across 2D cameras and the 3D view (`View → Overlays → Physical props`).
+- **Optical & Interaction Tools (`Props`):** extract encoder-free wheel spoke rotation, rectified belt
+  speed/lap visual frames, or FicTrac-style speckled-ball 3-DOF rotation directly from video on a
+  background task—always presented as an explicit proposal for you to review and apply—or detect
+  visual operant LEDs, beam breaks, levers/doors, and lickspout bouts into trigger-ready synthetic TTL
+  CSVs, and compute animal-to-prop distance, egocentric bearing, head-gaze, zone-occupancy, and
+  ladder/beam foot-slip traces from loaded pose tracks.
+- **Arena ROIs & Masks (`Edit → Arena ROIs & Masks…`):** click 2D rectangles, circles, polygons,
+  `rows × cols` multi-well plates (e.g. 24- or 96-well plates), operant regions, and cross-hatched
+  exclusion masks on any camera view (`View → Overlays → Arena ROIs and masks`), saved undoably in
+  `<video>_avialroi.toml` beside the video and in `.avv` sessions.
+- **Classical Video Tracker & Analyzers (`Edit → Run Video Tracker / Analyzer…`):** run enabled
+  `VideoAnalyzerPlugin` analyzers—including the built-in zero-AI **Classical Particle & Arena Tracker**
+  (with presets for walking/tethered-WBA flies, multi-well larval zebrafish, wireless rodents with
+  noise-calibrated freezing, and wired electrophysiology/miniscope rodents with 4-stage cable erasure
+  and dual-LED headstage tracking)—across the full recording or active A–B loop. Generated 2D/3D pose
+  and kinematic CSVs import automatically so you can inspect overlays (`View → Overlays`) and refine
+  any frame immediately with **Fix Tracker**, **Fix Identities…**, and **Previous / Next Suspect Frame**.
 
 ![Pick Prop Tracking Features selecting wheel landmarks, 3D/2D CSV targets, and derived kinematic channels](../_static/screenshots/feature_prop_tracking_dialog.png)
 

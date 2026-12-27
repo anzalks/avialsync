@@ -8,6 +8,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from avialsync.core.arena_props import ArenaProp
 from avialsync.core.calibration import CameraModel
 from avialsync.core.ladder_support import lay_out_rungs, rung_places
 from avialsync.core.physical_props import (
@@ -47,6 +48,8 @@ DERIVED_CHANNEL_UNITS: dict[str, str] = {
     "quat_qy": "",
     "quat_qz": "",
     "angular_speed_deg_s": "deg/s",
+    "rpm": "rpm",
+    "surface_speed": "",
 }
 
 
@@ -133,6 +136,8 @@ def prop_has_3d_geometry(
         return True
     if isinstance(prop, BeltProp):
         return prop.side_view is None
+    if isinstance(prop, ArenaProp):
+        return prop.has_3d()
     return len(ladder_feature_points(prop, cameras or {})) > 0
 
 
@@ -147,6 +152,8 @@ def prop_features_for(
         return _ladder_features(prop, cameras or {})
     if isinstance(prop, BeltProp):
         return _belt_features(prop)
+    if isinstance(prop, ArenaProp):
+        return _arena_features(prop)
     return _ball_features(prop)
 
 
@@ -183,6 +190,13 @@ def derived_specs_for_prop(
             (f"{resolved}_quat_qy", "Orientation quaternion y", ""),
             (f"{resolved}_quat_qz", "Orientation quaternion z", ""),
             (f"{resolved}_angular_speed_deg_s", "Angular speed (deg/s)", "deg/s"),
+        )
+    if isinstance(prop, ArenaProp) and prop.shape == "rotarod":
+        unit = prop.units
+        speed_unit = f"{unit}/s" if unit else "units/s"
+        return (
+            (f"{resolved}_rpm", "Rotarod speed (rpm)", "rpm"),
+            (f"{resolved}_surface_speed", f"Rotarod surface speed ({speed_unit})", speed_unit),
         )
     return ()
 
@@ -425,4 +439,25 @@ def _ball_features(ball: BallProp) -> tuple[PropFeatureSpec, ...]:
                     clicked_reference=True,
                 )
             )
+    return tuple(specs)
+
+
+def _arena_features(arena: ArenaProp) -> tuple[PropFeatureSpec, ...]:
+    specs: list[PropFeatureSpec] = []
+    anchor_count = len(arena.points_3d) if arena.has_3d() else len(arena.clicks)
+    for idx in range(anchor_count):
+        specs.append(
+            PropFeatureSpec(
+                f"anchor_{idx + 1}",
+                f"Anchor {idx + 1}",
+                "Apparatus anchors",
+                clicked_reference=True,
+            )
+        )
+    for zone in arena.zones():
+        specs.append(PropFeatureSpec(f"zone_{zone.zone_id}", zone.label, "Arena zones"))
+    if arena.shape == "rotarod":
+        specs.append(PropFeatureSpec("rod_mark", "Rotarod phase mark", "Moving material"))
+    elif arena.shape == "pendulum":
+        specs.append(PropFeatureSpec("bob", "Pendulum bob", "Moving material"))
     return tuple(specs)

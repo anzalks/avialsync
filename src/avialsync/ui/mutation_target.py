@@ -308,16 +308,22 @@ class WindowMutationTarget:
 
     def set_physical_prop(self, name: str, prop: object) -> None:
         """Accept or remove a typed prop through undo and generalized persistence."""
+        from avialsync.core.arena_props import ArenaProp
         from avialsync.core.physical_props import BallProp, BeltProp, Ladder
         from avialsync.core.wheel import Wheel
         from avialsync.ui.prop_tracking_channels import cleanup_derived_prop_channels
 
-        value = prop if isinstance(prop, (Ladder, BeltProp, BallProp, Wheel)) else None
+        value = prop if isinstance(prop, (Ladder, BeltProp, BallProp, Wheel, ArenaProp)) else None
         with self.replaying():
             if value is None:
                 cleanup_derived_prop_channels(self._window, name)
             if self._window.props_app.store.set(name, value):
                 self._window.props_app.persist(name)
+
+    def set_camera_rois(self, camera_id: str, rois: tuple[Any, ...]) -> None:
+        """Apply an undoable per-camera arena ROI edit and persist ``_avialroi.toml``."""
+        with self.replaying():
+            self._window.roi_tool.apply_camera_rois(camera_id, rois)
 
     def set_ladder_step(
         self,

@@ -42,6 +42,15 @@ _KNOWN_WRITERS: dict[str, str] = {
     ),
     "core/prop_tracking_export.py:write_prop_3d_csv": "Streams into publish's temporary CSV path.",
     "core/prop_tracking_export.py:write_prop_2d_csv": "Streams into publish's temporary CSV path.",
+    "core/classical_csv_writer.py:_stream_dlc_2d_csv": (
+        "Streams into publish's temporary CSV path."
+    ),
+    "core/classical_csv_writer.py:_stream_tracked_3d_csv": (
+        "Streams into publish's temporary CSV path."
+    ),
+    "core/classical_csv_writer.py:_stream_event_timeseries_csv": (
+        "Streams into publish's temporary CSV path."
+    ),
     "core/annotation_io.py:write_marker_rows": "Writes publish's temporary CSV path.",
     "core/dlc_export.py:write_labeled_data": "Writes publish's temporary CSV path.",
     "core/session_io.py:save_session_file": "Writes publish's temporary JSON and NPZ paths.",

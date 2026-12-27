@@ -86,6 +86,8 @@ def reload_plugins(window: MainWindow) -> None:
         )
     else:
         window.notifications.show_success(tr("{count} plugins loaded.").format(count=count))
+    if window.analyzer_host.dialog is not None:
+        window.analyzer_host.dialog.refresh()
 
 
 def _set_enabled(window: MainWindow, key: str, enabled: bool) -> None:
@@ -96,6 +98,8 @@ def _set_enabled(window: MainWindow, key: str, enabled: bool) -> None:
         disabled.add(key)
     app_settings().setValue(DISABLED_KEY, sorted(disabled))
     apply_disabled(window.registry)
+    if window.analyzer_host.dialog is not None:
+        window.analyzer_host.dialog.refresh()
 
 
 def fill_plugin_menu(window: MainWindow, menu: QMenu) -> None:

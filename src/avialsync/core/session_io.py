@@ -179,6 +179,17 @@ def parse_trigger_entries(data: dict[str, Any], factory: Callable[..., _EntryT])
     ]
 
 
+def parse_camera_rois(raw: object) -> dict[str, list[dict[str, Any]]]:
+    """Deserialise per-camera ROI dictionaries from a session payload."""
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        str(camera): [dict(item) for item in items if isinstance(item, dict)]
+        for camera, items in raw.items()
+        if camera and isinstance(items, (list, tuple))
+    }
+
+
 def exact_pair_filename(master: NDArray[np.float64], source: NDArray[np.float64]) -> str:
     """Return a content-addressed ``.npz`` filename for an exact mapping pair."""
     master_c = np.ascontiguousarray(master, dtype=np.float64)

@@ -31,9 +31,12 @@ still easier to read stretched. An identity window costs it nothing.
 from __future__ import annotations
 
 import dataclasses
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
+
+if TYPE_CHECKING:
+    import av
 
 __all__ = [
     "SourceFormat",
@@ -42,6 +45,7 @@ __all__ = [
     "build_lut",
     "auto_levels",
     "auto_levels_for_frame",
+    "extract_native_greyscale",
     "to_display_array",
 ]
 
@@ -293,6 +297,51 @@ def _contiguous(array: np.ndarray) -> np.ndarray:
     Aligned footage pays one flag read.
     """
     return array if array.flags["C_CONTIGUOUS"] else np.ascontiguousarray(array)
+
+
+def extract_native_greyscale(frame: av.VideoFrame) -> np.ndarray:
+    """Extract a C-contiguous 2D greyscale plane preserving >8-bit dynamic range (D-093, D-102).
+
+    High-bit-depth sources (10/12/14/16-bit) return ``uint16`` without passing
+    through 8-bit ``rgb24`` swscale conversion.  Eight-bit sources return a
+    C-contiguous ``(H, W)`` ``uint8`` luminance plane.
+    """
+    source = probe_format(frame)
+    if source.is_high_bit_depth:
+        if source.is_greyscale:
+            extracted = _extract_high_depth_greyscale(frame, source)
+            if extracted is not None:
+                native, effective_source = extracted
+                if np.issubdtype(native.dtype, np.floating) or effective_source.bits > 16:
+                    full_scale = (
+                        1.0
+                        if np.issubdtype(native.dtype, np.floating)
+                        else float(effective_source.levels_count - 1)
+                    )
+                    scaled = np.clip(native.astype(np.float32) / full_scale, 0.0, 1.0)
+                    max_u16 = float(np.iinfo(np.uint16).max)
+                    return _contiguous((scaled * max_u16 + 0.5).astype(np.uint16))
+                return _contiguous(np.asarray(native, dtype=np.uint16))
+        fallback_fmt = f"gray{source.storage_bits}le"
+        try:
+            return _contiguous(np.asarray(frame.to_ndarray(format=fallback_fmt), dtype=np.uint16))
+        except (ValueError, TypeError):
+            pass
+
+    try:
+        return _contiguous(np.asarray(frame.to_ndarray(format="gray"), dtype=np.uint8))
+    except (ValueError, TypeError):
+        rgb = frame.to_ndarray(format="rgb24")
+        luma = (
+            (
+                rgb[..., 0].astype(np.uint16) * 77
+                + rgb[..., 1].astype(np.uint16) * 150
+                + rgb[..., 2].astype(np.uint16) * 29
+                + 128
+            )
+            >> 8
+        ).astype(np.uint8)
+        return _contiguous(luma)
 
 
 def to_display_array(frame: Any, levels: DisplayLevels | None = None) -> tuple[np.ndarray, bool]:
