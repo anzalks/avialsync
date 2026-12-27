@@ -50,7 +50,7 @@ def reader_references(window: MainWindow) -> list[ReaderReference]:
 
 #: Pin drags and transport/plot A–B mirroring deliver several edits per
 #: gesture; only the last one is measured, after the gesture settles.
-_REGION_STATS_COALESCE_MS = 45
+_REGION_STATS_COALESCE_MS = 90
 
 
 class _RegionStatsTimer(QTimer):

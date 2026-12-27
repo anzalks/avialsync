@@ -8,7 +8,7 @@ from typing import cast
 
 import numpy as np
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QPalette, QShowEvent
+from PySide6.QtGui import QAction, QFontMetrics, QPalette, QShowEvent
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -184,6 +184,10 @@ class ReadoutPanel(QWidget):
         self._delta_t_lbl = QLabel(tr("Δt = —"), self._extras_box)
         set_monospace(self._delta_t_lbl)
         self._delta_t_lbl.setVisible(False)
+        # Warm CoreText/DirectWrite fallback shaping for Δ/μ/— at construction
+        # so the first interactive A/B pin placement never pays a glyph-table stall.
+        QFontMetrics(self.font()).horizontalAdvance("Δt 0.000 s · Δy +0.0 — μ")
+        QFontMetrics(self._delta_t_lbl.font()).horizontalAdvance("Δt = +0.000 s —")
 
         self._refresh_empty()
 
@@ -588,6 +592,7 @@ class ReadoutPanel(QWidget):
     ) -> None:
         """Show Δt and Δvalue per channel between measure points A and B."""
         self._content.setUpdatesEnabled(False)
+        self._extras_box.setVisible(False)
         try:
             self._clear_delta()
             dt = t_b - t_a
@@ -644,6 +649,7 @@ class ReadoutPanel(QWidget):
                     self._delta_extra_widgets.append(r)
             self._refresh_empty()
         finally:
+            self._extras_box.setVisible(True)
             self._content.setUpdatesEnabled(True)
 
     def clear_region_stats(self) -> None:

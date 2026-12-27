@@ -1372,7 +1372,11 @@ class MainWindow(QMainWindow):
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         """Forward drops over child panes, cancel clicks on Escape, and reserve playhead keys."""
         event_type = event.type()
-        if prop_click_modes.handle_escape_key(self, watched, event):
+        if event_type not in prop_click_modes.WINDOW_FILTER_EVENTS:
+            return False
+        if event_type == QEvent.Type.KeyPress and prop_click_modes.handle_escape_key(
+            self, watched, event
+        ):
             return True
         if event_type == QEvent.Type.ShortcutOverride and (
             self._reserve_playhead_key(event) or self._reserve_letter_shortcut(event)

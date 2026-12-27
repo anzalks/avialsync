@@ -6,8 +6,8 @@ from collections.abc import Callable
 from functools import lru_cache
 
 import numpy as np
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QFontDatabase, QPalette
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QFont, QFontDatabase, QFontMetrics, QPainter, QPaintEvent, QPalette
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -299,38 +299,72 @@ class _CameraRow(QWidget):
 
 
 class _DeltaRow(QWidget):
-    """Shows Δvalue for one channel."""
+    """Single-widget Δvalue row painting elided label and monospace value without child layouts."""
 
     def __init__(
         self, name: str, unit: str = "", parent: QWidget | None = None, *, tooltip: str = ""
     ) -> None:
         super().__init__(parent)
         self._unit = unit
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(spacing("xs"))
+        self._title = f"Δ {name}"
+        self._val_text = tr("—")
+        self._mono_font = QFont(self.font())
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setMinimumWidth(48)
+        self.setToolTip(tooltip or name)
+        self._sync_height()
 
-        self._name_lbl = ElidedLabel(f"Δ {name}", self)
-        self._name_lbl.setMinimumWidth(48)
-        self._name_lbl.setToolTip(tooltip or name)
+    def _sync_height(self) -> None:
+        self._mono_font = QFont(self.font())
+        self._mono_font.setFamily(fixed_font_family())
+        h = QFontMetrics(self.font()).height() + 4
+        if self.minimumHeight() != h or self.maximumHeight() != h:
+            self.setFixedHeight(h)
 
-        self._val_lbl = QLabel(tr("—"), self)
-        set_monospace(self._val_lbl)
-        self._val_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-
-        layout.addWidget(self._name_lbl, stretch=1)
-        layout.addWidget(self._val_lbl)
+    def changeEvent(self, event: QEvent) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.ApplicationFontChange):
+            self._sync_height()
+            self.update()
 
     def configure(self, name: str, unit: str = "", *, tooltip: str = "") -> None:
         self._unit = unit
-        title = f"Δ {name}"
-        if self._name_lbl.text() != title:
-            self._name_lbl.setText(title)
-        self._name_lbl.setToolTip(tooltip or name)
+        self._title = f"Δ {name}"
+        self.setToolTip(tooltip or name)
+        self.update()
 
     def set_delta(self, dv: float | None) -> None:
         if dv is None or np.isnan(dv):
-            self._val_lbl.setText(tr("—"))
+            text = tr("—")
         else:
             unit_str = f" {self._unit}" if self._unit else ""
-            self._val_lbl.setText(f"{dv:+.4g}{unit_str}")
+            text = f"{dv:+.4g}{unit_str}"
+        if text != self._val_text:
+            self._val_text = text
+            self.update()
+
+    def paintEvent(self, _event: QPaintEvent) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setPen(self.palette().color(QPalette.ColorRole.WindowText))
+        rect = self.rect()
+        val_w = QFontMetrics(self._mono_font).horizontalAdvance(self._val_text)
+        gap = spacing("xs")
+        val_rect = rect.adjusted(max(0, rect.width() - val_w), 0, 0, 0)
+        painter.setFont(self._mono_font)
+        painter.drawText(
+            val_rect,
+            int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
+            self._val_text,
+        )
+        name_w = max(0, rect.width() - val_w - gap)
+        if name_w > 0:
+            base_font = self.font()
+            painter.setFont(base_font)
+            elided = QFontMetrics(base_font).elidedText(
+                self._title, Qt.TextElideMode.ElideMiddle, name_w
+            )
+            painter.drawText(
+                rect.adjusted(0, 0, -(val_w + gap), 0),
+                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                elided,
+            )

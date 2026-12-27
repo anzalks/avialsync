@@ -24,10 +24,20 @@ if TYPE_CHECKING:
     from avialsync.ui.main_window import MainWindow
 
 __all__ = [
+    "WINDOW_FILTER_EVENTS",
     "handle_escape_key",
     "has_active_place_mode",
     "prop_epipolar_sources",
 ]
+
+WINDOW_FILTER_EVENTS = frozenset(
+    (
+        QEvent.Type.KeyPress,
+        QEvent.Type.ShortcutOverride,
+        QEvent.Type.DragEnter,
+        QEvent.Type.Drop,
+    )
+)
 
 
 def has_active_place_mode(window: MainWindow) -> bool:

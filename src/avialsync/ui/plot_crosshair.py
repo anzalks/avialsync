@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pyqtgraph as pg
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QPalette
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QPainter, QPalette, QPen
+from PySide6.QtWidgets import QApplication, QGraphicsItem
 
 from avialsync.ui.plot_theme import measure_pen
 
@@ -123,7 +124,9 @@ class HoverCrosshair:
 
         bg, fg, border = _pill_colors(palette)
         if self._pill is None:
-            self._pill = pg.TextItem(text=text, color=fg, fill=bg, border=pg.mkPen(border, width=1))
+            self._pill = pg.TextItem(text="", color=fg, fill=bg, border=pg.mkPen(border, width=1))
+            self._pill.setFont(QApplication.font())
+            self._pill.setText(text)
             self._pill.setZValue(12)
         else:
             self._pill.setColor(fg)
@@ -184,65 +187,188 @@ def format_measure_delta(channel: ChannelPlot, t_a: float, t_b: float) -> str:
     return f"Δt {dt:.3f} s{hz_part}"
 
 
-def _add_channel_callout(
-    ch: ChannelPlot,
-    span: tuple[float, float],
-    t_lo: float,
-    t_hi: float,
-    shade: QColor,
-    bg: QColor,
-    fg: QColor,
-    border_pen: object,
-) -> list[tuple[pg.PlotItem, object]]:
-    region = pg.LinearRegionItem(
-        values=list(span),
-        movable=False,
-        brush=pg.mkBrush(shade),
-        pen=pg.mkPen(None),
-    )
-    region.setZValue(-4)
-    ch.plot_item.addItem(region, ignoreBounds=True)
+class _CalloutBand(pg.GraphicsObject):
+    """Lightweight shaded vertical interval [x0, x1] avoiding LinearRegionItem child setup."""
 
-    label = format_measure_delta(ch, t_lo, t_hi)
-    badge = pg.TextItem(text=label, color=fg, fill=bg, border=border_pen)
-    badge.setAnchor((0.5, 0.0))
-    y_lo, y_hi = ch.plot_item.vb.viewRange()[1]
-    badge.setPos((span[0] + span[1]) * 0.5, y_hi - (y_hi - y_lo) * 0.06)
-    badge.setZValue(11)
-    ch.plot_item.addItem(badge, ignoreBounds=True)
-    return [(ch.plot_item, region), (ch.plot_item, badge)]
+    def __init__(self, span: tuple[float, float], brush: QBrush) -> None:
+        super().__init__()
+        self._x0 = float(span[0])
+        self._x1 = float(span[1])
+        self._brush = brush
+        self._bounds = QRectF()
+        self.setZValue(-4)
+
+    def getRegion(self) -> tuple[float, float]:  # noqa: N802
+        return (self._x0, self._x1)
+
+    def setRegion(self, span: Sequence[float]) -> None:  # noqa: N802
+        x0, x1 = float(span[0]), float(span[1])
+        if abs(self._x0 - x0) <= 1e-9 and abs(self._x1 - x1) <= 1e-9:
+            return
+        self.prepareGeometryChange()
+        self._x0, self._x1 = x0, x1
+        self._bounds = QRectF()
+        self.update()
+
+    def setBrush(self, brush: QBrush) -> None:  # noqa: N802
+        self._brush = brush
+        self.update()
+
+    def viewRangeChanged(self) -> None:  # noqa: N802
+        self.prepareGeometryChange()
+        self._bounds = QRectF()
+        self.update()
+
+    def boundingRect(self) -> QRectF:  # noqa: N802
+        if self._bounds.isNull():
+            vb = self.getViewBox()
+            if vb is not None:
+                vr = vb.viewRect()
+                x_lo = min(self._x0, self._x1)
+                w = max(1e-6, abs(self._x1 - self._x0))
+                self._bounds = QRectF(x_lo, vr.top(), w, vr.height())
+        return self._bounds
+
+    def paint(self, painter: QPainter, option: Any, widget: Any = None) -> None:
+        del option, widget
+        vb = self.getViewBox()
+        if vb is None:
+            return
+        vr = vb.viewRect()
+        x_lo = min(self._x0, self._x1)
+        w = abs(self._x1 - self._x0)
+        if w > 0.0:
+            painter.fillRect(QRectF(x_lo, vr.top(), w, vr.height()), self._brush)
 
 
-def _add_mode_callout(
+class _CalloutBadge(pg.GraphicsObject):
+    """Pixel-sharp centered text badge avoiding QGraphicsTextItem HTML/font-alias overhead."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations, True)
+        self._text = ""
+        self._font: QFont = QApplication.font()
+        self._bg_brush: QBrush = pg.mkBrush(QColor(0, 0, 0, 200))
+        self._fg_pen: QPen = pg.mkPen(QColor(255, 255, 255))
+        self._border_pen: QPen = pg.mkPen(QColor(128, 128, 128), width=1)
+        self._rect = QRectF(-20.0, 0.0, 40.0, 18.0)
+
+    def toPlainText(self) -> str:  # noqa: N802
+        return self._text
+
+    def configure(
+        self,
+        text: str,
+        *,
+        fg: QColor,
+        bg_brush: QBrush,
+        border_pen: QPen,
+        font: QFont,
+        metrics: QFontMetricsF,
+    ) -> None:
+        font_changed = font.key() != self._font.key()
+        if text != self._text or font_changed:
+            self.prepareGeometryChange()
+            self._text = text
+            self._font = font
+            w = metrics.horizontalAdvance(text) + 12.0
+            h = metrics.height() + 6.0
+            self._rect = QRectF(-w * 0.5, 0.0, w, h)
+        self._fg_pen = pg.mkPen(fg)
+        self._bg_brush = bg_brush
+        self._border_pen = border_pen
+        self.update()
+
+    def boundingRect(self) -> QRectF:  # noqa: N802
+        return self._rect.adjusted(-1.0, -1.0, 1.0, 1.0)
+
+    def paint(self, painter: QPainter, option: Any, widget: Any = None) -> None:
+        del option, widget
+        if not self._text:
+            return
+        painter.setBrush(self._bg_brush)
+        painter.setPen(self._border_pen)
+        painter.drawRect(self._rect)
+        painter.setFont(self._font)
+        painter.setPen(self._fg_pen)
+        painter.drawText(self._rect, int(Qt.AlignmentFlag.AlignCenter), self._text)
+
+
+def _ensure_callout_pair(
+    plot_item: pg.PlotItem,
+    mounted_by_pid: dict[int, tuple[_CalloutBand, _CalloutBadge | None]],
+    *,
+    need_badge: bool,
+    shade_brush: QBrush,
+) -> tuple[_CalloutBand, _CalloutBadge | None]:
+    pid = id(plot_item)
+    mounted = mounted_by_pid.get(pid)
+    cached = getattr(plot_item, "_av_callout_pair", None)
+    if mounted is not None:
+        region, badge = mounted
+    elif isinstance(cached, tuple) and len(cached) == 2:
+        region, badge = cached
+        plot_item.addItem(region, ignoreBounds=True)
+        if need_badge and badge is not None:
+            plot_item.addItem(badge, ignoreBounds=True)
+    else:
+        region = _CalloutBand((0.0, 0.0), shade_brush)
+        badge = _CalloutBadge()
+        badge.setZValue(11)
+        plot_item._av_callout_pair = region, badge
+        plot_item.addItem(region, ignoreBounds=True)
+        if need_badge:
+            plot_item.addItem(badge, ignoreBounds=True)
+        return region, badge if need_badge else None
+
+    if need_badge:
+        if badge is None:
+            pair = getattr(plot_item, "_av_callout_pair", None)
+            badge = pair[1] if isinstance(pair, tuple) else _CalloutBadge()
+            badge.setZValue(11)
+            plot_item._av_callout_pair = region, badge
+            plot_item.addItem(badge, ignoreBounds=True)
+    elif badge is not None:
+        _safe_remove_item(plot_item, badge)
+        badge = None
+    return region, badge
+
+
+def _sync_single_callout(
     plot_item: pg.PlotItem,
     span: tuple[float, float],
-    t_lo: float,
-    t_hi: float,
-    shade: QColor,
-    bg: QColor,
+    label: str | None,
+    mounted_by_pid: dict[int, tuple[_CalloutBand, _CalloutBadge | None]],
+    shade_brush: QBrush,
+    bg_brush: QBrush,
     fg: QColor,
-    border_pen: object,
-    *,
-    show_badge: bool,
+    border_pen: QPen,
+    font: QFont,
+    metrics: QFontMetricsF,
 ) -> list[tuple[pg.PlotItem, object]]:
-    region = pg.LinearRegionItem(
-        values=list(span),
-        movable=False,
-        brush=pg.mkBrush(shade),
-        pen=pg.mkPen(None),
+    region, badge = _ensure_callout_pair(
+        plot_item,
+        mounted_by_pid,
+        need_badge=label is not None,
+        shade_brush=shade_brush,
     )
-    region.setZValue(-4)
-    plot_item.addItem(region, ignoreBounds=True)
+    region.setBrush(shade_brush)
+    cur = region.getRegion()
+    if abs(cur[0] - span[0]) > 1e-9 or abs(cur[1] - span[1]) > 1e-9:
+        region.setRegion(list(span))
     items: list[tuple[pg.PlotItem, object]] = [(plot_item, region)]
-    if show_badge:
-        dt = t_hi - t_lo
-        hz_part = f" ({1.0 / dt:.2f} Hz)" if dt > 1e-6 else ""
-        badge = pg.TextItem(text=f"Δt {dt:.3f} s{hz_part}", color=fg, fill=bg, border=border_pen)
-        badge.setAnchor((0.5, 0.0))
+    if label is not None and badge is not None:
+        badge.configure(
+            label,
+            fg=fg,
+            bg_brush=bg_brush,
+            border_pen=border_pen,
+            font=font,
+            metrics=metrics,
+        )
         y_lo, y_hi = plot_item.vb.viewRange()[1]
         badge.setPos((span[0] + span[1]) * 0.5, y_hi - (y_hi - y_lo) * 0.06)
-        badge.setZValue(11)
-        plot_item.addItem(badge, ignoreBounds=True)
         items.append((plot_item, badge))
     return items
 
@@ -258,41 +384,76 @@ def redraw_measure_callouts(
     mode_plots: Sequence[pg.PlotItem] = (),
 ) -> list[tuple[pg.PlotItem, object]]:
     """Draw shaded span + ``Δt``/``Δy`` callout badges when both Measure A and B exist."""
-    for plot_item, item in old_items:
-        _safe_remove_item(plot_item, item)
     if measure_a is None or measure_b is None:
+        for plot_item, item in old_items:
+            _safe_remove_item(plot_item, item)
         return []
     t_lo, t_hi = min(measure_a, measure_b), max(measure_a, measure_b)
     span = x_range(t_lo, t_hi)
     if span is None:
+        for plot_item, item in old_items:
+            _safe_remove_item(plot_item, item)
         return []
 
-    bg, fg, _ = _pill_colors(palette)
-    accent = measure_pen(palette, "in").color()
-    shade = QColor(accent)
-    shade.setAlpha(28)
-    border_pen = pg.mkPen(accent, width=1)
-    new_items: list[tuple[pg.PlotItem, object]] = []
     has_visible = any(ch.visible for ch in channels)
+    targets: list[tuple[pg.PlotItem, ChannelPlot | None, bool]] = []
     if mode_plots:
         if has_visible:
             for idx, p_item in enumerate(mode_plots):
                 if p_item is not None:
-                    new_items.extend(
-                        _add_mode_callout(
-                            p_item,
-                            span,
-                            t_lo,
-                            t_hi,
-                            shade,
-                            bg,
-                            fg,
-                            border_pen,
-                            show_badge=idx == 0,
-                        )
-                    )
-        return new_items
-    for ch in channels:
-        if ch.visible and not ch.culled:
-            new_items.extend(_add_channel_callout(ch, span, t_lo, t_hi, shade, bg, fg, border_pen))
+                    targets.append((p_item, None, idx == 0))
+    else:
+        for ch in channels:
+            if ch.visible and not ch.culled:
+                targets.append((ch.plot_item, ch, True))
+
+    target_pids = {id(p_item) for p_item, _, _ in targets}
+    mounted_by_pid: dict[int, tuple[_CalloutBand, _CalloutBadge | None]] = {}
+    for plot_item, item in old_items:
+        pid = id(plot_item)
+        if pid not in target_pids:
+            _safe_remove_item(plot_item, item)
+            continue
+        prev = mounted_by_pid.get(pid)
+        if isinstance(item, _CalloutBand):
+            mounted_by_pid[pid] = (item, prev[1] if prev is not None else None)
+        elif isinstance(item, _CalloutBadge) and prev is not None:
+            mounted_by_pid[pid] = (prev[0], item)
+
+    if not targets:
+        return []
+
+    bg, fg, _ = _pill_colors(palette)
+    bg_brush = pg.mkBrush(bg)
+    accent = measure_pen(palette, "in").color()
+    shade = QColor(accent)
+    shade.setAlpha(28)
+    shade_brush = pg.mkBrush(shade)
+    border_pen = pg.mkPen(accent, width=1)
+    font = QApplication.font()
+    metrics = QFontMetricsF(font)
+    dt = t_hi - t_lo
+    mode_label = f"Δt {dt:.3f} s" + (f" ({1.0 / dt:.2f} Hz)" if dt > 1e-6 else "")
+
+    new_items: list[tuple[pg.PlotItem, object]] = []
+    for p_item, ch_opt, show_badge in targets:
+        lbl = (
+            format_measure_delta(ch_opt, t_lo, t_hi)
+            if ch_opt is not None
+            else (mode_label if show_badge else None)
+        )
+        new_items.extend(
+            _sync_single_callout(
+                p_item,
+                span,
+                lbl,
+                mounted_by_pid,
+                shade_brush,
+                bg_brush,
+                fg,
+                border_pen,
+                font,
+                metrics,
+            )
+        )
     return new_items

@@ -66,8 +66,10 @@ def can_pick_reprojection_markers(window: MainWindow) -> bool:
 def can_export_reprojected_pose(window: MainWindow) -> bool:
     """Return whether calibrated 3D pose has at least one selected marker to export."""
     videos = window.video_grid.pane_paths()
+    if not videos:
+        return False
     pose_ids = _pose_3d_ids(window)
-    if not videos or not pose_ids:
+    if not pose_ids:
         return False
     primary = pose_ids[0]
     state = _quiet_calibration_state(window)
@@ -403,15 +405,22 @@ def _group_xyz_channels(by_channel: dict[str, MappedChannelReader]) -> dict[str,
 
 def _loose_3d_sources(window: MainWindow) -> dict[str, dict[str, _Triplet]]:
     by_source: dict[str, dict[str, MappedChannelReader]] = {}
+    checked_by_source: dict[str, set[str] | None] = {}
     for reader in window._plotted_readers:
         if not isinstance(reader, MappedChannelReader) or not reader.source_id:
             continue
         if reader.source_id in window._tracking_visibility:
             continue
-        card = window.sidebar.sensor_widget(reader.source_id)
-        if card is not None and reader.channel_id not in set(card.checked_channels()):
+        if split_channel(reader.channel_id) is None:
             continue
-        by_source.setdefault(reader.source_id, {})[reader.channel_id] = reader
+        sid = reader.source_id
+        if sid not in checked_by_source:
+            card = window.sidebar.sensor_widget(sid)
+            checked_by_source[sid] = set(card.checked_channels()) if card is not None else None
+        checked = checked_by_source[sid]
+        if checked is not None and reader.channel_id not in checked:
+            continue
+        by_source.setdefault(sid, {})[reader.channel_id] = reader
     return {
         sid: triplets
         for sid, by_ch in by_source.items()

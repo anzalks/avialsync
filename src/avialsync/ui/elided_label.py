@@ -47,6 +47,7 @@ class ElidedLabel(QLabel):
         super().__init__(parent)
         self._mode = mode
         self._full_text = ""
+        self._last_layout_key: tuple[str, int, str] | None = None
         # `Ignored` is the part that does the work. Without it the label still
         # reports its full text width as a minimum and nothing below changes.
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -77,16 +78,19 @@ class ElidedLabel(QLabel):
         self._relayout_text()
 
     def _relayout_text(self) -> None:
-        metrics = QFontMetrics(self.font())
-        available = max(
-            0, self.width() - self.contentsMargins().left() - self.contentsMargins().right()
-        )
+        font = self.font()
+        margins = self.contentsMargins()
+        available = max(0, self.width() - margins.left() - margins.right())
+        key = (self._full_text, available, font.key())
+        if key == self._last_layout_key:
+            return
+        self._last_layout_key = key
         if available <= 0:
             # Before the first layout pass there is no width to fit to. Show
             # the full text; the resize event that follows will trim it.
             QLabel.setText(self, self._full_text)
             return
-        QLabel.setText(self, metrics.elidedText(self._full_text, self._mode, available))
+        QLabel.setText(self, QFontMetrics(font).elidedText(self._full_text, self._mode, available))
 
     def minimumSizeHint(self):  # noqa: ANN201
         """A few characters' worth, never the whole string."""
