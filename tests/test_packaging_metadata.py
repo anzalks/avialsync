@@ -154,3 +154,10 @@ def test_about_fallback_urls_cover_every_declared_project_url() -> None:
     root = Path(__file__).parents[1]
     project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     assert set(project["urls"]) <= set(_FALLBACK_URLS)
+
+
+def test_pypi_author_metadata_names_sole_package_author() -> None:
+    """Keep one email-bearing PEP 621 author so PyPI Credits displays Anzal K Shahul."""
+    root = Path(__file__).parents[1]
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    assert project["authors"] == [{"name": "Anzal K Shahul", "email": "anzal.ks@gmail.com"}]
