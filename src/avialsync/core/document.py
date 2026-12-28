@@ -247,6 +247,15 @@ class MutationTarget(Protocol):
     def set_roi_calibration(self, camera_id: str, calibration: Any) -> None:
         """Apply or clear the click-based physical ROI calibration for *camera_id*."""
 
+    def set_physical_pose_mapping(self, source_id: str, mapping: dict[str, Any] | None) -> None:
+        """Apply or clear the physical-space pose mapping configuration for *source_id*."""
+
+    def set_plot_view_state(self, mode: str, pins: tuple[tuple[str, str], ...]) -> None:
+        """Apply the plot presentation *mode* and pinned ``(source_id, channel)`` pairs."""
+
+    def set_ethogram_slots(self, slots: tuple[dict[str, Any], ...]) -> None:
+        """Apply the configured ethogram hotkey slot definitions."""
+
     def apply_sync(
         self, source_id: str, offset: float, drift_ms_per_hour: float, evidence: Any
     ) -> None:

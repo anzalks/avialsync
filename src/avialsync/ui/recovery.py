@@ -285,6 +285,12 @@ _RECOVERABLE_KEYS = (
     "triggers",
     "point_edits",
     "identity_swaps",
+    "rois",
+    "roi_calibrations",
+    "custom_markers",
+    "wheels",
+    "physical_props",
+    "physical_pose_mappings",
 )
 
 

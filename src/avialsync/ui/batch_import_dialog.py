@@ -12,7 +12,10 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFileDialog,
+    QHBoxLayout,
     QHeaderView,
+    QLabel,
+    QPushButton,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -134,15 +137,30 @@ class BatchImportDialog(QDialog):
 
         layout = QVBoxLayout(self)
 
+        batch_row = QHBoxLayout()
+        self.select_all_button = QPushButton(tr("Load All"), self)
+        self.select_all_button.setAccessibleName(tr("Load all detected files"))
+        self.select_all_button.setToolTip(
+            tr("Restore the detected format for every non-ambiguous file")
+        )
+        self.select_all_button.clicked.connect(self.select_all)
+        self.clear_all_button = QPushButton(tr("Skip All"), self)
+        self.clear_all_button.setAccessibleName(tr("Skip all files"))
+        self.clear_all_button.setToolTip(tr("Set every file to Skip / Do Not Load"))
+        self.clear_all_button.clicked.connect(self.clear_all)
+        self._conflict_notice = QLabel("", self)
+        self._conflict_notice.setWordWrap(True)
+        self._conflict_notice.setVisible(False)
+        batch_row.addWidget(self.select_all_button)
+        batch_row.addWidget(self.clear_all_button)
+        batch_row.addWidget(self._conflict_notice, 1)
+        layout.addLayout(batch_row)
+
         self._table = ThemedTable(len(self._candidates), 4)
         self._table.setHorizontalHeaderLabels(
             [tr("File / Group"), tr("Detected Type"), tr("Use as"), tr("Calibration (XCP)")]
         )
         self._table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        # A column of identical prefixes is what ElideRight gives you here: a
-        # DeepLabCut export names every artifact after the same model and
-        # snapshot, so what tells `..._el.csv` from `..._full.mp4` is the tail.
-        # The same reasoning, and the same choice, as `ui/elided_label.py`.
         self._table.setWordWrap(False)
         self._table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self._table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
@@ -150,6 +168,8 @@ class BatchImportDialog(QDialog):
         layout.addWidget(self._table)
 
         self._combos: list[QComboBox] = []
+        self._default_combo_indices: list[int] = []
+        self._tied_rows: set[int] = set()
         self._exclusive_groups: dict[str, list[QComboBox]] = {}
         self._role_combos: list[QComboBox] = []
         self._calibration_combos: list[QComboBox] = []
@@ -163,6 +183,7 @@ class BatchImportDialog(QDialog):
                 1, QHeaderView.ResizeMode.ResizeToContents
             )
             self._refresh_optional_columns()
+            self._refresh_conflict_notice()
         finally:
             self._table.setUpdatesEnabled(True)
 
@@ -193,7 +214,8 @@ class BatchImportDialog(QDialog):
         name_label.setContentsMargins(spacing("s"), 0, spacing("s"), 0)
         self._table.setCellWidget(row, 0, name_label)
 
-        combo = self._build_loader_combo(path, default_loader, _config, name_label)
+        combo = self._build_loader_combo(row, path, default_loader, _config, name_label)
+        combo.setAccessibleName(tr("Detected type for {file}").format(file=path.name))
         self._table.setCellWidget(row, 1, combo)
         self._combos.append(combo)
         role_combo = QComboBox(self._table)
@@ -207,6 +229,7 @@ class BatchImportDialog(QDialog):
         combo.currentIndexChanged.connect(
             lambda index, current=combo: self._exclusive_selection_changed(current, index)
         )
+        combo.currentIndexChanged.connect(lambda _index: self._refresh_conflict_notice())
         self._update_roles(row)
 
         calibration_combo = QComboBox(self._table)
@@ -228,6 +251,7 @@ class BatchImportDialog(QDialog):
 
     def _build_loader_combo(
         self,
+        row: int,
         path: Path,
         default_loader: SourceLoader | None,
         _config: dict | None,
@@ -235,6 +259,7 @@ class BatchImportDialog(QDialog):
     ) -> QComboBox:
         combo = QComboBox()
         sidecar_suffix = path.suffix.lower()
+        default_index = 0
         if sidecar_suffix == ".xcp":
             combo.addItem(tr("Calibration sidecar; select it on a tracking row"), None)
             combo.setEnabled(False)
@@ -250,7 +275,6 @@ class BatchImportDialog(QDialog):
                 for label, loader_cls in self._categories
                 if not declared or loader_cls is default_loader
             ]
-            default_index = 0
             fallback_index = 0
             for i, (label, loader_cls) in enumerate(offered, start=1):
                 combo.addItem(label, loader_cls)
@@ -270,20 +294,59 @@ class BatchImportDialog(QDialog):
                     )
                 default_index = fallback_index
             combo.setCurrentIndex(default_index)
+        self._default_combo_indices.append(default_index)
         tied = (_config or {}).get(TIED_KEY)
         if tied:
+            self._tied_rows.add(row)
             combo.setCurrentIndex(0)
-            combo.setToolTip(
-                tr("Several readers claim this file: {names}. Choose one.").format(
-                    names=", ".join(str(name) for name in tied)
-                )
+            tip = tr("Several readers claim this file: {names}. Choose one.").format(
+                names=", ".join(str(name) for name in tied)
             )
-            name_label.setToolTip(combo.toolTip())
+            combo.setToolTip(tip)
+            name_label.setText(tr("⚠ {name} (choose format)").format(name=self._row_name(path)))
+            name_label.setToolTip(tip)
         exclusive_group = str((_config or {}).get("_exclusive_group", ""))
         if exclusive_group:
             combo.setCurrentIndex(0)
             self._exclusive_groups.setdefault(exclusive_group, []).append(combo)
         return combo
+
+    def _refresh_conflict_notice(self) -> None:
+        """Visibly surface ambiguous TIED_KEY files waiting on an explicit format choice."""
+        unresolved = sum(
+            1
+            for row in self._tied_rows
+            if row < len(self._combos) and self._combos[row].currentIndex() == 0
+        )
+        if unresolved:
+            self._conflict_notice.setText(
+                tr(
+                    "⚠ {count} file(s) match multiple formats — choose their Detected Type "
+                    "below to load them."
+                ).format(count=unresolved)
+            )
+            self._conflict_notice.setVisible(True)
+        else:
+            self._conflict_notice.setText("")
+            self._conflict_notice.setVisible(False)
+
+    def select_all(self) -> None:
+        """Restore detected formats across non-ambiguous, non-exclusive rows."""
+        exclusive_combos = {c for grp in self._exclusive_groups.values() for c in grp}
+        for row, combo in enumerate(self._combos):
+            if not combo.isEnabled() or row in self._tied_rows or combo in exclusive_combos:
+                continue
+            target = self._default_combo_indices[row]
+            if target > 0 and target < combo.count():
+                combo.setCurrentIndex(target)
+        self._refresh_conflict_notice()
+
+    def clear_all(self) -> None:
+        """Set every enabled row to Skip / Do Not Load."""
+        for combo in self._combos:
+            if combo.isEnabled() and combo.count() > 0:
+                combo.setCurrentIndex(0)
+        self._refresh_conflict_notice()
 
     def _refresh_optional_columns(self) -> None:
         """Show "Use as" and "Calibration" only while some row can use them.

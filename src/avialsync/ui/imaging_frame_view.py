@@ -12,19 +12,20 @@ whole rows and columns would alias the picture.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
-    QColor,
     QImage,
     QMouseEvent,
     QPainter,
     QPaintEvent,
-    QPen,
     QResizeEvent,
     QWheelEvent,
 )
 from PySide6.QtWidgets import QGridLayout, QSizePolicy, QWidget
 
+from avialsync.ui.imaging_projection import draw_imaging_overlays
 from avialsync.ui.zoom_controls import ZOOM_STEP, ZoomControls
 
 __all__ = ["ImagingFrameView"]
@@ -53,8 +54,12 @@ class ImagingFrameView(QWidget):
         self._zoom = 1.0
         self._pan = QPointF()
         self._pan_origin: QPointF | None = None
+        self._pan_button: Qt.MouseButton | None = None
         self._roi_highlight: tuple[float, float, float, float] | None = None
         self._roi_label = ""
+        self._all_rois: tuple[tuple[str, float, float, float, float], ...] = ()
+        self._show_all_rois = False
+        self._pixel_size_um: float | None = None
 
         self.zoom_controls = ZoomControls(self)
         self.zoom_controls.zoom_in_requested.connect(lambda: self.zoom_by(ZOOM_STEP))
@@ -98,6 +103,27 @@ class ImagingFrameView(QWidget):
         self._roi_highlight = box
         self._roi_label = label
         self.update()
+
+    def set_all_rois(self, boxes: Sequence[tuple[str, float, float, float, float]]) -> None:
+        """Supply scaled ``(roi_id, left, top, width, height)`` boxes for the All ROIs overlay."""
+        updated = tuple(boxes)
+        if updated != self._all_rois:
+            self._all_rois = updated
+            if self._show_all_rois:
+                self.update()
+
+    def set_show_all_rois(self, visible: bool) -> None:
+        """Toggle drawing every ROI bounding box over the imaging frame."""
+        flag = bool(visible)
+        if flag != self._show_all_rois:
+            self._show_all_rois = flag
+            self.update()
+
+    def set_pixel_size_um(self, um_per_px: float | None) -> None:
+        """Set physical pixel spacing in micrometres when known, or ``None`` for pixel units."""
+        if um_per_px != self._pixel_size_um:
+            self._pixel_size_um = um_per_px
+            self.update()
 
     def image_pixel_at(self, widget_pos: QPointF) -> tuple[int, int] | None:
         """Convert *widget_pos* to ``(ix, iy)`` inside the current image, or ``None``."""
@@ -211,26 +237,21 @@ class ImagingFrameView(QWidget):
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, scale < 1.0)
             target = QRectF(left, top, self._image.width() * scale, self._image.height() * scale)
             painter.drawImage(target, self._image)
-            if self._roi_highlight is not None:
-                rx, ry, rw, rh = self._roi_highlight
-                box_rect = QRectF(
-                    left + rx * scale,
-                    top + ry * scale,
-                    max(4.0, rw * scale),
-                    max(4.0, rh * scale),
-                )
-                painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-                painter.setPen(QPen(QColor(0, 0, 0, 200), 4.0))
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawRect(box_rect)
-                painter.setPen(QPen(QColor(0, 255, 255, 240), 2.0))
-                painter.drawRect(box_rect)
-                if self._roi_label:
-                    painter.setPen(QColor(0, 255, 255))
-                    painter.drawText(
-                        box_rect.adjusted(0, -16, 80, 0).topLeft(),
-                        self._roi_label,
-                    )
+            draw_imaging_overlays(
+                painter,
+                self.width(),
+                self.height(),
+                left,
+                top,
+                scale,
+                self._image.width(),
+                self._all_rois,
+                self._show_all_rois,
+                self._roi_highlight,
+                self._roi_label,
+                self._zoom,
+                self._pixel_size_um,
+            )
         elif self._message:
             painter.setPen(self.palette().windowText().color())
             painter.drawText(
@@ -252,10 +273,29 @@ class ImagingFrameView(QWidget):
             return
         super().wheelEvent(event)
 
+    def _starts_pan(self, event: QMouseEvent) -> bool:
+        if self._zoom <= 1.0:
+            return False
+        if event.button() == Qt.MouseButton.MiddleButton:
+            return True
+        if event.button() == Qt.MouseButton.LeftButton:
+            mods = event.modifiers()
+            return bool(
+                mods
+                & (
+                    Qt.KeyboardModifier.ControlModifier
+                    | Qt.KeyboardModifier.MetaModifier
+                    | Qt.KeyboardModifier.ShiftModifier
+                )
+            )
+        return False
+
     def mousePressEvent(self, event: QMouseEvent) -> None:
-        """Start a middle-button pan when magnified, or report an ROI/pixel click."""
-        if event.button() == Qt.MouseButton.MiddleButton and self._zoom > 1.0:
+        """Start middle or Ctrl/Shift+left pan when magnified, or report an ROI/pixel click."""
+        if self._starts_pan(event):
             self._pan_origin = event.position()
+            self._pan_button = event.button()
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
             event.accept()
             return
         if event.button() == Qt.MouseButton.LeftButton:
@@ -267,8 +307,12 @@ class ImagingFrameView(QWidget):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
-        """Pan with the held middle button, or emit live image pixel coordinates."""
-        if self._pan_origin is None or not event.buttons() & Qt.MouseButton.MiddleButton:
+        """Pan while the active pan button is held, or emit live image pixel coordinates."""
+        if (
+            self._pan_origin is None
+            or self._pan_button is None
+            or not bool(event.buttons() & self._pan_button)
+        ):
             self.pixel_hovered.emit(self.image_pixel_at(event.position()))
             super().mouseMoveEvent(event)
             return
@@ -283,9 +327,11 @@ class ImagingFrameView(QWidget):
         super().leaveEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
-        """Finish a middle-button pan."""
-        if event.button() == Qt.MouseButton.MiddleButton and self._pan_origin is not None:
+        """Finish an active pan gesture."""
+        if self._pan_origin is not None and event.button() == self._pan_button:
             self._pan_origin = None
+            self._pan_button = None
+            self.unsetCursor()
             event.accept()
             return
         super().mouseReleaseEvent(event)

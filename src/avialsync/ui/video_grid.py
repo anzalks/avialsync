@@ -78,6 +78,8 @@ class VideoGrid(GridOverlayMixin, QWidget):
         self._pending_camera_views: dict[str, dict[str, float]] = {}
         self._drag_source_path: str | None = None
         self._drag_origin_global: QPoint | None = None
+        self._pending_header_drag: tuple[str, QPoint] | None = None
+        self._hidden_bodyparts: set[str] = set()
         self._grid_mode: bool = False
         self._pan_mode: bool = False
         self._suspended_place_mode: bool = False
@@ -406,6 +408,8 @@ class VideoGrid(GridOverlayMixin, QWidget):
         paint_canvas = getattr(pane, "paint_canvas", None)
         if paint_canvas is not None:
             paint_canvas.installEventFilter(self)
+            if self._hidden_bodyparts and hasattr(paint_canvas, "set_hidden_bodyparts"):
+                paint_canvas.set_hidden_bodyparts(self._hidden_bodyparts)
         pane.installEventFilter(self)
         self.panes.append(pane)
         self._paths.append(path)
@@ -787,55 +791,110 @@ class VideoGrid(GridOverlayMixin, QWidget):
                 return path
         return None
 
+    def hidden_bodyparts(self) -> frozenset[str]:
+        """Return body-part names currently hidden by the per-bodypart filter."""
+        return frozenset(self._hidden_bodyparts)
+
+    def set_bodypart_visible(self, name: str, visible: bool) -> None:
+        """Show or hide a single body part across all camera pose overlays."""
+        if visible:
+            self._hidden_bodyparts.discard(name)
+        else:
+            self._hidden_bodyparts.add(name)
+        self._push_hidden_bodyparts()
+
+    def show_all_bodyparts(self) -> None:
+        """Restore visibility for every filtered body part."""
+        if not self._hidden_bodyparts:
+            return
+        self._hidden_bodyparts.clear()
+        self._push_hidden_bodyparts()
+
+    def _push_hidden_bodyparts(self) -> None:
+        frozen = frozenset(self._hidden_bodyparts)
+        for pane in self.panes:
+            canvas = getattr(pane, "paint_canvas", None)
+            if canvas is not None and hasattr(canvas, "set_hidden_bodyparts"):
+                canvas.set_hidden_bodyparts(frozen)
+
+    def _start_tile_reorder_press(self, watched: QObject, event: QMouseEvent) -> bool:
+        path = self._path_for_watched(watched)
+        if path is None or path in self._detached_paths:
+            return False
+        pane = self.panes[self._paths.index(path)]
+        lbl = getattr(pane, "lbl_name", None)
+        in_header = (
+            lbl is not None
+            and lbl.isVisible()
+            and lbl.geometry().contains(pane.mapFromGlobal(event.globalPosition().toPoint()))
+        )
+        ctrl_held = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
+        pan_gesture = ctrl_held or self._pan_mode
+        if bool(event.modifiers() & Qt.KeyboardModifier.AltModifier):
+            self._pending_header_drag = None
+            self._drag_source_path = path
+            self._drag_origin_global = event.globalPosition().toPoint()
+            return True
+        if (
+            in_header
+            and not pan_gesture
+            and not self._point_edit_mode
+            and not self._marker_place_mode
+        ):
+            self._pending_header_drag = (path, event.globalPosition().toPoint())
+        else:
+            self._pending_header_drag = None
+        return False
+
+    def _finish_tile_reorder_release(self, end_pos: QPoint) -> None:
+        src = self._drag_source_path
+        origin = self._drag_origin_global
+        self._drag_source_path = None
+        self._drag_origin_global = None
+        if src is None or origin is None or (end_pos - origin).manhattanLength() < 8:
+            return
+        dst = self._pane_path_at_global(end_pos)
+        if dst is not None and dst != src and src in self._paths and dst in self._paths:
+            before = tuple(self._paths)
+            reordered = list(self._paths)
+            reordered.insert(reordered.index(dst), reordered.pop(reordered.index(src)))
+            after = tuple(reordered)
+            if self.reorder_panes(after):
+                self.panes_reordered.emit(before, after)
+
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
         """Allow Alt+Left-drag (or dragging a camera's top-left title) to reorder tiles."""
         if len(self._paths) >= 2 and isinstance(event, QMouseEvent):
             etype = event.type()
+            if etype == QEvent.Type.MouseButtonDblClick:
+                self._pending_header_drag = None
+                self._drag_source_path = None
+                self._drag_origin_global = None
+                return super().eventFilter(watched, event)
             if (
                 etype == QEvent.Type.MouseButtonPress
                 and event.button() == Qt.MouseButton.LeftButton
             ):
-                path = self._path_for_watched(watched)
-                if path is not None and path not in self._detached_paths:
-                    pane = self.panes[self._paths.index(path)]
-                    lbl = getattr(pane, "lbl_name", None)
-                    in_header = (
-                        lbl is not None
-                        and lbl.isVisible()
-                        and lbl.geometry().contains(
-                            pane.mapFromGlobal(event.globalPosition().toPoint())
-                        )
-                    )
-                    ctrl_held = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
-                    pan_gesture = ctrl_held or self._pan_mode
-                    if event.modifiers() & Qt.KeyboardModifier.AltModifier or (
-                        in_header and not pan_gesture
-                    ):
-                        self._drag_source_path = path
-                        self._drag_origin_global = event.globalPosition().toPoint()
+                if self._start_tile_reorder_press(watched, event):
+                    return True
+            elif etype == QEvent.Type.MouseMove:
+                if self._pending_header_drag is not None:
+                    src_path, origin = self._pending_header_drag
+                    if not bool(event.buttons() & Qt.MouseButton.LeftButton):
+                        self._pending_header_drag = None
+                    elif (event.globalPosition().toPoint() - origin).manhattanLength() >= 8:
+                        self._pending_header_drag = None
+                        self._drag_source_path = src_path
+                        self._drag_origin_global = origin
                         return True
-            elif etype == QEvent.Type.MouseMove and self._drag_source_path is not None:
-                return True
+                if self._drag_source_path is not None:
+                    return True
             elif (
                 etype == QEvent.Type.MouseButtonRelease
                 and event.button() == Qt.MouseButton.LeftButton
-                and self._drag_source_path is not None
             ):
-                src = self._drag_source_path
-                origin = self._drag_origin_global
-                self._drag_source_path = None
-                self._drag_origin_global = None
-                end_pos = event.globalPosition().toPoint()
-                if origin is not None and (end_pos - origin).manhattanLength() >= 8:
-                    dst = self._pane_path_at_global(end_pos)
-                    if dst is not None and dst != src and src in self._paths and dst in self._paths:
-                        before = tuple(self._paths)
-                        reordered = list(self._paths)
-                        dst_idx = reordered.index(dst)
-                        src_idx = reordered.index(src)
-                        reordered.insert(dst_idx, reordered.pop(src_idx))
-                        after = tuple(reordered)
-                        if self.reorder_panes(after):
-                            self.panes_reordered.emit(before, after)
-                return True
+                self._pending_header_drag = None
+                if self._drag_source_path is not None:
+                    self._finish_tile_reorder_release(event.globalPosition().toPoint())
+                    return True
         return super().eventFilter(watched, event)

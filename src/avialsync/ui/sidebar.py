@@ -187,6 +187,7 @@ class SensorInfoWidget(QFrame):
             self,
             tr("More actions for {name}").format(name=Path(path).name),
             [
+                (tr("Properties"), lambda: self._props_panel.toggle_expanded(), False),
                 (tr("Copy details"), self._copy_details, False),
                 (tr("Remove entire sensor source"), self._request_remove, True),
             ],
@@ -411,10 +412,16 @@ class SensorInfoWidget(QFrame):
 
     def _copy_details(self) -> None:
         n_ch = len(self._channels)
-        copy_to_clipboard(
-            f"{Path(self.path).name}\n{self.path}\n{n_ch} channels\n"
-            f"{tr('Offset and clock drift')}: {self.timing.summary()}"
-        )
+        props = self._props_panel.as_plain_text().strip()
+        lines = [
+            Path(self.path).name,
+            self.path,
+            f"{n_ch} channels",
+            f"{tr('Offset and clock drift')}: {self.timing.summary()}",
+        ]
+        if props:
+            lines.append(props)
+        copy_to_clipboard("\n".join(lines))
 
     def set_identity_count(self, count: int) -> None:
         """Show how many accepted flips this pose source carries."""
@@ -796,13 +803,6 @@ class SensorInfoWidget(QFrame):
             self._applying_group = False
         return True
 
-    def _on_channel_remove(self, sensor_path: str, channel: str) -> None:
-        item = self._channel_items.pop(channel, None)
-        if item:
-            parent = item.parent() or self.tree.invisibleRootItem()
-            parent.removeChild(item)
-        self.channel_remove_requested.emit(sensor_path, channel)
-
     def _on_mapping_changed(self, _value: float) -> None:
         self.mapping_changed.emit(self.path, self.offset_spin.value(), self.drift_spin.value())
 
@@ -885,6 +885,21 @@ def _render_badge(
 
     set_status_icon(button, severity)
     button.setVisible(True)
+
+
+class _SidebarContentLayout(QVBoxLayout):
+    """Keep ``LevelsPanel`` positioned right below ``Videos`` above ``Sensor Data``."""
+
+    def addWidget(self, widget: QWidget, *args: object) -> None:  # type: ignore[override]
+        from avialsync.ui.levels_panel import LevelsPanel
+
+        anchor = getattr(self, "_videos_group", None)
+        if isinstance(widget, LevelsPanel) and anchor is not None:
+            idx = self.indexOf(anchor)
+            if idx >= 0:
+                self.insertWidget(idx + 1, widget)
+                return
+        super().addWidget(widget, *args)  # type: ignore[arg-type]
 
 
 def _make_empty_inspection(path: str) -> SourceInspection:
@@ -1213,7 +1228,7 @@ class SidebarPane(QWidget):
         self._scroll_area.verticalScrollBar().setAccessibleName(tr("Scroll the sidebar"))
 
         scroll_content = QWidget()
-        self.content_layout = QVBoxLayout(scroll_content)
+        self.content_layout = _SidebarContentLayout(scroll_content)
         self.content_layout.setContentsMargins(
             spacing("s"), spacing("s"), spacing("s"), spacing("s")
         )
@@ -1291,6 +1306,7 @@ class SidebarPane(QWidget):
             spacing("s"), spacing("s"), spacing("s"), spacing("s")
         )
         self.content_layout.addWidget(self.videos_group)
+        self.content_layout._videos_group = self.videos_group  # type: ignore[attr-defined]
         self._video_widgets: dict[str, VideoInfoWidget] = {}
 
         # Imaging stacks: a card each, like a camera's. Hidden while
@@ -1492,7 +1508,13 @@ class SidebarPane(QWidget):
             widget.setVisible(not needle or needle in path.lower() or needle in display)
 
         for sensor_widget in _widgets_of(self.sensors_layout, SensorInfoWidget):
-            source_matches = bool(needle and needle in sensor_widget.path.lower())
+            source_matches = bool(
+                needle
+                and (
+                    needle in sensor_widget.path.lower()
+                    or needle in sensor_widget._display_name.lower()
+                )
+            )
             sensor_widget.set_external_filter("" if source_matches else needle)
             sensor_widget.setVisible(
                 not needle or source_matches or sensor_widget.visible_channel_count() > 0
@@ -1572,6 +1594,7 @@ class SidebarPane(QWidget):
             widget.mapping_changed.connect(self.imaging_mapping_changed)
             widget.remove_requested.connect(self.imaging_remove_requested)
             widget.properties_requested.connect(self.imaging_properties_requested)
+            widget.visibility_changed.connect(self._on_imaging_card_visibility)
             self.imaging_layout.addWidget(widget)
             self._imaging_widgets[path] = widget
         widget.set_info(info)
@@ -1579,6 +1602,25 @@ class SidebarPane(QWidget):
         self.imaging_group.setVisible(True)
         self._apply_source_filter(self._source_filter.text())
         self._sync_open_files_disclosure()
+
+    def _on_imaging_card_visibility(self, _path: str, visible: bool) -> None:
+        win = self.window()
+        pane = getattr(win, "imaging_pane", None)
+        if pane is not None:
+            any_vis = any(w.visibility_cb.isChecked() for w in self._imaging_widgets.values())
+            pane.setVisible(bool(visible or any_vis))
+
+    def set_imaging_alignment(self, path: str, summary: str, *, accepted: bool) -> None:
+        """Forward alignment status to an ``ImagingInfoWidget`` badge."""
+        widget = self._imaging_widgets.get(path)
+        if widget is not None:
+            widget.set_alignment(summary, accepted=accepted)
+
+    def set_imaging_inspection(self, path: str, inspection: SourceInspection) -> None:
+        """Forward ``SourceInspection`` to an ``ImagingInfoWidget`` badge."""
+        widget = self._imaging_widgets.get(path)
+        if widget is not None:
+            widget.set_inspection(inspection)
 
     def remove_imaging(self, path: str) -> None:
         """Remove an imaging stack's card."""

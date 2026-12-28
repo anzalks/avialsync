@@ -52,17 +52,19 @@ class UndoActions(QObject):
         self.undo_action.triggered.connect(self._undo)
 
         self.redo_action = QAction(tr("Redo"), window)
-        # Both conventions, stated explicitly. On Windows
-        # `StandardKey.Redo` resolves to Ctrl+Y alone, so leaving it to the
-        # standard key would silently drop Ctrl+Shift+Z -- the binding a user
-        # coming from any other platform will try first.
-        self.redo_action.setShortcuts(
-            [
-                QKeySequence(QKeySequence.StandardKey.Redo),
-                QKeySequence("Ctrl+Shift+Z"),
-                QKeySequence("Ctrl+Y"),
-            ]
-        )
+        # Both conventions, stated explicitly and deduplicated so Windows does
+        # not list Ctrl+Y twice when StandardKey.Redo resolves to Ctrl+Y.
+        redo_sequences: list[QKeySequence] = []
+        for candidate in (
+            QKeySequence(QKeySequence.StandardKey.Redo),
+            QKeySequence("Ctrl+Shift+Z"),
+            QKeySequence("Ctrl+Y"),
+        ):
+            if not candidate.isEmpty() and all(
+                candidate.toString() != existing.toString() for existing in redo_sequences
+            ):
+                redo_sequences.append(candidate)
+        self.redo_action.setShortcuts(redo_sequences)
         self.redo_action.triggered.connect(self._redo)
 
         window.document.observe_log(self.refresh)
@@ -80,11 +82,15 @@ class UndoActions(QObject):
 
         undo_label = document.undo_label()
         self.undo_action.setEnabled(document.can_undo())
-        self.undo_action.setText(f"Undo {undo_label}" if undo_label else "Undo")
+        self.undo_action.setText(
+            tr("Undo {label}").format(label=undo_label) if undo_label else tr("Undo")
+        )
 
         redo_label = document.redo_label()
         self.redo_action.setEnabled(document.can_redo())
-        self.redo_action.setText(f"Redo {redo_label}" if redo_label else "Redo")
+        self.redo_action.setText(
+            tr("Redo {label}").format(label=redo_label) if redo_label else tr("Redo")
+        )
 
 
 def install_edit_menu(window: MainWindow, menu: QMenu) -> UndoActions:

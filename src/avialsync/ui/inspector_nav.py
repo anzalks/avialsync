@@ -13,12 +13,13 @@ a rail changed what the inspector looks like and nothing that drives it.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QObject, QSettings, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QSettings, Qt, Signal
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import (
     QButtonGroup,
     QFrame,
     QHBoxLayout,
+    QMenu,
     QScrollArea,
     QSizePolicy,
     QStackedWidget,
@@ -54,6 +55,8 @@ class InspectorNav(QWidget):
 
     currentChanged = Signal(int)  # noqa: N815 -- the QTabWidget signal it replaces
     popped_page_activated = Signal(int)
+    pop_out_requested = Signal(int)
+    return_page_requested = Signal(int)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -121,6 +124,10 @@ class InspectorNav(QWidget):
         button.setAccessibleDescription(desc)
         default_tip = tr(_ICON_TOOLTIPS[icon]) if icon in _ICON_TOOLTIPS else desc
         button.setToolTip(tooltip or default_tip)
+        button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        button.customContextMenuRequested.connect(
+            lambda pos, idx=index: self._show_button_context_menu(idx, pos)
+        )
         button.installEventFilter(self)
         if icon is not None:
             set_svg_icon(button, icon)
@@ -216,6 +223,39 @@ class InspectorNav(QWidget):
         self.setCurrentIndex(max(0, min(index, self.count() - 1)))
 
     # ── behaviour ───────────────────────────────────────────────────
+
+    def is_page_popped(self, index: int) -> bool:
+        """Return whether page *index* has been swapped out into a pop-out window."""
+        return (
+            0 <= index < len(self._original_pages)
+            and self._stack.widget(index) is not self._original_pages[index]
+        )
+
+    def _show_button_context_menu(self, index: int, pos: QPoint) -> None:
+        if not 0 <= index < len(self._buttons):
+            return
+        button = self._buttons[index]
+        page_name = button.text()
+        menu = QMenu(button)
+        if self.is_page_popped(index):
+            act = menu.addAction(tr("Return {page} to Inspector").format(page=page_name))
+            act.triggered.connect(lambda: self._request_return_page(index))
+        else:
+            act = menu.addAction(tr("Pop Out {page}").format(page=page_name))
+            act.triggered.connect(lambda: self._request_pop_out(index))
+        menu.exec(button.mapToGlobal(pos))
+
+    def _request_pop_out(self, index: int) -> None:
+        self.pop_out_requested.emit(index)
+        detachment = getattr(self.window(), "panel_detachment", None)
+        if detachment is not None and not detachment.is_inspector_page_popped(index):
+            detachment.pop_out_inspector_page(index)
+
+    def _request_return_page(self, index: int) -> None:
+        self.return_page_requested.emit(index)
+        detachment = getattr(self.window(), "panel_detachment", None)
+        if detachment is not None and detachment.is_inspector_page_popped(index):
+            detachment.return_inspector_page(index)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
         """Up and Down move between pages, as arrows move between tabs."""

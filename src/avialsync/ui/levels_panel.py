@@ -86,7 +86,7 @@ class LevelsPanel(QGroupBox):
 
     # ── source ───────────────────────────────────────────────────────
 
-    def set_source_format(self, source: SourceFormat | None) -> None:
+    def set_source_format(self, source: SourceFormat | None, *, camera_name: str = "") -> None:
         """Show the panel once the camera has decoded a frame, labelled in its depth.
 
         Every camera, 8-bit colour included: there is no hidden range
@@ -97,7 +97,14 @@ class LevelsPanel(QGroupBox):
         self._source = source
         self.setVisible(source is not None)
         if source is not None:
-            self.setTitle(tr("Display Levels — {bits}-bit").format(bits=source.bits))
+            if camera_name:
+                self.setTitle(
+                    tr("Display Levels — {camera} ({bits}-bit)").format(
+                        camera=camera_name, bits=source.bits
+                    )
+                )
+            else:
+                self.setTitle(tr("Display Levels — {bits}-bit").format(bits=source.bits))
         self._refresh_readouts()
 
     # ── values ───────────────────────────────────────────────────────

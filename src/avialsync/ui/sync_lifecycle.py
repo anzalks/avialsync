@@ -44,6 +44,11 @@ def source_mapping(window: MainWindow, source_id: str) -> TimeMap | None:
     for channel in window.plot_pane.channels:
         if channel.reader.source_id == source_id or str(channel.reader.cache_dir) == source_id:
             return channel.reader.time_map
+    for cache_dir, _name, time_map, pending_source_id, _vis in getattr(
+        window.plot_pane, "_pending_rows", ()
+    ):
+        if pending_source_id == source_id or str(cache_dir) == source_id:
+            return time_map if isinstance(time_map, TimeMap) else None
     return None
 
 

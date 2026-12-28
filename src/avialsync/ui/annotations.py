@@ -67,6 +67,7 @@ class Marker:
     #: theme that happened to be active when it was created.
     color_index: int = 0
     video_frames: list[VideoFrame] = dataclasses.field(default_factory=list)
+    comment: str = ""
 
     @property
     def color(self) -> str:
@@ -89,6 +90,8 @@ class AnnotationStore(QObject):
     marker_removed = Signal(int, object)
     #: index, previous label, new label.
     marker_relabelled = Signal(int, str, str)
+    #: index, previous comment, new comment.
+    marker_comment_changed = Signal(int, str, str)
     #: index, (before_start, before_end), (after_start, after_end).
     marker_moved = Signal(int, object, object)
 
@@ -104,13 +107,23 @@ class AnnotationStore(QObject):
         return list(self._markers)
 
     def add_point(
-        self, t: float, label: str = "", video_frames: list[VideoFrame] | None = None
+        self,
+        t: float,
+        label: str = "",
+        video_frames: list[VideoFrame] | None = None,
+        *,
+        comment: str = "",
     ) -> Marker:
         """Add a point marker at time *t*."""
         index = self._color_idx
         self._color_idx += 1
         m = Marker(
-            t_start=t, t_end=None, label=label, color_index=index, video_frames=video_frames or []
+            t_start=t,
+            t_end=None,
+            label=label,
+            color_index=index,
+            video_frames=video_frames or [],
+            comment=comment,
         )
         self._markers.append(m)
         self.marker_added.emit(len(self._markers) - 1)
@@ -123,6 +136,8 @@ class AnnotationStore(QObject):
         t_end: float,
         label: str = "",
         video_frames: list[VideoFrame] | None = None,
+        *,
+        comment: str = "",
     ) -> Marker:
         """Add a range marker normalized linearly from past to future (*t_start* <= *t_end*)."""
         swapped = t_start > t_end
@@ -141,6 +156,7 @@ class AnnotationStore(QObject):
             label=label,
             color_index=index,
             video_frames=frames,
+            comment=comment,
         )
         self._markers.append(m)
         self.marker_added.emit(len(self._markers) - 1)
@@ -201,6 +217,17 @@ class AnnotationStore(QObject):
         self.marker_relabelled.emit(index, before, label)
         self.changed.emit()
 
+    def set_comment(self, index: int, comment: str) -> None:
+        """Update the free-text comment on the marker at *index*."""
+        if not 0 <= index < len(self._markers):
+            return
+        before = self._markers[index].comment
+        if before == comment:
+            return
+        self._markers[index].comment = comment
+        self.marker_comment_changed.emit(index, before, comment)
+        self.changed.emit()
+
     def set_span(self, index: int, t_start: float, t_end: float | None = None) -> None:
         """Move the marker at *index* to *t_start* (and *t_end* for ranges)."""
         if not 0 <= index < len(self._markers):
@@ -251,18 +278,24 @@ def marker_rows(markers: list[Marker]) -> list[list[Any]]:
         key=lambda m: (m.t_start, m.t_start if m.t_end is None else m.t_end),
     )
     for marker in ordered:
+        t_end_col: Any = "" if marker.t_end is None else marker.t_end
+        dur_col: Any = "" if marker.t_end is None else round(marker.t_end - marker.t_start, 6)
         if marker.video_frames:
             for frame in marker.video_frames:
                 rows.append(
                     [
                         marker.label,
-                        "",
+                        marker.comment,
                         marker.t_start,
                         frame.path,
                         frame.frame_index,
                         frame.media_timestamp,
+                        t_end_col,
+                        dur_col,
                     ]
                 )
         else:
-            rows.append([marker.label, "", marker.t_start, "", "", ""])
+            rows.append(
+                [marker.label, marker.comment, marker.t_start, "", "", "", t_end_col, dur_col]
+            )
     return rows

@@ -30,6 +30,7 @@ class PlotHeader(QWidget):
     fit_all_requested = Signal()
     row_height_changed = Signal(int)
     view_mode_changed = Signal(str)
+    center_follow_toggled = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -72,6 +73,15 @@ class PlotHeader(QWidget):
         self.fit_all_button.clicked.connect(self.fit_all_requested.emit)
         self._primary_row.addWidget(self.fit_all_button)
 
+        self.center_follow_button = QPushButton(tr("Center"), self)
+        self.center_follow_button.setCheckable(True)
+        self.center_follow_button.setAccessibleName(tr("Keep playhead centered in plot window"))
+        self.center_follow_button.setToolTip(
+            tr("Keep the playhead centered in the shared plot window instead of paging at edges")
+        )
+        self.center_follow_button.toggled.connect(self.center_follow_toggled.emit)
+        self._primary_row.addWidget(self.center_follow_button)
+
         self.row_height_combo = QComboBox(self)
         self.row_height_combo.addItem(tr("Compact"), 72)
         self.row_height_combo.addItem(tr("Comfortable"), 110)
@@ -107,6 +117,7 @@ class PlotHeader(QWidget):
         self._primary_row.addWidget(self.reset_button)
         self._action_controls = (
             self.fit_all_button,
+            self.center_follow_button,
             self.row_height_combo,
             self.view_mode_combo,
             self.reset_button,

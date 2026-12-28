@@ -92,7 +92,16 @@ def test_export_csv_columns(tmp_path: Path) -> None:
     store.export_csv(out)
 
     reader = csv.DictReader(out.read_text().splitlines())
-    expected = ["label", "comment", "t_master", "video_path", "frame_index", "media_timestamp"]
+    expected = [
+        "label",
+        "comment",
+        "t_master",
+        "video_path",
+        "frame_index",
+        "media_timestamp",
+        "t_end",
+        "duration_s",
+    ]
     assert reader.fieldnames == expected
 
 

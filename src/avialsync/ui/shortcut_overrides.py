@@ -31,13 +31,17 @@ __all__ = [
     "apply_overrides",
     "conflicting_action",
     "default_for",
+    "defaults_for",
+    "restore_default_shortcuts",
 ]
 
 _SETTINGS_GROUP = "shortcuts"
+_DEFAULT_PROP = "_av_default_shortcuts"
 
 #: Defaults, captured before any override is applied, so "reset" has something
 #: to reset to. Keyed by action id; populated the first time an action is seen.
 _DEFAULTS: dict[str, str] = {}
+_ALL_DEFAULTS: dict[str, tuple[str, ...]] = {}
 
 
 def _store() -> QSettings:
@@ -59,21 +63,47 @@ def action_id(action: QAction) -> str:
     if pinned:
         return str(pinned)
     category = str(action.property("av_category") or "general")
-    text = action.text().replace("&", "").strip()
+    text = action.text().replace("&&", "&").replace("&", "").strip()
     slug = re.sub(r"[^a-z0-9]+", "_", f"{category}_{text}".lower()).strip("_")
     return slug or "unnamed"
 
 
 def remember_default(action: QAction) -> None:
-    """Record an action's built-in shortcut, before any override replaces it."""
+    """Record an action's built-in shortcut(s), before any override replaces them."""
+    if action.property(_DEFAULT_PROP) is not None:
+        return
+    chords = tuple(seq.toString() for seq in action.shortcuts() if seq.toString())
+    action.setProperty(_DEFAULT_PROP, chords)
     identifier = action_id(action)
-    if identifier not in _DEFAULTS:
-        _DEFAULTS[identifier] = action.shortcut().toString()
+    _DEFAULTS[identifier] = chords[0] if chords else ""
+    _ALL_DEFAULTS[identifier] = chords
 
 
 def default_for(action: QAction) -> str:
-    """The built-in shortcut for *action*, as a portable string."""
-    return _DEFAULTS.get(action_id(action), "")
+    """The primary built-in shortcut for *action*, as a portable string."""
+    chords = defaults_for(action)
+    return chords[0] if chords else ""
+
+
+def defaults_for(action: QAction) -> tuple[str, ...]:
+    """All built-in shortcuts for *action* (including secondary aliases like ``I`` or ``,``)."""
+    stored_prop = action.property(_DEFAULT_PROP)
+    if isinstance(stored_prop, (tuple, list)):
+        return tuple(str(s) for s in stored_prop if s)
+    identifier = action_id(action)
+    if identifier in _ALL_DEFAULTS:
+        return _ALL_DEFAULTS[identifier]
+    primary = _DEFAULTS.get(identifier, "")
+    return (primary,) if primary else ()
+
+
+def restore_default_shortcuts(action: QAction) -> None:
+    """Restore every built-in shortcut chord originally bound to *action*."""
+    chords = [QKeySequence(seq) for seq in defaults_for(action) if seq]
+    if len(chords) == 1:
+        action.setShortcut(chords[0])
+    else:
+        action.setShortcuts(chords)
 
 
 def load_override(action: QAction) -> str | None:

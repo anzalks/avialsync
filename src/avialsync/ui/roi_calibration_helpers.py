@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from PySide6.QtCore import QObject, Signal, Slot
-from PySide6.QtWidgets import QTableWidgetItem
 
 from avialsync.core import calibration_ref
 from avialsync.core.analyzer_api import OverlayPolyline, OverlayVector, PluginFrameOverlay
@@ -289,24 +288,23 @@ def seed_3d_alignment_rows(
 
 
 def fill_3d_seed_table(window: MainWindow, table: Any) -> None:
+    from avialsync.ui.roi_calibration_widgets import insert_anchor_row
+
     table.setRowCount(0)
     for lbl, sx, sy, sz, wx, wy, wz in seed_3d_alignment_rows(window):
-        row = table.rowCount()
-        table.insertRow(row)
-        items = [
-            QTableWidgetItem(t)
-            for t in (lbl, f"{sx:.3f}", f"{sy:.3f}", f"{wx:g}", f"{wy:g}", f"{wz:g}")
-        ]
-        items[2].setData(0x0100, float(sz))
-        for col, it in enumerate(items):
-            table.setItem(row, col, it)
+        insert_anchor_row(table, lbl, sx, sy, wx, wy, wz, sz=sz)
 
 
 def read_3d_table_arrays(table: Any) -> tuple[np.ndarray, np.ndarray, list[str]]:
     src, dst, labels = [], [], []
     for row in range(table.rowCount()):
-        c = [table.item(row, j) for j in range(6)]
-        sz = float(c[2].data(0x0100) or 0.0) if c[2] is not None else 0.0
+        c = [table.item(row, j) for j in range(min(7, table.columnCount()))]
+        if len(c) > 6 and c[6] is not None and c[6].text().strip():
+            sz = float(c[6].text().strip())
+        elif c[2] is not None and c[2].data(0x0100) is not None:
+            sz = float(c[2].data(0x0100))
+        else:
+            sz = 0.0
         labels.append(c[0].text().strip() if c[0] else f"P{row + 1}")
         src.append([float(c[1].text()), float(c[2].text()), sz])
         dst.append([float(c[3].text()), float(c[4].text()), float(c[5].text())])
@@ -328,36 +326,85 @@ def can_build_multi_camera_calibration(window: MainWindow, pending: Any = None) 
     return len(_collect_box_3d_calibrations(window, pending)) >= 2
 
 
+@dataclasses.dataclass
+class _SetMultiCameraCalibrationCommand:
+    """Undoable live ``CalibrationState`` update for multi-camera 3D box promotion."""
+
+    window: Any
+    before_state: Any
+    after_state: Any
+    command_id: str = "calibration.multicam_roi"
+
+    @property
+    def label(self) -> str:
+        return tr("Apply multi-camera 3D calibration")
+
+    def apply(self, _target: Any) -> None:
+        self.window._calibration_state = self.after_state
+        self.window._refresh_action_availability()
+        self.window.video_grid.refresh_point_edits()
+
+    def revert(self, _target: Any) -> None:
+        self.window._calibration_state = self.before_state
+        self.window._refresh_action_availability()
+        self.window.video_grid.refresh_point_edits()
+
+
 def apply_multi_camera_box_calibration(window: MainWindow, pending: Any = None) -> bool:
     """Combine >= 2 ``box_3d_pnp`` fits into a live multi-camera :class:`CalibrationState`."""
+    from avialsync.core.commands import BatchCommand, SetROICalibrationCommand
     from avialsync.core.roi_calibration import build_multi_camera_roi_calibration
 
     by_video = _collect_box_3d_calibrations(window, pending)
     if len(by_video) < 2:
         return False
-    if pending is not None and pending.camera_id in by_video:
-        window.roi_tool.execute_set_calibration(pending.camera_id, pending)
     combined = build_multi_camera_roi_calibration(
         [_with_short_name(v, c) for v, c in by_video.items()]
     )
     folder = rig_paths.pose3d_dir(window.rig_paths)
-    calib_path = Path("roi_multi_camera_calibration.toml")
+    calib_path = (folder / "calibration.toml") if folder is not None else Path("calibration.toml")
     if folder is not None:
-        folder.mkdir(parents=True, exist_ok=True)
-        calib_path = folder / "calibration.toml"
-        if calib_path.exists():
-            calibration_ref.keep_aside(calib_path)
-        write_calibration(calib_path, combined)
+
+        def _write_calib() -> Path:
+            folder.mkdir(parents=True, exist_ok=True)
+            if calib_path.exists():
+                calibration_ref.keep_aside(calib_path)
+            write_calibration(calib_path, combined)
+            return calib_path
+
+        window.artifact_writes.enqueue(
+            calib_path,
+            label=tr("Saving multi-camera 3D calibration"),
+            write=_write_calib,
+            success=lambda _p: None,
+            failure=lambda err: window.notifications.show_warning(
+                tr("Multi-camera calibration file could not be saved."), details=err
+            ),
+        )
     cameras = {
         v: model
         for v in window.video_grid.pane_paths()
         if (model := combined.camera(rig_paths.camera_name(v)) or combined.camera(v)) is not None
     }
-    window._calibration_state = calibration_controller.CalibrationState(
-        path=calib_path, cameras=cameras
+    after_state = calibration_controller.CalibrationState(path=calib_path, cameras=cameras)
+    state_cmd = _SetMultiCameraCalibrationCommand(window, window._calibration_state, after_state)
+    cmds: list[Any] = []
+    if pending is not None and pending.camera_id in by_video:
+        before_cal = window.roi_store.calibration_for(pending.camera_id)
+        if before_cal != pending:
+            cmds.append(
+                SetROICalibrationCommand(
+                    camera_id=pending.camera_id,
+                    before=before_cal,
+                    after=pending,
+                    label=tr("Set ROI physical calibration"),
+                )
+            )
+    cmds.append(state_cmd)
+    top_cmd: Any = (
+        cmds[0] if len(cmds) == 1 else BatchCommand(commands=tuple(cmds), label=state_cmd.label)
     )
-    window._refresh_action_availability()
-    window.video_grid.refresh_point_edits()
+    window.document.execute(top_cmd, window._mutations)
     window.notifications.show_success(
         tr("Applied multi-camera 3D calibration across {n} cameras.").format(n=len(cameras))
     )

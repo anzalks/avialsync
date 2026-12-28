@@ -60,6 +60,26 @@ def choose_folder(parent: QWidget, kind: str, title: str, default: Path) -> Path
     return folder
 
 
+def default_recording_folder(window: object | None) -> Path:
+    """Return the open session's folder, the first loaded recording's folder, or Path.home()."""
+    if window is not None:
+        runtime = getattr(window, "session_runtime", None)
+        session_path = getattr(runtime, "path", None)
+        if isinstance(session_path, Path) and session_path.parent.is_dir():
+            return session_path.parent
+        from avialsync.ui.export_sources import loaded_source_paths
+
+        try:
+            sources = loaded_source_paths(window)  # type: ignore[arg-type]
+        except Exception:  # noqa: BLE001
+            sources = ()
+        for src in sources:
+            folder = src if src.is_dir() else src.parent
+            if folder.is_dir():
+                return folder
+    return Path.home()
+
+
 def choose_proxy(parent: QWidget, video_path: Path) -> Path | None:
     """Ask where a scrubbing proxy of *video_path* goes; None when cancelled.
 

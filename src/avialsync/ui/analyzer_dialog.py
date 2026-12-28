@@ -226,8 +226,16 @@ class VideoAnalyzerDialog(QDialog):
         return values
 
     def _sync_run_enablement(self) -> None:
-        ready = self.selected_plugin_class() is not None and bool(self.selected_cameras())
+        has_plugin = self.selected_plugin_class() is not None
+        has_cams = bool(self.selected_cameras())
+        ready = has_plugin and has_cams
         self.run_btn.setEnabled(ready)
+        if not has_plugin:
+            self.run_btn.setToolTip(tr("No video analyzer plugin is available."))
+        elif not has_cams:
+            self.run_btn.setToolTip(tr("Tick at least one target camera to run the analyzer."))
+        else:
+            self.run_btn.setToolTip(self.run_btn.accessibleDescription())
 
     def _on_run_clicked(self) -> None:
         cls = self.selected_plugin_class()
@@ -369,7 +377,13 @@ class PropProposalReviewDialog(QDialog):
         apply_accessibility(self)
 
     def _sync_apply_btn(self) -> None:
-        self.apply_btn.setEnabled(any(chk.isChecked() for chk in self.checks))
+        ready = any(chk.isChecked() for chk in self.checks)
+        self.apply_btn.setEnabled(ready)
+        self.apply_btn.setToolTip(
+            self.apply_btn.accessibleDescription()
+            if ready
+            else tr("Tick at least one proposal above to apply.")
+        )
 
     def _accept_selected(self) -> None:
         chosen = tuple(

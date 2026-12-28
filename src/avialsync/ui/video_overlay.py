@@ -132,8 +132,17 @@ class PaintCanvas(MarkerOverlayMixin):
         self._confidence_visible = default_visible_for("tracking.confidence")
         self._loupe_visible = default_visible_for("camera.loupe")
         self._stimulus_blinker_visible = default_visible_for("camera.stimulus_blinker")
+        self._hidden_bodyparts: frozenset[str] = frozenset()
         self._init_point_editing()
         self._init_marker_overlay()
+
+    def set_hidden_bodyparts(self, hidden: set[str] | frozenset[str]) -> None:
+        """Filter out named body parts from 2D points, skeletons, and reprojection."""
+        frozen = frozenset(hidden)
+        if frozen == self._hidden_bodyparts:
+            return
+        self._hidden_bodyparts = frozen
+        self.update()
 
     def set_readers(self, readers: list[Any]) -> None:
         """Draw a single track from loose ``*_x``/``*_y`` readers.
@@ -333,6 +342,8 @@ class PaintCanvas(MarkerOverlayMixin):
         """
         resolved: list[ResolvedPoint] = []
         for name, (reader_x, reader_y) in sorted(track.points.items()):
+            if name in self._hidden_bodyparts:
+                continue
             sample_x = self._sample(reader_x)
             sample_y = self._sample(reader_y)
             if sample_x is None or sample_y is None:
@@ -386,6 +397,8 @@ class PaintCanvas(MarkerOverlayMixin):
         """Return complete XY loose-reader points at ``self.t``."""
         points: dict[str, dict[str, float]] = {}
         for reader, point_name, axis in self._active_loose_xy():
+            if point_name in self._hidden_bodyparts:
+                continue
             sample = self._sample(reader)
             if sample is None or not np.isfinite(sample[1]):
                 continue
@@ -508,7 +521,11 @@ class PaintCanvas(MarkerOverlayMixin):
                 blinker_diameter + 8.0,
             )
             base_chrome = (*base_chrome, reserved)
-        reproj_points = self._resolve_reprojection() if want_reproject else []
+        reproj_points = (
+            [pt for pt in self._resolve_reprojection() if pt.name not in self._hidden_bodyparts]
+            if want_reproject
+            else []
+        )
         ordered_tracks = (
             sorted(self.tracks, key=lambda track: track.is_ensemble) if want_raw else []
         )
@@ -874,6 +891,9 @@ class PaintCanvas(MarkerOverlayMixin):
             or self._custom
             or self._wheel is not None
             or (self._props is not None and self._props_visible)
+            or (self._rois is not None and self._rois_visible)
+            or self._plugin_overlays is not None
+            or (self._epipolar is not None and self._epipolar_visible)
             or (self._physical_form is not None and self._physical_form_visible)
             or (self._blinker is not None and self._stimulus_blinker_visible)
             or (

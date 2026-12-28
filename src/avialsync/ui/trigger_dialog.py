@@ -13,10 +13,12 @@ the first thing after the name, and nothing is pre-selected as a strobe.
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QShowEvent
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -32,7 +34,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from avialsync.core.triggers import TriggerKind
+from avialsync.core.triggers import TrainSpec, TriggerKind
+from avialsync.loaders.trigger_csv import preview_trigger_counts
 from avialsync.ui.i18n import tr
 from avialsync.ui.tables import ThemedTable
 from avialsync.ui.theme import set_bold
@@ -43,22 +46,22 @@ __all__ = ["TriggerEvidenceDialog"]
 #: the row's tooltip, because the difference between two of these is the
 #: difference between an exact mapping and a fitted one.
 _KIND_HELP = {
-    TriggerKind.FRAME_STROBE: (
+    TriggerKind.FRAME_STROBE: tr(
         "The camera emitted one pulse per exposure it actually took. Pulse count is "
         "frame count, a dropped frame shows as a gap in the train, and each frame can "
         "be given the time its own exposure was measured at."
     ),
-    TriggerKind.FRAME_TRIGGER: (
+    TriggerKind.FRAME_TRIGGER: tr(
         "A pulse generator asked the camera for each exposure. This records the "
         "request, not the result: a frame the camera dropped looks exactly like one it "
         "kept, so pairing by index would shift everything after the loss."
     ),
-    TriggerKind.SYNC_TRAIN: (
+    TriggerKind.SYNC_TRAIN: tr(
         "A shared square wave both systems recorded, far sparser than the frame rate. "
         "Enough to follow the two clocks wherever they wander, not enough to identify "
         "a frame."
     ),
-    TriggerKind.SPARSE_EVENTS: (
+    TriggerKind.SPARSE_EVENTS: tr(
         "A few landmarks -- a start pulse, a stop pulse, a switch thrown by hand. "
         "Enough to place a recording, rarely enough to check the placing."
     ),
@@ -73,6 +76,8 @@ _COLUMNS = (
     "Input",
     "High threshold",
     "Minimum interval (s)",
+    "Active-low",
+    "Detected",
 )
 
 
@@ -85,6 +90,32 @@ class TrainChoice:
     kind: TriggerKind
     target: str
     mode: str
+    active_low: bool = False
+
+
+def _disambiguated_target_names(target_paths: list[str]) -> list[str]:
+    """Disambiguate equal camera filenames with shortest parent folder context."""
+    names = [Path(p).name for p in target_paths]
+    groups: dict[str, list[int]] = defaultdict(list)
+    for idx, name in enumerate(names):
+        groups[name].append(idx)
+    for name, indices in groups.items():
+        if len(indices) < 2:
+            continue
+        peers = [Path(target_paths[i]) for i in indices]
+        distinct: list[str] | None = None
+        for depth in range(1, 4):
+            contexts = [str(Path(*peer.parent.parts[-depth:])) for peer in peers]
+            if len(set(contexts)) == len(peers):
+                distinct = contexts
+                break
+        for number, idx in enumerate(indices, start=1):
+            names[idx] = (
+                tr("{name} — {folder}").format(name=name, folder=distinct[number - 1])
+                if distinct is not None
+                else tr("{name} ({number})").format(name=name, number=number)
+            )
+    return names
 
 
 class TriggerEvidenceDialog(QDialog):
@@ -99,8 +130,11 @@ class TriggerEvidenceDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(tr("Trigger evidence — {name}").format(name=path.name))
+        self._path = path
         self._suggestion = suggestion
         self._target_paths = list(target_paths)
+        self._target_labels = _disambiguated_target_names(self._target_paths)
+        self._building = True
 
         layout = QVBoxLayout(self)
         heading = QLabel(
@@ -130,6 +164,7 @@ class TriggerEvidenceDialog(QDialog):
             (tr("Seconds"), "s"),
             (tr("Milliseconds"), "ms"),
             (tr("Microseconds"), "us"),
+            (tr("Nanoseconds"), "ns"),
         ):
             self._units.addItem(label, value)
         self._units.setCurrentIndex(max(0, self._units.findData(suggestion.get("time_unit", "s"))))
@@ -137,6 +172,8 @@ class TriggerEvidenceDialog(QDialog):
         self._units.setAccessibleDescription(
             tr("Convert the file's timestamps to seconds without modifying the file.")
         )
+        self._time_column.currentIndexChanged.connect(self._refresh_preview)
+        self._units.currentIndexChanged.connect(self._refresh_preview)
         form.addRow(tr("Time column:"), self._time_column)
         form.addRow(tr("Timestamp units:"), self._units)
         layout.addLayout(form)
@@ -171,10 +208,16 @@ class TriggerEvidenceDialog(QDialog):
             QDialogButtonBox.StandardButton.Cancel | QDialogButtonBox.StandardButton.Ok,
             self,
         )
-        buttons.button(QDialogButtonBox.StandardButton.Ok).setText(tr("Use as evidence"))
+        self._ok_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        self._ok_button.setText(tr("Use as evidence"))
+        self._ok_button.setAccessibleName(tr("Use as evidence"))
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        self._building = False
+        self._update_accept_enabled()
+        if len(trains) <= 64:
+            self._refresh_preview()
 
     # ── construction ─────────────────────────────────────────────────
 
@@ -193,6 +236,8 @@ class TriggerEvidenceDialog(QDialog):
                 5: min(180, max(120, metrics.horizontalAdvance(tr("Event timestamps")) + 36)),
                 6: min(150, max(110, metrics.horizontalAdvance(tr("High threshold")) + 24)),
                 7: min(170, max(130, metrics.horizontalAdvance(tr("Minimum interval (s)")) + 24)),
+                8: min(110, max(80, metrics.horizontalAdvance(tr("Active-low")) + 24)),
+                9: min(170, max(120, metrics.horizontalAdvance(tr("Detected")) + 40)),
             }
             for col, width in widths.items():
                 self._table.setColumnWidth(col, width)
@@ -211,6 +256,7 @@ class TriggerEvidenceDialog(QDialog):
         use = QCheckBox(self)
         use.setChecked(True)
         use.setAccessibleName(tr("Use {name} as evidence").format(name=train_id))
+        use.toggled.connect(self._update_accept_enabled)
         self._table.setCellWidget(row, 0, use)
 
         self._table.setItem(row, 1, QTableWidgetItem(train_id))
@@ -219,38 +265,42 @@ class TriggerEvidenceDialog(QDialog):
         kinds = QComboBox(self)
         for kind in TriggerKind:
             kinds.addItem(_kind_label(kind), str(kind))
-            kinds.setItemData(kinds.count() - 1, _KIND_HELP[kind], 3)  # Qt::ToolTipRole
+            kinds.setItemData(kinds.count() - 1, tr(_KIND_HELP[kind]), Qt.ItemDataRole.ToolTipRole)
         kinds.setCurrentIndex(kinds.findData(str(train.get("kind", TriggerKind.SYNC_TRAIN))))
-        kinds.setAccessibleName(tr("What {name} is evidence of").format(name=train.get("id", "")))
+        kinds.setAccessibleName(tr("What {name} is evidence of").format(name=train_id))
         kinds.currentIndexChanged.connect(lambda _i, combo=kinds: self._explain(combo))
+        kinds.currentIndexChanged.connect(self._refresh_preview)
         self._table.setCellWidget(row, 3, kinds)
 
         targets = QComboBox(self)
         targets.addItem(tr("(ask when aligning)"), "")
-        for candidate in self._target_paths:
-            targets.addItem(Path(candidate).name, candidate)
+        for label, candidate in zip(self._target_labels, self._target_paths, strict=True):
+            targets.addItem(label, candidate)
+            targets.setItemData(targets.count() - 1, candidate, Qt.ItemDataRole.ToolTipRole)
         hinted = str(train.get("target", ""))
         if hinted:
             index = targets.findData(hinted)
             targets.setCurrentIndex(index if index >= 0 else 0)
-        targets.setAccessibleName(
-            tr("What {name} is evidence about").format(name=train.get("id", ""))
-        )
+        targets.setAccessibleName(tr("What {name} is evidence about").format(name=train_id))
         self._table.setCellWidget(row, 4, targets)
         mode = QComboBox(self)
         mode.addItem(tr("Sampled signal"), "level")
         mode.addItem(tr("Event timestamps"), "timestamps")
         mode.setCurrentIndex(max(0, mode.findData(train.get("mode", "level"))))
-        mode.setAccessibleName(tr("Input type for {name}").format(name=train.get("id", "")))
+        mode.setAccessibleName(tr("Input type for {name}").format(name=train_id))
         mode.setAccessibleDescription(tr("Use transitions in a signal or one timestamp per event."))
+        mode.currentIndexChanged.connect(self._refresh_preview)
         self._table.setCellWidget(row, 5, mode)
         for column, key, default in ((6, "threshold", 0.5), (7, "min_interval", 0.0)):
             spin = QDoubleSpinBox(self)
             spin.setRange(-1e12 if column == 6 else 0.0, 1e12)
             spin.setDecimals(6)
+            spin.setKeyboardTracking(False)
             spin.setValue(float(train.get(key, default)))
             spin.setAccessibleName(
-                tr("Pulse threshold") if column == 6 else tr("Minimum pulse interval")
+                tr("Pulse threshold for {name}").format(name=train_id)
+                if column == 6
+                else tr("Minimum pulse interval for {name}").format(name=train_id)
             )
             spin.setAccessibleDescription(
                 tr("Applied only to a sampled logical signal; interval is in seconds.")
@@ -261,11 +311,92 @@ class TriggerEvidenceDialog(QDialog):
                     choice.currentData() == "level"
                 )
             )
+            spin.valueChanged.connect(self._refresh_preview)
             self._table.setCellWidget(row, column, spin)
+
+        active_low = QCheckBox(self)
+        active_low.setChecked(bool(train.get("active_low", False)))
+        active_low.setAccessibleName(tr("Active-low falling edge for {name}").format(name=train_id))
+        active_low.setToolTip(
+            tr("Extract pulses on high-to-low falling transitions (inverted TTL).")
+        )
+        active_low.setAccessibleDescription(active_low.toolTip())
+        active_low.setEnabled(mode.currentData() == "level")
+        mode.currentIndexChanged.connect(
+            lambda _i, choice=mode, control=active_low: control.setEnabled(
+                choice.currentData() == "level"
+            )
+        )
+        active_low.toggled.connect(self._refresh_preview)
+        self._table.setCellWidget(row, 8, active_low)
+
+        detected = QTableWidgetItem("")
+        detected.setFlags(detected.flags() & ~Qt.ItemFlag.ItemIsEditable)
+        self._table.setItem(row, 9, detected)
 
     def _explain(self, combo: QComboBox) -> None:
         """Put the chosen kind's consequences under the table, not in a tooltip only."""
-        self._note.setText(_KIND_HELP[TriggerKind(str(combo.currentData()))])
+        self._note.setText(tr(_KIND_HELP[TriggerKind(str(combo.currentData()))]))
+
+    def _update_accept_enabled(self) -> None:
+        """Disable confirmation when every train row has been unticked."""
+        if getattr(self, "_building", False):
+            return
+        any_kept = bool(self.choices())
+        self._ok_button.setEnabled(any_kept)
+        self._ok_button.setToolTip(
+            "" if any_kept else tr("Tick at least one column to use as trigger evidence.")
+        )
+
+    def _refresh_preview(self, *_args: object) -> None:
+        """Compute live pulse counts and median Hz on a bounded prefix of the CSV."""
+        if getattr(self, "_building", False) or self._table.rowCount() > 64:
+            return
+        specs: list[TrainSpec] = []
+        row_for_col: list[tuple[int, str]] = []
+        for row in range(self._table.rowCount()):
+            col_item = self._table.item(row, 2)
+            kinds = self._table.cellWidget(row, 3)
+            mode = self._table.cellWidget(row, 5)
+            thresh = self._table.cellWidget(row, 6)
+            min_int = self._table.cellWidget(row, 7)
+            act_low = self._table.cellWidget(row, 8)
+            if (
+                col_item is None
+                or not isinstance(kinds, QComboBox)
+                or not isinstance(mode, QComboBox)
+            ):
+                continue
+            col_name = col_item.text()
+            specs.append(
+                TrainSpec(
+                    train_id=f"row_{row}",
+                    column=col_name,
+                    kind=TriggerKind(str(kinds.currentData())),
+                    mode=str(mode.currentData()),
+                    threshold=thresh.value() if isinstance(thresh, QDoubleSpinBox) else 0.5,
+                    min_interval=min_int.value() if isinstance(min_int, QDoubleSpinBox) else 0.0,
+                    active_low=act_low.isChecked() if isinstance(act_low, QCheckBox) else False,
+                )
+            )
+            row_for_col.append((row, col_name))
+        counts = preview_trigger_counts(
+            self._path,
+            self._time_column.currentText(),
+            str(self._units.currentData() or "s"),
+            specs,
+        )
+        for row, col_name in row_for_col:
+            count, hz = counts.get(col_name, (0, None))
+            item = self._table.item(row, 9)
+            if item is None:
+                continue
+            text = (
+                tr("{count} pulses ({hz:.2f} Hz)").format(count=count, hz=hz)
+                if hz is not None
+                else tr("{count} events").format(count=count)
+            )
+            item.setText(text)
 
     # ── result ───────────────────────────────────────────────────────
 
@@ -281,6 +412,7 @@ class TriggerEvidenceDialog(QDialog):
             train_item = self._table.item(row, 1)
             column_item = self._table.item(row, 2)
             mode = self._table.cellWidget(row, 5)
+            act_low = self._table.cellWidget(row, 8)
             if not isinstance(mode, QComboBox):
                 continue
             if not isinstance(kinds, QComboBox) or not isinstance(targets, QComboBox):
@@ -292,6 +424,7 @@ class TriggerEvidenceDialog(QDialog):
                     kind=TriggerKind(str(kinds.currentData())),
                     target=str(targets.currentData()),
                     mode=str(mode.currentData()),
+                    active_low=act_low.isChecked() if isinstance(act_low, QCheckBox) else False,
                 )
             )
         return kept
@@ -310,6 +443,7 @@ class TriggerEvidenceDialog(QDialog):
                     "target": choice.target,
                     "threshold": self._parameter(choice.train_id, 6),
                     "min_interval": self._parameter(choice.train_id, 7),
+                    "active_low": choice.active_low,
                 }
                 for choice in self.choices()
             ],

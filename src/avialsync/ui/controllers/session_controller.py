@@ -13,18 +13,11 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 from PySide6.QtCore import QThread
-from PySide6.QtWidgets import QFileDialog
 
 from avialsync.core.channel_reader import ChannelKey
 from avialsync.core.errors import CacheError, FileUnreadableError, SourceOpenError
 from avialsync.core.inspection import SourceInspection
-from avialsync.core.session import (
-    MarkerEntry,
-    SensorEntry,
-    SessionState,
-    TriggerEntry,
-    VideoEntry,
-)
+from avialsync.core.session import MarkerEntry, SensorEntry, SessionState, TriggerEntry, VideoEntry
 from avialsync.core.settings_schema import setting_for
 from avialsync.core.source import source_exists
 from avialsync.engine.drop_worker import DropScanWorker
@@ -43,7 +36,7 @@ from avialsync.ui.i18n import tr
 from avialsync.ui.inspector_dock import restore_dock_state, save_dock_state
 from avialsync.ui.job_manager import on_ui_thread
 from avialsync.ui.preferences_dialog import read_setting
-from avialsync.ui.recent_files import add_recent, get_recent
+from avialsync.ui.recent_files import add_recent
 
 if TYPE_CHECKING:
     from avialsync.ui.main_window import MainWindow
@@ -64,60 +57,45 @@ def _disconnect(signal: object, slot: object) -> None:
 
 def restore_geometry(window: MainWindow) -> None:
     settings = app_settings()
-    geom = settings.value("window/geometry")
-    if geom:
+    if geom := settings.value("window/geometry"):
         window.restoreGeometry(geom)
     restore_dock_state(window, window.inspector_dock, settings)
-    v_state = settings.value("splitter/vertical")
-    if v_state:
-        window._v_splitter.restoreState(v_state)
-    media_state = settings.value("splitter/media")
-    if media_state:
-        window._media_splitter.restoreState(media_state)
-    imaging_integration.restore_geometry(window, settings)
-    content_state = settings.value("splitter/content")
-    if content_state:
-        window._content_splitter.restoreState(content_state)
+    saved_v2 = window.workspace.restore_states_v2(
+        settings, lambda: imaging_integration.restore_geometry(window, settings)
+    )
     window._left_tabs.restore_page(settings)
-    # restoreState also restores the collapsible flag and may carry a zero
-    # pane from an older layout; re-assert the policy and repair.
     window._enforce_splitter_policy()
     window._repair_collapsed_panes()
-    # The restored arrangement is the user's own, so it becomes the ratio to
-    # hold. Recording it here rather than letting the first resize adopt it
-    # keeps a session that opens already-resized from drifting.
-    window._pane_proportions.record_all()
+    # Apply saved fractions after repair_collapsed_panes, and never call record_all
+    # while hidden (unshown QSplitters report [116, 190] child minimums).
+    window.workspace.apply_proportions_v2(saved_v2, visible=window.isVisible())
 
 
 def save_geometry(window: MainWindow) -> None:
     settings = app_settings()
     settings.setValue("window/geometry", window.saveGeometry())
     save_dock_state(window, settings)
-    # While nothing is loaded the plots and Data Streams are held at their
-    # minimum for the drop target; that is not a layout the user chose,
-    # so the one they did choose stays saved instead.
-    if window._empty_layout_saved is None:
+    empty_active = window._empty_layout_saved is not None
+    if not empty_active:
         settings.setValue("splitter/vertical", window._v_splitter.saveState())
         settings.setValue("splitter/content", window._content_splitter.saveState())
     settings.setValue("splitter/media", window._media_splitter.saveState())
     imaging_integration.save_geometry(window, settings)
+    window.workspace.save_proportions_v2(settings, empty_active=empty_active)
     window._left_tabs.save_page(settings)
 
 
 def _trigger_entries(window: MainWindow) -> list[TriggerEntry]:
     """Each trigger file's declaration, and where its clock was placed."""
-    entries = []
-    for path, config in window._trigger_configs.items():
-        mapping = window.trigger_mapping(path)
-        entries.append(
-            TriggerEntry(
-                path=path,
-                config=dict(config),
-                offset=mapping.offset,
-                drift_ms_per_hour=mapping.drift_ms_per_hour,
-            )
+    return [
+        TriggerEntry(
+            path=path,
+            config=dict(cfg),
+            offset=window.trigger_mapping(path).offset,
+            drift_ms_per_hour=window.trigger_mapping(path).drift_ms_per_hour,
         )
-    return entries
+        for path, cfg in window._trigger_configs.items()
+    ]
 
 
 def _video_entries(window: MainWindow) -> list[VideoEntry]:
@@ -150,19 +128,14 @@ def _pinned_channel_entries(window: MainWindow) -> list[dict[str, str]]:
 
 def _marker_entries(window: MainWindow) -> list[MarkerEntry]:
     """Serialise markers without ``dataclasses.asdict`` deep-copying frame snapshots."""
+    keys = ("path", "frame_index", "media_timestamp")
     return [
         MarkerEntry(
             t_start=m.t_start,
             t_end=m.t_end,
             label=m.label,
-            video_frames=[
-                {
-                    "path": vf.path,
-                    "frame_index": vf.frame_index,
-                    "media_timestamp": vf.media_timestamp,
-                }
-                for vf in m.video_frames
-            ],
+            comment=str(getattr(m, "comment", "")),
+            video_frames=[{k: getattr(vf, k) for k in keys} for vf in m.video_frames],
         )
         for m in window.annotation_store.markers
     ]
@@ -170,6 +143,7 @@ def _marker_entries(window: MainWindow) -> list[MarkerEntry]:
 
 def build_session_state(window: MainWindow) -> SessionState:
     """Snapshot current app state into a SessionState."""
+    from avialsync.ui import session_extras
     from avialsync.ui.sidebar import SensorInfoWidget
 
     bounds = window.clock.state.bounds
@@ -243,22 +217,14 @@ def build_session_state(window: MainWindow) -> SessionState:
         stimulus_blinkers=window.stimulus_blinkers.to_list(),
         rois=window.roi_store.to_dict(),
         roi_calibrations=window.roi_store.calibrations_to_dict(),
+        **session_extras.collect_session_extras(window),
     )
 
 
 def save_session(window: MainWindow) -> None:
-    path, _ = QFileDialog.getSaveFileName(
-        window,
-        tr("Save Session"),
-        "",
-        "AvialSync Session (*.avv)",
-    )
-    if not path:
-        return
-    if not path.endswith(".avv"):
-        path += ".avv"
+    from avialsync.ui import session_extras
 
-    window._start_session_save(Path(path), is_autosave=False)
+    session_extras.save_session_in_place_or_prompt(window)
 
 
 def start_session_save(window: MainWindow, path: Path, is_autosave: bool = False) -> None:
@@ -274,7 +240,7 @@ def start_session_save(window: MainWindow, path: Path, is_autosave: bool = False
     worker = SessionSaveWorker(state, path)
 
     if not is_autosave:
-        window.transport.set_status("Saving session…")
+        window.transport.set_status(tr("Saving session…"))
 
     def on_finished():
         if session_generation != window.session_runtime.generation:
@@ -290,13 +256,10 @@ def start_session_save(window: MainWindow, path: Path, is_autosave: bool = False
     def on_error(msg: str):
         if not is_autosave:
             window.transport.set_status("")
-            window.report_failure(CacheError(msg), doing="The session could not be saved")
+            window.report_failure(CacheError(msg), doing=tr("The session could not be saved"))
         else:
             logger.exception("Autosave failed for %s: %s", path, msg)
 
-    # Wired before `_run_job` starts the thread; `on_ui_thread` marshals
-    # closures back to the GUI thread, and `thread.finished` always un-latches
-    # `_save_in_progress` without calling `worker.deleteLater` in-thread.
     def _wire(thread: QThread) -> None:
         worker.finished.connect(on_ui_thread(on_finished, window))
         worker.error.connect(on_ui_thread(on_error, window))
@@ -306,20 +269,13 @@ def start_session_save(window: MainWindow, path: Path, is_autosave: bool = False
             on_ui_thread(lambda: setattr(window, "_save_in_progress", False), window)
         )
 
-    window._run_job(worker, configure=_wire)
+    window._run_job(worker, label=tr("Saving session"), configure=_wire)
 
 
 def open_session(window: MainWindow) -> None:
-    path, _ = QFileDialog.getOpenFileName(
-        window,
-        tr("Open Session"),
-        "",
-        "AvialSync Session (*.avv)",
-    )
-    if not path:
-        return
+    from avialsync.ui import session_extras
 
-    window._start_session_load(Path(path))
+    session_extras.open_session_prompt(window)
 
 
 def _persist_before_replace(
@@ -356,7 +312,7 @@ def _persist_before_replace(
 def start_session_load(window: MainWindow, path: Path) -> None:
     from avialsync.engine.session_worker import SessionLoadWorker
 
-    window.transport.set_status("Loading session…")
+    window.transport.set_status(tr("Loading session…"))
     worker = SessionLoadWorker(path)
     session_generation = window.session_runtime.generation
 
@@ -374,7 +330,9 @@ def start_session_load(window: MainWindow, path: Path) -> None:
 
     def on_error(msg: str):
         window.transport.set_status("")
-        window.report_failure(FileUnreadableError(msg), doing="That session could not be opened")
+        window.report_failure(
+            FileUnreadableError(msg), doing=tr("That session could not be opened")
+        )
 
     def _wire(thread: QThread) -> None:
         worker.finished.connect(on_ui_thread(on_finished, window))
@@ -382,18 +340,21 @@ def start_session_load(window: MainWindow, path: Path) -> None:
         worker.finished.connect(thread.quit)
         worker.error.connect(thread.quit)
 
-    window._run_job(worker, configure=_wire)
+    window._run_job(worker, label=tr("Loading session"), configure=_wire)
 
 
 def reset_session(window: MainWindow, *, discard_recovery: bool = True) -> None:
     """Return the workspace to its empty, ready-to-open state."""
+    from avialsync.ui import session_extras
+
     window.session_runtime.reset_metadata()
     window.session_runtime.generation += 1
     window.session_runtime.path = None
-    # Do not let recovery resurrect work this reset intentionally discards.
-    # Preserve it only while immediately reopening the same workspace.
+    # Do not wipe an unrecovered snapshot from a previous launch; only clear
+    # recovery when this window was the one writing it (`pending_recovery is None`).
     if discard_recovery:
-        recovery.clear_recovery()
+        if window.session_runtime.pending_recovery is None:
+            recovery.clear_recovery()
         forget_pending_recovery(window)
 
     for job in window._job_manager.jobs():
@@ -507,6 +468,7 @@ def reset_session(window: MainWindow, *, discard_recovery: bool = True) -> None:
     window._pending_sensor_mappings.clear()
     window._pending_channel_visibility.clear()
     window.reset_transient_ui_state()
+    session_extras.reset_session_extras(window)
 
     window._refresh_pose_3d()
     window.clock.set_bounds(0.0, 0.0)
@@ -517,19 +479,21 @@ def reset_session(window: MainWindow, *, discard_recovery: bool = True) -> None:
     window.transport.set_gap_events([])
     window.transport.set_message_events([])
     window.transport.set_annotation_markers([])
-    window.transport.set_status("Ready")
+    window.transport.set_status(tr("Ready"))
 
 
 def on_session_load_error(window: MainWindow, error: str) -> None:
     window.transport.set_status("")
     logger.error("Session load failed: %s", error)
-    window.report_failure(FileUnreadableError(error), doing="That session could not be opened")
+    window.report_failure(FileUnreadableError(error), doing=tr("That session could not be opened"))
 
 
 def _restore_tracking_selections(
     window: MainWindow, state: SessionState, relink_map: dict[str, str]
 ) -> None:
-    """Restore per-camera reprojection subsets, prop features, blinkers, and ROIs."""
+    """Restore per-camera reprojection subsets, prop features, blinkers, ROIs, and v15 extras."""
+    from avialsync.ui import session_extras
+
     normalized_relink = {k: str(Path(v)) for k, v in relink_map.items()}
     window.reprojection_selection.load(getattr(state, "reprojection_markers", None))
     window.reprojection_selection.relink(normalized_relink)
@@ -538,6 +502,7 @@ def _restore_tracking_selections(
     window.stimulus_blinkers.load(getattr(state, "stimulus_blinkers", None))
     window.stimulus_blinkers.relink(normalized_relink)
     window.roi_tool.restore_session(state, normalized_relink)
+    session_extras.restore_session_extras(window, state, normalized_relink)
 
 
 def restore_session(window: MainWindow, state: SessionState) -> None:
@@ -687,27 +652,23 @@ def _restore_markers_and_views(
         t_end = float(me.t_end) if me.t_end is not None else None
         if t_end is not None and t_start > t_end:
             t_start, t_end = t_end, t_start
-        restored_markers.append(
-            Marker(
-                t_start=t_start,
-                t_end=t_end,
-                label=me.label,
-                color_index=color_index,
-                video_frames=vfs,
-            )
-        )
+        marker_kwargs: dict[str, object] = {
+            "t_start": t_start,
+            "t_end": t_end,
+            "label": me.label,
+            "color_index": color_index,
+            "video_frames": vfs,
+        }
+        if "comment" in Marker.__dataclass_fields__:
+            marker_kwargs["comment"] = str(getattr(me, "comment", ""))
+        restored_markers.append(Marker(**marker_kwargs))  # type: ignore[arg-type]
     window.annotation_store.replace_all(restored_markers)
     if state.plot_x0 is not None and state.plot_x1 is not None:
         window.plot_pane.set_window_duration(state.plot_x1 - state.plot_x0)
 
 
 def autosave(window: MainWindow, *, background: bool = False) -> None:
-    """Silently autosave, to the session file or to the recovery snapshot.
-
-    Runs on the same worker path as an explicit save when triggered by the
-    periodic timer (``background=True``), so a large session never stalls
-    playback on the two-minute timer.
-    """
+    """Silently autosave, to the session file or to the recovery snapshot."""
     if window._save_in_progress:
         return
     if window.session_runtime.path is None:
@@ -721,9 +682,7 @@ def autosave(window: MainWindow, *, background: bool = False) -> None:
     window._start_session_save(window.session_runtime.path, is_autosave=True)
 
 
-#: Whether the launch-time notification bar is posted at all. Off by default:
-#: the snapshot is written either way, so the choice is about being told, not
-#: about being protected.
+#: Whether the launch-time notification bar is posted at all. Off by default.
 _OFFER_AT_LAUNCH = setting_for("storage/offer_recovery_at_launch")
 
 
@@ -785,9 +744,7 @@ def restore_pending_recovery(window: MainWindow, snapshot: recovery.RecoverySnap
     # Restored work is unsaved work: it went back to the window, not to a file.
     window.document.mark_dirty()
     appearance.update_window_title(window)
-    window.notifications.show_warning(
-        tr("Restored. Save the session to keep it."),
-    )
+    window.notifications.show_warning(tr("Restored. Save the session to keep it."))
 
 
 def _write_recovery_snapshot(window: MainWindow) -> bool:
@@ -800,8 +757,9 @@ def _write_recovery_snapshot(window: MainWindow) -> bool:
         logger.exception("Could not serialise the workspace for recovery; skipping the snapshot")
         return False
     if recovery.is_empty_state(encoded):
-        recovery.clear_recovery()
-        forget_pending_recovery(window)
+        if window.session_runtime.pending_recovery is None:
+            recovery.clear_recovery()
+            forget_pending_recovery(window)
         return False
     return recovery.write_recovery(encoded, None, exact_pairs=exact_pairs)
 
@@ -822,26 +780,17 @@ def autosave_before_close(window: MainWindow) -> None:
 
 
 def rebuild_recent_menu(window: MainWindow) -> None:
-    window._recent_menu.clear()
-    recent = get_recent()
-    if not recent:
-        act = window._recent_menu.addAction(tr("(no recent files)"))
-        act.setEnabled(False)
-        return
-    for rpath in recent:
-        act = window._recent_menu.addAction(Path(rpath).name)
-        act.setToolTip(rpath)
-        act.triggered.connect(lambda _checked, p=rpath: window._open_recent(p))
+    from avialsync.ui import session_extras
+
+    session_extras.populate_recent_menu(window)
 
 
 def open_recent(window: MainWindow, path: str) -> None:
     p = Path(path)
     if not p.exists():
-        # Open Recent is one of the four open paths: it may not put a
-        # modal in front of the user, not even to say the file is gone. The
         window.report_failure(
             SourceOpenError(f"Session file no longer exists: {path}"),
-            doing=f"opening {p.name}",
+            doing=tr("opening {name}").format(name=p.name),
         )
         return
     window._start_session_load(p)

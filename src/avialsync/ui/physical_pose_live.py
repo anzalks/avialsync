@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-from PySide6.QtCore import QObject, QThread, Signal, Slot
+from PySide6.QtCore import QObject, QThread, QTimer, Signal, Slot
 
 from avialsync.core import cache_store
 from avialsync.core.analyzer_api import OverlayPolyline, OverlayVector, PluginFrameOverlay
@@ -28,9 +28,11 @@ if TYPE_CHECKING:
 __all__ = [
     "PHYSICAL_POSE_DERIVED_PREFIX",
     "cleanup_physical_pose_channels",
+    "install_physical_pose_auto_refresh",
     "physical_form_2d_overlays",
     "physical_form_3d_wireframe",
     "plot_physical_pose_channels",
+    "schedule_physical_pose_refresh",
     "show_physical_form_live",
 ]
 
@@ -63,7 +65,7 @@ def cleanup_physical_pose_channels(window: MainWindow, source_id: str | None = N
         cache_store.remove_entries([cache_store.CacheEntry(cdir, "")])
 
 
-def plot_physical_pose_channels(window: MainWindow, source_id: str) -> bool:
+def plot_physical_pose_channels(window: MainWindow, source_id: str, *, quiet: bool = False) -> bool:
     """Run ``DerivedPhysicalPoseWorker`` via ``_run_job`` and mount traces in ``PlotPane``."""
     from avialsync.engine.physical_pose_job import DerivedPhysicalPoseWorker
     from avialsync.ui.physical_pose_export_ui import build_physical_pose_job, physical_pose_state
@@ -94,9 +96,13 @@ def plot_physical_pose_channels(window: MainWindow, source_id: str) -> bool:
             )
             window.plot_pane.set_channel_units(scoped)
         window._recompute_bounds()
-        window.notifications.show_success(
-            tr("Plotted {n} physical form & kinematic channel(s).").format(n=len(kinematic_chs))
-        )
+        dlg = getattr(window.roi_tool, "physical_pose_dialog", None)
+        if dlg is not None:
+            dlg.refresh()
+        if not quiet:
+            window.notifications.show_success(
+                tr("Plotted {n} physical form & kinematic channel(s).").format(n=len(kinematic_chs))
+            )
 
     def _on_err(msg: str) -> None:
         if generation == window.session_runtime.generation:
@@ -316,3 +322,63 @@ def physical_form_3d_wireframe(
         if len(floor) >= 3:
             lines.append(((*floor, floor[0]), False))
     return lines
+
+
+def _plotted_physical_pose_sources(window: MainWindow) -> set[str]:
+    from avialsync.ui.physical_pose_export_ui import physical_pose_state
+
+    sources = set(physical_pose_state(window).derived_cache_dirs)
+    if hasattr(window, "plot_pane"):
+        for row in window.plot_pane.channels:
+            if row.reader.source_id.startswith(PHYSICAL_POSE_DERIVED_PREFIX):
+                sources.add(row.reader.source_id.removeprefix(PHYSICAL_POSE_DERIVED_PREFIX))
+    return sources
+
+
+def schedule_physical_pose_refresh(window: MainWindow, source_id: str | None = None) -> None:
+    """Coalesce quiet recomputation of plotted physical-pose traces and live 2D/3D form."""
+    from avialsync.ui.physical_pose_export_ui import physical_pose_state
+
+    st = physical_pose_state(window)
+    plotted = _plotted_physical_pose_sources(window)
+    live_sid = st.active_source_id if st.live_result is not None else ""
+    targets = {
+        s
+        for s in (plotted | ({live_sid} if live_sid else set()))
+        if s and (source_id is None or s == source_id)
+    }
+    if not targets:
+        return
+    pending: set[str] | None = window.__dict__.get("_pending_phys_pose_refresh")
+    if pending is None:
+        pending = set()
+        window.__dict__["_pending_phys_pose_refresh"] = pending
+    was_empty = not pending
+    pending.update(targets)
+    if not was_empty:
+        return
+
+    def _flush() -> None:
+        sids = sorted(pending)
+        pending.clear()
+        now_plotted = _plotted_physical_pose_sources(window)
+        for sid in sids:
+            if sid in now_plotted:
+                plot_physical_pose_channels(window, sid, quiet=True)
+            if st.live_result is not None and st.active_source_id == sid:
+                show_physical_form_live(window, sid)
+
+    QTimer.singleShot(0, window, _flush)
+
+
+def install_physical_pose_auto_refresh(window: MainWindow) -> None:
+    """Subscribe physical-pose traces/overlays to Fix Tracker and Fix Identities mutations."""
+    if window.__dict__.get("_phys_pose_observers_installed"):
+        return
+    window.__dict__["_phys_pose_observers_installed"] = True
+    pe_obs = getattr(getattr(window, "point_edits", None), "observe", None)
+    if callable(pe_obs):
+        pe_obs(lambda sid=None: schedule_physical_pose_refresh(window, sid))
+    sw_obs = getattr(getattr(window, "identity_swaps", None), "observe", None)
+    if callable(sw_obs):
+        sw_obs(lambda sid=None: schedule_physical_pose_refresh(window, sid))

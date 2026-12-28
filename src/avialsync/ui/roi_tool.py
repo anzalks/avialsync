@@ -10,16 +10,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from PySide6.QtCore import QThread
-
-from avialsync.ui import roi_calibration_helpers
+from avialsync.ui import roi_calibration_helpers, roi_handles
 from avialsync.ui.i18n import tr
-from avialsync.ui.job_manager import on_ui_thread
 from avialsync.ui.physical_pose_export_ui import (
     cleanup_physical_pose_channels,
     physical_form_2d_overlays,
     physical_form_3d_wireframe,
     physical_pose_state,
+)
+from avialsync.ui.physical_pose_live import (
+    install_physical_pose_auto_refresh,
+    schedule_physical_pose_refresh,
 )
 from avialsync.ui.roi_calibration_widgets import (
     ROICalibrationDraft,
@@ -70,10 +71,13 @@ class ROITool:
         self.window = window
         self.draft: ROIDraft | None = None
         self.calib_draft: ROICalibrationDraft | None = None
+        self._completed_scale_draft: ROICalibrationDraft | None = None
+        self.handle_edit: roi_handles.ROIHandleEditState | None = None
         self.dialog: ROIDialog | None = None
         self.calib_dialog: ROICalibrationDialog | None = None
         self.physical_pose_dialog: PhysicalPoseDialog | None = None
         self._adopted: set[str] = set()
+        install_physical_pose_auto_refresh(window)
         window.video_grid.set_roi_source(self.pane_drawing)
         window.video_grid.set_physical_form_source(
             lambda path, t: physical_form_2d_overlays(window, path, t)
@@ -112,6 +116,10 @@ class ROITool:
             return rois, tuple(self.draft.clicks), self.draft.role
         if self.calib_draft is not None and self.calib_draft.camera_id == video_path:
             return rois, tuple(self.calib_draft.clicks), "arena"
+        if self.handle_edit is not None and self.handle_edit.camera_id == video_path:
+            target = next((r for r in rois if r.roi_id == self.handle_edit.roi_id), None)
+            if target is not None:
+                return rois, roi_handles.handle_points_for_roi(target), target.role
         return rois, (), "arena"
 
     def calibration_preview_overlay(self, video_path: str) -> Any:
@@ -175,6 +183,8 @@ class ROITool:
     def on_clicked(self, video_path: str, x: float, y: float) -> bool:
         if self.calib_draft is not None:
             return handle_calib_click(self, video_path, x, y)
+        if self.handle_edit is not None:
+            return roi_handles.on_handle_edit_click(self, self.handle_edit, video_path, x, y)
         if self.draft is None:
             return False
         if video_path != self.draft.camera_id:
@@ -311,8 +321,10 @@ class ROITool:
             self._repaint()
 
     def cancel_draft(self) -> None:
-        if self.calib_draft is not None:
+        if self.calib_draft is not None or self._completed_scale_draft is not None:
             self.cancel_calibration_draft()
+        if self.handle_edit is not None:
+            self.set_handle_edit("", "")
         if self.draft is None:
             return
         self.draft = None
@@ -321,6 +333,29 @@ class ROITool:
             self.dialog.set_status(tr("ROI clicks cancelled."))
             self.dialog._sync_button_states()
         self._repaint()
+
+    def set_handle_edit(self, camera_id: str, roi_id: str) -> None:
+        """Enable or clear two-click ROI handle adjustment on *camera_id*."""
+        if not camera_id or not roi_id:
+            self.handle_edit = None
+            if self.draft is None and self.calib_draft is None:
+                self.window.video_grid.set_marker_place_mode(False)
+            self._repaint()
+            return
+        self.cancel_calibration_draft()
+        self.draft = None
+        self.window._cancel_competing_placement("roi")  # type: ignore[arg-type]
+        self.handle_edit = roi_handles.ROIHandleEditState(camera_id=camera_id, roi_id=roi_id)
+        self.window.video_grid.set_marker_place_mode(True)
+        msg = tr("Click a handle on the video to pick it up, then click its new position.")
+        self.window.transport.set_status(msg, "info")
+        if self.dialog is not None:
+            self.dialog.set_status(msg)
+        self._repaint()
+
+    def update_roi(self, camera_id: str, roi_id: str, **kwargs: Any) -> bool:
+        """Update label, role, or grid dimensions on an existing ROI undoably."""
+        return roi_handles.update_roi_metadata(self, camera_id, roi_id, **kwargs)
 
     def delete_roi(self, camera_id: str, roi_id: str) -> None:
         before = self.window.roi_store.for_camera(camera_id)
@@ -371,6 +406,7 @@ class ROITool:
     ) -> None:
         self.window.roi_store.set_calibration(camera_id, calibration)
         self._refresh_dialogs_and_actions()
+        schedule_physical_pose_refresh(self.window)
         if persist and not self.window.session_runtime.restoring and camera_id != "3d":
             self._persist_sidecar(camera_id)
 
@@ -404,44 +440,7 @@ class ROITool:
 
     def _on_video_attached(self, video_path: str) -> None:
         self._refresh_dialogs_and_actions()
-        has_data = bool(self.window.roi_store.for_camera(video_path)) or (
-            self.window.roi_store.calibration_for(video_path) is not None
-        )
-        if video_path in self._adopted or has_data:
-            return
-        self._adopted.add(video_path)
-        generation = self.window.session_runtime.generation
-        worker = roi_calibration_helpers.ROIReadWorker(video_path)
-
-        def done(cam: str, payload: tuple[tuple[Any, ...], Any]) -> None:
-            if generation != self.window.session_runtime.generation:
-                return
-            rois, calib = payload
-            if rois and not self.window.roi_store.for_camera(cam):
-                self.apply_camera_rois(cam, rois, persist=False)
-            if calib is not None and self.window.roi_store.calibration_for(cam) is None:
-                self.apply_roi_calibration(cam, calib, persist=False)
-
-        def failed(cam: str, err: str) -> None:
-            if generation == self.window.session_runtime.generation:
-                self.window.notifications.show_warning(
-                    tr("Saved arena ROIs for {name} could not be read.").format(
-                        name=Path(cam).name
-                    ),
-                    details=err,
-                )
-
-        def wire(thread: QThread) -> None:
-            worker.finished.connect(on_ui_thread(done, self.window))
-            worker.error.connect(on_ui_thread(failed, self.window))
-            worker.finished.connect(thread.quit)
-            worker.error.connect(thread.quit)
-
-        self.window._run_job(
-            worker,
-            label=tr("Reading arena ROIs for {name}").format(name=Path(video_path).name),
-            configure=wire,
-        )
+        roi_handles.adopt_camera_sidecar(self, video_path)
 
     def _on_video_detached(self, _video_path: str) -> None:
         self._refresh_dialogs_and_actions()

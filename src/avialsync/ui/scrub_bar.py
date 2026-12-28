@@ -49,6 +49,7 @@ class ScrubBar(QSlider):
         self._loop: tuple[float | None, float | None] = (None, None)
         self._track_cache: QPixmap | None = None
         self._track_build_count = 0
+        self._scrub_active = False
 
     @property
     def track_build_count(self) -> int:
@@ -82,13 +83,45 @@ class ScrubBar(QSlider):
             self._invalidate_track()
         super().changeEvent(event)
 
+    def _value_at_x(self, x: float) -> int:
+        """Map widget *x* onto the slider range via the authoritative groove rect."""
+        track = self.track_rect()
+        span = max(1, track.width())
+        fraction = max(0.0, min(1.0, (x - track.left()) / span))
+        return self.minimum() + round((self.maximum() - self.minimum()) * fraction)
+
     def mousePressEvent(self, event: QMouseEvent) -> None:
-        """Keep the old JumpSlider's immediate click-to-position behavior."""
+        """Seek immediately on left-press aligned pixel-for-pixel with painted evidence."""
         if event.button() == Qt.MouseButton.LeftButton and self.width() > 0:
-            fraction = max(0.0, min(1.0, event.position().x() / self.width()))
-            value = self.minimum() + round((self.maximum() - self.minimum()) * fraction)
-            self.setValue(value)
+            self._scrub_active = True
+            self.setValue(self._value_at_x(event.position().x()))
+            self.setSliderDown(True)
+            event.accept()
+            return
         super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        """Track left-button scrub drags along the groove rectangle."""
+        if self._scrub_active and bool(event.buttons() & Qt.MouseButton.LeftButton):
+            val = self._value_at_x(event.position().x())
+            if val != self.value():
+                self.setValue(val)
+            self.sliderMoved.emit(val)
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        """Commit exact seek on left-button release."""
+        if self._scrub_active and event.button() == Qt.MouseButton.LeftButton:
+            self._scrub_active = False
+            val = self._value_at_x(event.position().x())
+            if val != self.value():
+                self.setValue(val)
+            self.setSliderDown(False)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
 
     def track_rect(self) -> QRect:
         """Single authoritative 4 px groove aligned vertically to the slider thumb."""

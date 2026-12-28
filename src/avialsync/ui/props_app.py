@@ -102,6 +102,7 @@ from avialsync.ui.job_manager import on_ui_thread
 from avialsync.ui.ladder_pattern_controls import pattern_readiness, seed_steps
 from avialsync.ui.optical_prop_controls import OpticalPropController
 from avialsync.ui.prop_overlay import PropDrawing, PropPixel
+from avialsync.ui.prop_rename import rename_saved_prop
 from avialsync.ui.prop_support_drawing import (
     placement_pixels,
     placement_positions,
@@ -319,6 +320,8 @@ class PropsApp:
         panel.motion_fit_requested.connect(self.fit_motion)
         panel.motion_apply_requested.connect(self.apply_motion)
         panel.remove_prop_requested.connect(self.remove_prop)
+        panel.new_prop_requested.connect(self.begin_new_prop)
+        panel.rename_prop_requested.connect(self.rename_prop)
         panel.prop_selected.connect(self._show_selected_prop)
         panel.arena_editor.start_clicks_requested.connect(self.start_arena_placement)
         panel.arena_editor.previous_point_requested.connect(self.previous_point)
@@ -328,6 +331,11 @@ class PropsApp:
         panel.arena_editor.cancel_requested.connect(self.cancel_step)
         panel.optical_controls.run_requested.connect(
             lambda: self.optical_controller.run_from_controls(
+                panel.optical_controls, panel.current_prop()
+            )
+        )
+        panel.optical_controls.preview_requested.connect(
+            lambda: self.optical_controller.preview_from_controls(
                 panel.optical_controls, panel.current_prop()
             )
         )
@@ -440,17 +448,33 @@ class PropsApp:
         if self.panel is not None:
             self.panel.select_prop(name, "ladder")
 
+    def begin_new_prop(self) -> None:
+        """Enter clean new-prop draft mode without altering any saved prop."""
+        if self.panel is None:
+            return
+        self.cancel_step()
+        self._pending_placement = None
+        if self.panel.kind.currentData() == "wheel":
+            wheel_controller.toggled(self.window, True)
+            return
+        self.panel.begin_new_prop_draft()
+        self._status(tr("Enter a name and geometry for the new prop, then choose Save."))
+
+    def rename_prop(self, _kind: str, name: str) -> bool:
+        """Prompt and rename a saved prop undoably."""
+        return rename_saved_prop(self, name)
+
     def _show_selected_prop(self, kind: str, name: str) -> None:
         """Load declared belt or ball fields for the selected saved record."""
         calibration_controller.calibration_quietly(self.window)
-        if self.panel is None or not name:
+        if self.panel is None or not name or self.panel._draft_new_record:
             return
         prop = self.store.get(name)
         self._refresh_motion_channels()
         self.panel.name.setText(name)
         if kind == "belt" and isinstance(prop, BeltProp):
-            self._pending_placement = None
-            self.panel.set_belt_fields(prop)
+            if self._pending_placement is None:
+                self.panel.set_belt_fields(prop)
         elif kind == "ball" and isinstance(prop, BallProp):
             self.panel.set_ball_fields(prop)
         elif kind == "arena" and isinstance(prop, ArenaProp):

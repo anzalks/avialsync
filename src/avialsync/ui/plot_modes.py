@@ -23,6 +23,7 @@ from avialsync.ui.plot_group_canvas import (
     populate_heatmap_item,
     render_group_band,
 )
+from avialsync.ui.plot_mode_helpers import HeatmapScaleBadge
 from avialsync.ui.plot_row import (
     ChannelPlot,
     apply_channel_visibility,
@@ -154,6 +155,13 @@ class PlotModeCanvas(QWidget):
         self._legends: list[pg.LegendItem] = []
         self._extra_plots: list[Any] = []
         self._extra_cursors: list[pg.InfiniteLine] = []
+        self._scale_badges: list[tuple[Any, HeatmapScaleBadge]] = []
+        self._band_map: dict[int, tuple[str, tuple[ChannelPlot, ...]]] = {}
+        self._band_keys: dict[int, str] = {}
+        self._held_y_ranges: dict[str, tuple[float, float]] = {}
+        self._freeze_next_render = False
+        self._row_height = 72
+        self._heatmap_percentile_clip = True
         self._channel_names: list[str] = []
         self.plot_item: Any = None
 
@@ -215,6 +223,65 @@ class PlotModeCanvas(QWidget):
     def viewport(self) -> QWidget | None:
         vp = self.graphics_layout.viewport()
         return vp if isinstance(vp, QWidget) else None
+
+    @property
+    def mode(self) -> str:
+        """Current mode rendered on this canvas."""
+        return self._mode
+
+    @property
+    def heatmap_percentile_clip(self) -> bool:
+        """Whether 2D heatmaps normalize rows to 2–98% percentiles instead of min–max."""
+        return self._heatmap_percentile_clip
+
+    def set_heatmap_percentile_clip(self, enabled: bool) -> None:
+        """Select 2–98% robust clipping (True) or full min–max scaling (False)."""
+        self._heatmap_percentile_clip = bool(enabled)
+
+    def set_row_height(self, height: int) -> None:
+        """Scale Grouped signal-band heights with the shared row-density selector."""
+        self._row_height = max(56, int(height))
+
+    def band_info_for_plot(self, plot_item: Any) -> tuple[str, tuple[ChannelPlot, ...]] | None:
+        """Return ``(kind, channels)`` for *plot_item*, or ``None`` if unknown."""
+        return self._band_map.get(id(plot_item))
+
+    def clear_held_y_ranges(self) -> None:
+        """Release held Y ranges on Overlaid and Grouped trace bands."""
+        self._held_y_ranges.clear()
+        self._freeze_next_render = False
+
+    def fit_and_hold_y_ranges(self) -> None:
+        """Clear held Y overrides and freeze the freshly fitted ranges on next render."""
+        self._held_y_ranges.clear()
+        self._freeze_next_render = True
+
+    def set_plot_manual_y_range(self, plot_item: Any, y_range: tuple[float, float]) -> None:
+        """Pin *plot_item*'s trace band to *y_range* across page updates."""
+        bkey = self._band_keys.get(id(plot_item))
+        if bkey is None:
+            return
+        self._held_y_ranges[bkey] = y_range
+        plot_item.setYRange(y_range[0], y_range[1], padding=0)
+
+    def zoom_y_at_scene_pos(self, scene_pos: Any, factor: float) -> bool:
+        """Scale a trace band's Y range around *scene_pos* by *factor*."""
+        for p_item in (self.plot_item, *self._extra_plots):
+            if p_item is None or not p_item.vb.sceneBoundingRect().contains(scene_pos):
+                continue
+            info = self._band_map.get(id(p_item))
+            if info is not None and info[0] == "heatmap":
+                return False
+            if info is None and self._mode == PLOT_MODE_HEATMAP:
+                return False
+            anchor_y = float(p_item.vb.mapSceneToView(scene_pos).y())
+            y_lo, y_hi = p_item.vb.viewRange()[1]
+            new_lo = anchor_y + (y_lo - anchor_y) * factor
+            new_hi = anchor_y + (y_hi - anchor_y) * factor
+            if new_hi - new_lo > 1e-12:
+                self.set_plot_manual_y_range(p_item, (new_lo, new_hi))
+                return True
+        return False
 
     def set_mode(self, mode: str) -> None:
         """Select ``'grouped'``, ``'overlay'``, or ``'heatmap'`` presentation."""
@@ -278,11 +345,12 @@ class PlotModeCanvas(QWidget):
             elif self._mode == PLOT_MODE_HEATMAP:
                 self.graphics_layout.setMinimumHeight(0)
                 _configure_mode_plot_item(self.plot_item, show_bottom=True)
-                self._render_heatmap(visible, window_duration)
+                self._render_heatmap(visible, window_duration, palette)
             else:
                 self.graphics_layout.setMinimumHeight(0)
                 _configure_mode_plot_item(self.plot_item, show_bottom=True)
                 self._render_overlay(visible, palette, reveal=reveal, phase=phase)
+            self._freeze_next_render = False
             self.graphics_layout.resizeEvent(None)
             self.graphics_layout.ci.layout.activate()
         finally:
@@ -306,6 +374,14 @@ class PlotModeCanvas(QWidget):
             except RuntimeError:
                 pass
         self._extra_images.clear()
+        for host, badge in self._scale_badges:
+            try:
+                host.removeItem(badge)
+            except RuntimeError:
+                pass
+        self._scale_badges.clear()
+        self._band_map.clear()
+        self._band_keys.clear()
         for legend in self._legends:
             try:
                 legend.scene().removeItem(legend)
@@ -361,7 +437,9 @@ class PlotModeCanvas(QWidget):
                 self._extra_plots.append(p_item)
                 self._extra_cursors.append(c_line)
 
-            band_h = 135 if len(band.channels) > GROUP_OVERLAY_LIMIT else 105
+            is_raster = len(band.channels) > GROUP_OVERLAY_LIMIT
+            base_h = max(84, round(self._row_height * 1.15))
+            band_h = round(base_h * 1.25) if is_raster else base_h
             p_item.setMinimumHeight(band_h)
             total_min_h += band_h + 6
 
@@ -373,7 +451,17 @@ class PlotModeCanvas(QWidget):
                 _HEATMAP_LUT,
                 reveal=reveal,
                 phase=phase,
+                percentile_clip=self._heatmap_percentile_clip,
             )
+            bkey = f"group:{band.source_id}:{band.title}:{band.unit}"
+            self._band_keys[id(p_item)] = bkey
+            self._band_map[id(p_item)] = ("heatmap" if is_raster else "traces", band.channels)
+            if is_raster:
+                self._attach_scale_badge(
+                    p_item, window_duration, float(len(band.channels)), palette
+                )
+            else:
+                self._apply_or_freeze_y(p_item, bkey)
             for curve in curves:
                 curve._host_plot = p_item  # type: ignore[attr-defined]
                 self._curves.append(curve)
@@ -478,8 +566,31 @@ class PlotModeCanvas(QWidget):
             self.plot_item.setYRange(y_min - pad, y_max + pad, padding=0)
         else:
             self.plot_item.setYRange(-1.0, 1.0, padding=0)
+        bkey = "overlay:__all__"
+        self._band_keys[id(self.plot_item)] = bkey
+        self._band_map[id(self.plot_item)] = ("traces", tuple(visible))
+        self._apply_or_freeze_y(self.plot_item, bkey)
 
-    def _render_heatmap(self, visible: list[ChannelPlot], window_duration: float) -> None:
+    def _apply_or_freeze_y(self, plot_item: Any, bkey: str) -> None:
+        held = self._held_y_ranges.get(bkey)
+        if held is not None:
+            plot_item.setYRange(held[0], held[1], padding=0)
+        elif self._freeze_next_render:
+            y_lo, y_hi = plot_item.vb.viewRange()[1]
+            self._held_y_ranges[bkey] = (float(y_lo), float(y_hi))
+
+    def _attach_scale_badge(
+        self, plot_item: Any, window_duration: float, y_top: float, palette: QPalette
+    ) -> None:
+        label = tr("2–98%") if self._heatmap_percentile_clip else tr("Min–Max")
+        badge = HeatmapScaleBadge(_HEATMAP_LUT, label, palette)
+        badge.setPos(max(0.0, window_duration), y_top)
+        plot_item.addItem(badge, ignoreBounds=True)
+        self._scale_badges.append((plot_item, badge))
+
+    def _render_heatmap(
+        self, visible: list[ChannelPlot], window_duration: float, palette: QPalette
+    ) -> None:
         self.plot_item.setMinimumHeight(0)
         self.plot_item.showGrid(x=False, y=False)
         self.plot_item.setLabel("left", html.escape(tr("Channels")))
@@ -488,8 +599,16 @@ class PlotModeCanvas(QWidget):
             for ch in visible
         ]
         self._image_item = populate_heatmap_item(
-            self.plot_item, visible, labels, window_duration, _HEATMAP_LUT
+            self.plot_item,
+            visible,
+            labels,
+            window_duration,
+            _HEATMAP_LUT,
+            percentile_clip=self._heatmap_percentile_clip,
         )
+        self._band_keys[id(self.plot_item)] = "heatmap:__all__"
+        self._band_map[id(self.plot_item)] = ("heatmap", tuple(visible))
+        self._attach_scale_badge(self.plot_item, window_duration, float(len(visible)), palette)
 
     def _on_clicked(self, event: Any) -> None:
         scene_pos = event.scenePos()
@@ -519,8 +638,17 @@ def toggle_channel_pin(pane: PlotPane, target: ChannelKey | str) -> None:
     matches = pane._matching(target)
     if not matches:
         return
+    before_mode = pane.view_mode
+    before_pins = pane.pinned_channel_keys()
     new_pinned = not matches[0].pinned
     pane.set_channel_pinned(target, new_pinned)
+    if pane.pinned_channel_keys() != before_pins:
+        label = (
+            tr("Pin {name} to top").format(name=matches[0].name)
+            if new_pinned
+            else tr("Unpin {name} from top").format(name=matches[0].name)
+        )
+        pane._record_plot_view_state(before_mode, before_pins, label)
 
 
 def _rebuild_one_channel(

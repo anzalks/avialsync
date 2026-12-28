@@ -28,7 +28,10 @@ from typing import Any
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
+    QApplication,
     QComboBox,
+    QDoubleSpinBox,
+    QFormLayout,
     QFrame,
     QGroupBox,
     QHBoxLayout,
@@ -45,6 +48,7 @@ from PySide6.QtWidgets import (
 
 from avialsync.core.identity_swaps import SwapEvent, SwapStore
 from avialsync.core.point_edits import PointEditStore, PointKey
+from avialsync.ui import changes_panel_helpers
 from avialsync.ui.action_button import ActionButton
 from avialsync.ui.annotations import AnnotationStore
 from avialsync.ui.design_tokens import ControlRole, apply_role, spacing
@@ -82,8 +86,14 @@ class ChangeRow:
     swap_source_id: str = ""
     #: The camera to select on revisit, when the change names one.
     camera: str | None = None
-    #: Editable in place for an annotation; corrections have no label.
+    #: Editable in place for an annotation or 3D marker; corrections have no label.
     label: str = ""
+    #: Optional free-text comment for an annotation row.
+    comment: str = ""
+    #: Range end timestamp on the master clock when ``kind`` is a range.
+    t_end: float | None = None
+    #: ``(name, frame)`` for a hand-placed 3D marker row.
+    custom_marker: tuple[str, int] | None = None
 
 
 class ChangesPanel(QGroupBox):
@@ -97,21 +107,38 @@ class ChangesPanel(QGroupBox):
     delete_correction_requested = Signal(object)
     delete_swap_requested = Signal(str, object)
 
+    label_edit: QLineEdit
+    comment_edit: QLineEdit
+    t_start_spin: QDoubleSpinBox
+    t_end_spin: QDoubleSpinBox
+    _span_host: QWidget
+    apply_marker_edit_btn: QPushButton
+    _editor_form: QFormLayout
+
     def __init__(
         self,
         annotations: AnnotationStore,
         corrections: PointEditStore,
         swaps: SwapStore,
         parent: QWidget | None = None,
+        *,
+        custom_markers: Any = None,
     ) -> None:
         super().__init__(tr("Edits"), parent)
         self._annotations = annotations
         self._corrections = corrections
         self._swaps = swaps
+        self._window: Any = parent if parent is not None and hasattr(parent, "document") else None
+        self._custom_markers: Any = (
+            custom_markers
+            if custom_markers is not None
+            else getattr(parent, "custom_markers", None)
+        )
         self._all_rows: list[ChangeRow] = []
         self._search_keys: list[str] = []
         self._rows: list[ChangeRow] = []
         self._suppress_refresh = False
+        self._just_selected_row: int | None = None
         #: Resolves a correction to a time, a camera, and a frame number. Set by
         #: the window, which is the only thing that knows the pose sources.
         self._resolver: Any = None
@@ -132,6 +159,8 @@ class ChangesPanel(QGroupBox):
         layout.addLayout(self._build_filter_row())
         self._table = self._build_table()
         layout.addWidget(self._table)
+        self._marker_editor = changes_panel_helpers.build_marker_editor(self)
+        layout.addWidget(self._marker_editor)
         # Names what fills the page: wrapped, as the sidebar is
         # narrower than the sentence.
         self._empty = EmptyNote(
@@ -149,6 +178,9 @@ class ChangesPanel(QGroupBox):
         outer.addWidget(scroll)
 
         self._annotations.changed.connect(self.refresh)
+        observe_custom = getattr(self._custom_markers, "observe", None)
+        if callable(observe_custom):
+            observe_custom(lambda *_a: self.refresh())
         self._time_mode = TimeDisplayMode.RELATIVE
         self._t_epoch = 0.0
         self.refresh()
@@ -163,6 +195,7 @@ class ChangesPanel(QGroupBox):
         self.kind_filter.addItem(tr("Ranges"), "Range")
         self.kind_filter.addItem(tr("Corrections"), "Correction")
         self.kind_filter.addItem(tr("Identity swaps"), "Identity swap")
+        self.kind_filter.addItem(tr("3D markers"), "3D marker")
         self.kind_filter.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
@@ -222,6 +255,7 @@ class ChangesPanel(QGroupBox):
         )
         table.itemChanged.connect(self._on_item_changed)
         table.itemSelectionChanged.connect(self._on_selection_changed)
+        table.cellClicked.connect(self._on_cell_clicked)
         return table
 
     def _build_action_buttons(self) -> QVBoxLayout:
@@ -280,14 +314,22 @@ class ChangesPanel(QGroupBox):
         """Rebuild the table from every store holding a user-made change."""
         if self._suppress_refresh:
             return
+        self._just_selected_row = None
         all_rows = sorted(
-            self._annotation_rows() + self._correction_rows() + self._swap_rows(),
+            self._annotation_rows()
+            + self._correction_rows()
+            + self._swap_rows()
+            + changes_panel_helpers.custom_marker_rows(
+                self._window, self._custom_markers, ChangeRow
+            ),
             # Unplaced rows sort last rather than to zero, where a fake time
             # would put them before everything that really happened first.
             key=lambda row: (row.t_master is None, row.t_master or 0.0, row.kind, row.where),
         )
         self._all_rows = all_rows
-        self._search_keys = [f"{r.detail}\n{r.where}\n{r.kind}".lower() for r in all_rows]
+        self._search_keys = [
+            f"{r.detail}\n{r.comment}\n{r.where}\n{r.kind}".lower() for r in all_rows
+        ]
         unplaced_tip = tr("Waiting for this recording's tracking data to finish loading.")
 
         was_enabled = self._table.updatesEnabled()
@@ -299,9 +341,13 @@ class ChangesPanel(QGroupBox):
                 cells = (self._when(row), row.kind, row.where, row.detail)
                 for column, text in enumerate(cells):
                     item = QTableWidgetItem(text)
-                    editable = column == 3 and row.marker_index is not None
+                    editable = column == 3 and (
+                        row.marker_index is not None or row.custom_marker is not None
+                    )
                     if not editable:
                         item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                    if row.comment:
+                        item.setToolTip(row.comment)
                     if row.t_master is None:
                         item.setToolTip(unplaced_tip)
                     self._table.setItem(position, column, item)
@@ -311,6 +357,7 @@ class ChangesPanel(QGroupBox):
         self._empty.setVisible(not all_rows)
         self._table.setVisible(bool(all_rows))
         self._apply_search_filter()
+        changes_panel_helpers.sync_marker_editor(self, self._selected_row())
 
     def _apply_search_filter(self) -> None:
         """Hide non-matching rows in place without re-resolving or rebuilding items."""
@@ -353,21 +400,28 @@ class ChangesPanel(QGroupBox):
     def _when(self, row: ChangeRow) -> str:
         if row.t_master is None:
             return "—"
-        return format_time(row.t_master, self._time_mode, self._t_epoch)
+        start = format_time(row.t_master, self._time_mode, self._t_epoch)
+        if row.t_end is None:
+            return start
+        end = format_time(row.t_end, self._time_mode, self._t_epoch)
+        return f"{start} – {end} ({row.t_end - row.t_master:.2f}s)"
 
     def _annotation_rows(self) -> list[ChangeRow]:
         rows: list[ChangeRow] = []
         for index, marker in enumerate(self._annotations.markers):
-            cameras = ", ".join(sorted({frame.path for frame in marker.video_frames}))
+            cameras = ", ".join(sorted({_short(frame.path) for frame in marker.video_frames}))
+            detail = f"{marker.label} — {marker.comment}" if marker.comment else marker.label
             rows.append(
                 ChangeRow(
                     kind=tr("Range") if marker.t_end is not None else tr("Flag"),
                     t_master=marker.t_start,
                     where=cameras or tr("timeline"),
-                    detail=marker.label,
+                    detail=detail,
                     marker_index=index,
                     camera=marker.video_frames[0].path if marker.video_frames else None,
                     label=marker.label,
+                    comment=marker.comment,
+                    t_end=marker.t_end,
                 )
             )
         return rows
@@ -445,8 +499,32 @@ class ChangesPanel(QGroupBox):
     def _on_selection_changed(self) -> None:
         self._update_delete()
         row = self._selected_row()
+        changes_panel_helpers.sync_marker_editor(self, row)
         if row is not None:
+            selected_indices = {
+                idx.row()
+                for idx in self._table.selectedIndexes()
+                if not self._table.isRowHidden(idx.row())
+            }
+            if QApplication.mouseButtons() != Qt.MouseButton.NoButton and selected_indices:
+                self._just_selected_row = next(iter(selected_indices))
+            else:
+                self._just_selected_row = None
             self.revisit_requested.emit(row)
+
+    def _on_cell_clicked(self, row_idx: int, _col_idx: int) -> None:
+        if self._just_selected_row == row_idx:
+            self._just_selected_row = None
+            return
+        self._just_selected_row = None
+        if 0 <= row_idx < len(self._all_rows) and not self._table.isRowHidden(row_idx):
+            if not any(idx.row() == row_idx for idx in self._table.selectedIndexes()):
+                blocked = self._table.blockSignals(True)
+                self._table.selectRow(row_idx)
+                self._table.blockSignals(blocked)
+                self._update_delete()
+                changes_panel_helpers.sync_marker_editor(self, self._all_rows[row_idx])
+            self.revisit_requested.emit(self._all_rows[row_idx])
 
     def _delete_selected(self) -> None:
         """Remove selected visible changes while coalescing intermediate rebuilds."""
@@ -462,6 +540,8 @@ class ChangesPanel(QGroupBox):
         if not selected_rows:
             return
         changes = [self._all_rows[row] for row in selected_rows]
+        if changes_panel_helpers.delete_changes_batch(self._window, self._annotations, changes):
+            return
         marker_indices = [c.marker_index for c in changes if c.marker_index is not None]
 
         self._suppress_refresh = True
@@ -477,6 +557,10 @@ class ChangesPanel(QGroupBox):
                     self.delete_correction_requested.emit(change.point)
                 elif change.swap is not None:
                     self.delete_swap_requested.emit(change.swap_source_id, change.swap)
+                elif change.custom_marker is not None and self._window is not None:
+                    from avialsync.ui.controllers import custom_marker_controller
+
+                    custom_marker_controller.delete(self._window, *change.custom_marker)
         finally:
             self._suppress_refresh = False
         self.refresh()
@@ -486,15 +570,23 @@ class ChangesPanel(QGroupBox):
         self._delete_selected()
 
     def _on_item_changed(self, item: QTableWidgetItem) -> None:
-        """Apply an edited annotation label; corrections have none to edit."""
+        """Apply an edited annotation label or 3D marker name."""
         if item.column() != 3:
             return
         row = item.row()
         if not 0 <= row < len(self._all_rows):
             return
         change = self._all_rows[row]
-        if change.marker_index is not None and item.text() != change.label:
-            self._annotations.set_label(change.marker_index, item.text())
+        new_text = item.text().strip()
+        if change.marker_index is not None and new_text != change.label:
+            self._annotations.set_label(change.marker_index, new_text)
+        elif change.custom_marker is not None and self._window is not None and new_text:
+            from avialsync.ui.controllers import custom_marker_controller
+
+            old_name, frame = change.custom_marker
+            if new_text != old_name:
+                custom_marker_controller.rename(self._window, old_name, new_text, frame=frame)
+            self.refresh()
 
 
 def _short(source_id: str) -> str:

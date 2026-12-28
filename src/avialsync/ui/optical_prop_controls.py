@@ -5,41 +5,40 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import numpy as np
 from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import (
     QComboBox,
+    QDoubleSpinBox,
     QFormLayout,
     QLabel,
     QPushButton,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
 
-from avialsync.core.analyzer_api import PropMotionProposal
-from avialsync.core.optical_prop_kinematics import (
-    OpticalBallResult,
-    OpticalBeltResult,
-    OpticalWheelResult,
-)
-from avialsync.core.physical_props import BallProp, BeltProp
 from avialsync.core.rois import rasterize_roi
 from avialsync.core.timeline import TimeMap
-from avialsync.core.wheel import Wheel
 from avialsync.engine.optical_prop_worker import (
     OperantDetectionTask,
-    OpticalBallTask,
-    OpticalBeltTask,
     OpticalPropJobResult,
     OpticalPropTask,
     OpticalPropWorker,
-    OpticalWheelTask,
     PropInteractionTask,
 )
 from avialsync.ui import prop_context
 from avialsync.ui.controllers import import_controller, rig_paths
 from avialsync.ui.i18n import tr
 from avialsync.ui.job_manager import on_ui_thread
+from avialsync.ui.optical_prop_preview import (
+    apply_proposed_markers_batch,
+    bound_task_to_preview_window,
+    build_optical_prop_task,
+    collect_pose_trajectories,
+    format_preview_outcome,
+    optical_proposal_for,
+    video_shape_hw,
+)
 
 if TYPE_CHECKING:
     from avialsync.ui.main_window import MainWindow
@@ -51,6 +50,7 @@ class OpticalPropControls(QWidget):
     """Compact Props controls for encoder-free optical tracking, TTLs, and interactions."""
 
     run_requested = Signal()
+    preview_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -93,15 +93,9 @@ class OpticalPropControls(QWidget):
             tr("Choose Schmitt-trigger LED/beam detection or rhythmic lickspout bout extraction.")
         )
         form.addRow(tr("Detector"), self.detector_combo)
+        self._build_parameter_spins(form)
         root.addLayout(form)
-
-        self.run_button = QPushButton(tr("Run Background Tool"), self)
-        self.run_button.setAccessibleName(self.run_button.text())
-        self.run_button.setAccessibleDescription(
-            tr("Run the selected optical or interaction analysis as a background job.")
-        )
-        self.run_button.clicked.connect(self.run_requested)
-        root.addWidget(self.run_button)
+        self._build_buttons(root)
 
         self.status_label = QLabel("", self)
         self.status_label.setWordWrap(True)
@@ -109,10 +103,61 @@ class OpticalPropControls(QWidget):
         self.tool_combo.currentIndexChanged.connect(self._sync_visibility)
         self._sync_visibility()
 
+    def _build_parameter_spins(self, form: QFormLayout) -> None:
+        self.min_pulse_spin = QSpinBox(self)
+        self.min_pulse_spin.setRange(1, 120)
+        self.min_pulse_spin.setValue(2)
+        self.min_pulse_spin.setSuffix(tr(" frames"))
+        self.min_pulse_spin.setAccessibleName(tr("Minimum pulse debounce frames"))
+        self.min_pulse_spin.setAccessibleDescription(
+            tr("Minimum consecutive frames required to confirm an operant LED or beam pulse.")
+        )
+        form.addRow(tr("Debounce"), self.min_pulse_spin)
+
+        self.frame_step_spin = QSpinBox(self)
+        self.frame_step_spin.setRange(1, 30)
+        self.frame_step_spin.setValue(1)
+        self.frame_step_spin.setSuffix(tr("× stride"))
+        self.frame_step_spin.setAccessibleName(tr("Video frame sampling stride"))
+        self.frame_step_spin.setAccessibleDescription(
+            tr("Analyze every Nth video frame (1 analyzes every frame).")
+        )
+        form.addRow(tr("Stride"), self.frame_step_spin)
+
+        self.slip_threshold_spin = QDoubleSpinBox(self)
+        self.slip_threshold_spin.setRange(0.1, 500.0)
+        self.slip_threshold_spin.setDecimals(1)
+        self.slip_threshold_spin.setValue(5.0)
+        self.slip_threshold_spin.setAccessibleName(tr("Slip or contact distance threshold"))
+        self.slip_threshold_spin.setAccessibleDescription(
+            tr("Distance drop threshold in prop/calibration units for slip and contact bouts.")
+        )
+        form.addRow(tr("Threshold"), self.slip_threshold_spin)
+
+    def _build_buttons(self, root: QVBoxLayout) -> None:
+        self.preview_button = QPushButton(tr("Preview (5 s)"), self)
+        self.preview_button.setAccessibleName(self.preview_button.text())
+        self.preview_button.setAccessibleDescription(
+            tr("Run a quick 5-second preview around the playhead without writing CSV files.")
+        )
+        self.preview_button.clicked.connect(self.preview_requested)
+        self.run_button = QPushButton(tr("Run Background Tool"), self)
+        self.run_button.setAccessibleName(self.run_button.text())
+        self.run_button.setAccessibleDescription(
+            tr("Run the selected optical or interaction analysis as a background job.")
+        )
+        self.run_button.clicked.connect(self.run_requested)
+        root.addWidget(self.preview_button)
+        root.addWidget(self.run_button)
+
     def _sync_visibility(self) -> None:
         tool = str(self.tool_combo.currentData() or "optical_prop")
-        self._form.setRowVisible(self.camera_combo, tool in ("optical_prop", "operant_ttl"))
+        is_video = tool in ("optical_prop", "operant_ttl")
+        self._form.setRowVisible(self.camera_combo, is_video)
         self._form.setRowVisible(self.detector_combo, tool == "operant_ttl")
+        self._form.setRowVisible(self.min_pulse_spin, tool == "operant_ttl")
+        self._form.setRowVisible(self.frame_step_spin, is_video)
+        self._form.setRowVisible(self.slip_threshold_spin, tool == "animal_interaction")
         self.status_label.setVisible(bool(self.status_label.text()))
 
     def set_cameras(self, camera_paths: list[str]) -> None:
@@ -150,6 +195,36 @@ class OpticalPropController:
             )
         return self.start_animal_interactions(prop_name, controls=controls)
 
+    def preview_from_controls(
+        self, controls: OpticalPropControls, prop_name: str
+    ) -> QThread | None:
+        """Run a 5-second dry-run preview around the playhead via ``_run_job``."""
+        tool = str(controls.tool_combo.currentData() or "optical_prop")
+        cam_path = str(controls.camera_combo.currentData() or "")
+        task: OpticalPropTask | None = None
+        if tool == "optical_prop":
+            prop = self.window.props_app.store.get(prop_name)
+            if prop is None or not cam_path:
+                self._notify_status(
+                    controls, tr("Select a saved wheel, belt, or ball and a camera.")
+                )
+                return None
+            task = self._build_optical_prop_task(prop, cam_path, controls)
+        elif tool == "operant_ttl":
+            det_data = controls.detector_combo.currentData() or ("led_or_beam", "luminance")
+            task = self._build_operant_task(cam_path, str(det_data[0]), str(det_data[1]), controls)
+        else:
+            task = self._build_interaction_task(prop_name, controls)
+        if task is None:
+            return None
+        bounded = bound_task_to_preview_window(self.window, task, cam_path, duration_s=5.0)
+        return self.launch_task(
+            bounded,
+            label=tr("Previewing optical tool (5 s)"),
+            controls=controls,
+            preview_only=True,
+        )
+
     def start_optical_prop(
         self,
         prop_name: str,
@@ -177,60 +252,19 @@ class OpticalPropController:
         camera_path: str,
         controls: OpticalPropControls | None,
     ) -> OpticalPropTask | None:
-        media = Path(self.window.video_grid.media_path_for(camera_path))
-        cam_name = rig_paths.camera_name(camera_path)
-        tmap = self.window.video_grid.time_map_for(camera_path) or TimeMap()
-        model = prop_context.camera_for(prop, camera_path, self.window)
-        out_dir = rig_paths.pose3d_dir(self.window.rig_paths) or media.parent
-        if isinstance(prop, Wheel):
-            if model is None:
-                self._notify_status(
-                    controls, tr("Optical wheel tracking needs a calibrated camera.")
-                )
-                return None
-            return OpticalWheelTask(
-                prop,
-                cam_name,
-                model,
-                media,
-                time_map=tmap,
-                output_csv=out_dir / f"{prop.name}_optical_wheel.csv",
-            )
-        if isinstance(prop, BeltProp):
-            return OpticalBeltTask(
-                prop,
-                cam_name,
-                model,
-                media,
-                time_map=tmap,
-                output_csv=out_dir / f"{prop.name}_optical_belt.csv",
-            )
-        if isinstance(prop, BallProp):
-            if model is None:
-                self._notify_status(
-                    controls, tr("Optical ball tracking needs a calibrated camera.")
-                )
-                return None
-            return OpticalBallTask(
-                prop,
-                model,
-                cam_name,
-                media,
-                time_map=tmap,
-                output_csv=out_dir / f"{prop.name}_optical_ball.csv",
-            )
-        self._notify_status(controls, tr("Optical kinematics apply to wheel, belt, or ball props."))
-        return None
+        stride = int(controls.frame_step_spin.value()) if controls is not None else 1
+        task, err = build_optical_prop_task(self.window, prop, camera_path, stride)
+        if task is None and err:
+            self._notify_status(controls, err)
+        return task
 
-    def start_operant_detection(
+    def _build_operant_task(
         self,
         camera_path: str,
-        *,
-        detector: str = "led_or_beam",
-        mode: str = "luminance",
-        controls: OpticalPropControls | None = None,
-    ) -> QThread | None:
-        """Detect visual operant LED/beam/lickspout events inside an ROI on *camera_path*."""
+        detector: str,
+        mode: str,
+        controls: OpticalPropControls | None,
+    ) -> OperantDetectionTask | None:
         if not camera_path:
             self._notify_status(controls, tr("Open a camera video first."))
             return None
@@ -248,27 +282,74 @@ class OpticalPropController:
             )
             return None
         roi_obj = operant_rois[0]
-        mask = rasterize_roi(roi_obj, self._video_shape_hw(camera_path))
+        mask = rasterize_roi(roi_obj, video_shape_hw(self.window, camera_path))
         media = Path(self.window.video_grid.media_path_for(camera_path))
         tmap = self.window.video_grid.time_map_for(camera_path) or TimeMap()
         slug = (
             "".join(ch if ch.isalnum() else "_" for ch in roi_obj.label.lower()).strip("_")
             or "operant"
         )
-        task = OperantDetectionTask(
+        debounce = int(controls.min_pulse_spin.value()) if controls is not None else 2
+        stride = int(controls.frame_step_spin.value()) if controls is not None else 1
+        return OperantDetectionTask(
             roi_mask=mask,
             detector=detector,
             mode=mode,
+            min_pulse_frames=debounce,
             channel_prefix=slug,
             camera_id=camera_path,
             video_path=media,
             time_map=tmap,
+            step=stride,
             output_csv=media.parent / f"{media.stem}_{slug}_operant_ttl.csv",
         )
+
+    def start_operant_detection(
+        self,
+        camera_path: str,
+        *,
+        detector: str = "led_or_beam",
+        mode: str = "luminance",
+        controls: OpticalPropControls | None = None,
+    ) -> QThread | None:
+        """Detect visual operant LED/beam/lickspout events inside an ROI on *camera_path*."""
+        task = self._build_operant_task(camera_path, detector, mode, controls)
+        if task is None:
+            return None
+        media = Path(self.window.video_grid.media_path_for(camera_path))
         return self.launch_task(
             task,
             label=tr("Detecting operant events on {camera}").format(camera=media.name),
             controls=controls,
+        )
+
+    def _build_interaction_task(
+        self,
+        prop_name: str,
+        controls: OpticalPropControls | None,
+    ) -> PropInteractionTask | None:
+        prop = self.window.props_app.store.get(prop_name)
+        if prop is None:
+            self._notify_status(controls, tr("Select a saved physical prop first."))
+            return None
+        sampled = collect_pose_trajectories(self.window)
+        if sampled is None:
+            self._notify_status(controls, tr("Import a 3D or 2D pose tracking source first."))
+            return None
+        times_s, bodyparts, cam_path, src_paths = sampled
+        cam_model = prop_context.camera_for(prop, cam_path, self.window) if cam_path else None
+        out_dir = rig_paths.pose3d_dir(self.window.rig_paths) or (
+            src_paths[0].parent if src_paths else Path.cwd()
+        )
+        thresh = float(controls.slip_threshold_spin.value()) if controls is not None else 5.0
+        return PropInteractionTask(
+            prop=prop,
+            times_s=times_s,
+            bodyparts=bodyparts,
+            camera_model=cam_model,
+            slip_drop_threshold=thresh,
+            output_csv=out_dir / f"{prop.name}_interactions.csv",
+            provenance_sources=src_paths,
         )
 
     def start_animal_interactions(
@@ -278,30 +359,12 @@ class OpticalPropController:
         controls: OpticalPropControls | None = None,
     ) -> QThread | None:
         """Compute animal-to-prop distances, gaze, zones, and foot-slips from loaded pose."""
-        prop = self.window.props_app.store.get(prop_name)
-        if prop is None:
-            self._notify_status(controls, tr("Select a saved physical prop first."))
+        task = self._build_interaction_task(prop_name, controls)
+        if task is None:
             return None
-        sampled = self._collect_pose_trajectories()
-        if sampled is None:
-            self._notify_status(controls, tr("Import a 3D or 2D pose tracking source first."))
-            return None
-        times_s, bodyparts, cam_path, src_paths = sampled
-        cam_model = prop_context.camera_for(prop, cam_path, self.window) if cam_path else None
-        out_dir = rig_paths.pose3d_dir(self.window.rig_paths) or (
-            src_paths[0].parent if src_paths else Path.cwd()
-        )
-        task = PropInteractionTask(
-            prop=prop,
-            times_s=times_s,
-            bodyparts=bodyparts,
-            camera_model=cam_model,
-            output_csv=out_dir / f"{prop.name}_interactions.csv",
-            provenance_sources=src_paths,
-        )
         return self.launch_task(
             task,
-            label=tr("Computing animal interactions with {name}").format(name=prop.name),
+            label=tr("Computing animal interactions with {name}").format(name=prop_name),
             controls=controls,
         )
 
@@ -311,6 +374,7 @@ class OpticalPropController:
         *,
         label: str,
         controls: OpticalPropControls | None = None,
+        preview_only: bool = False,
     ) -> QThread:
         """Run *task* on :class:`OpticalPropWorker` via ``MainWindow._run_job``."""
         worker = OpticalPropWorker(task)
@@ -329,7 +393,10 @@ class OpticalPropController:
             if generation == self.window.session_runtime.generation and isinstance(
                 outcome, OpticalPropJobResult
             ):
-                self.handle_job_result(outcome, controls=controls)
+                if preview_only:
+                    self._notify_status(controls, format_preview_outcome(outcome))
+                else:
+                    self.handle_job_result(outcome, controls=controls)
 
         def on_error(exc: object) -> None:
             self.window.activity_bar.end()
@@ -354,7 +421,7 @@ class OpticalPropController:
         controls: OpticalPropControls | None = None,
     ) -> None:
         """Present Rule 8 prop proposals or auto-import operant/interaction CSVs."""
-        proposal = _optical_proposal_for(outcome)
+        proposal = optical_proposal_for(outcome)
         if proposal is not None:
             self._notify_status(controls, proposal.summary)
             self.window.analyzer_host.review_prop_proposals((proposal,))
@@ -394,103 +461,9 @@ class OpticalPropController:
             self._notify_status(controls, msg)
 
     def _apply_proposed_markers(self, markers: tuple[tuple[float, float, str], ...]) -> None:
-        for t0, t1, label in markers:
-            self.window.annotation_store.add_range(float(t0), float(t1), str(label))
-
-    def _video_shape_hw(self, camera_path: str) -> tuple[int, int]:
-        paths = self.window.video_grid.pane_paths()
-        if camera_path in paths:
-            idx = paths.index(camera_path)
-            if idx < len(self.window.video_grid.panes):
-                size = self.window.video_grid.panes[idx].video_size
-                if size is not None and size[0] > 0 and size[1] > 0:
-                    return (int(size[1]), int(size[0]))
-        return (480, 640)
-
-    def _collect_pose_trajectories(
-        self,
-    ) -> tuple[np.ndarray, dict[str, np.ndarray], str, tuple[Path, ...]] | None:
-        from avialsync.core.pose import split_channel
-
-        for src_id, readers in self.window._pose_3d_sources.items():
-            by_part: dict[str, dict[str, Any]] = {}
-            for r in readers:
-                sp = split_channel(r.channel_id)
-                if sp is not None and sp[1] in ("x", "y", "z"):
-                    by_part.setdefault(sp[0], {})[sp[1]] = r
-            complete = {p: ax for p, ax in by_part.items() if set(ax) == {"x", "y", "z"}}
-            if not complete:
-                continue
-            first_r = next(iter(complete.values()))["x"]
-            raw_t = np.asarray(first_r.mapped_columns()[0], dtype=np.float64)
-            times_s = np.asarray([first_r.time_map.to_master(float(t)) for t in raw_t])
-            parts = {
-                p: np.column_stack(
-                    [
-                        np.asarray(ax[a].mapped_columns()[1], dtype=np.float64)
-                        for a in ("x", "y", "z")
-                    ]
-                )
-                for p, ax in complete.items()
-            }
-            return times_s, parts, "", (Path(src_id),)
-
-        for cam_path, sources in self.window._overlay_sources.items():
-            for src_id, entry in sources.items():
-                pts_map = entry.get("points") or {}
-                if not pts_map:
-                    continue
-                rx0, _ry0 = next(iter(pts_map.values()))
-                raw_t2 = np.asarray(rx0.mapped_columns()[0], dtype=np.float64)
-                times_2d = np.asarray([rx0.time_map.to_master(float(t)) for t in raw_t2])
-                parts_2d = {
-                    name: np.column_stack(
-                        [
-                            np.asarray(rx.mapped_columns()[1], dtype=np.float64),
-                            np.asarray(ry.mapped_columns()[1], dtype=np.float64),
-                        ]
-                    )
-                    for name, (rx, ry) in pts_map.items()
-                }
-                return times_2d, parts_2d, cam_path, (Path(src_id),)
-        return None
+        apply_proposed_markers_batch(self.window, markers)
 
     def _notify_status(self, controls: OpticalPropControls | None, message: str) -> None:
         self.window.transport.set_status(message, "info")
         if controls is not None:
             controls.set_status(message)
-
-
-def _optical_proposal_for(outcome: OpticalPropJobResult) -> PropMotionProposal | None:
-    res = outcome.result
-    if isinstance(res, OpticalWheelResult):
-        return PropMotionProposal(
-            prop_name=outcome.prop_name,
-            kind="wheel",
-            summary=tr(
-                "{obs} spoke alignments, {chk} direction checks extracted from video."
-            ).format(obs=len(res.proposed_observations), chk=len(res.proposed_checks)),
-            wheel_observations=res.proposed_observations,
-            wheel_checks=res.proposed_checks,
-            derived_csv_path=outcome.csv_path,
-        )
-    if isinstance(res, OpticalBeltResult):
-        return PropMotionProposal(
-            prop_name=outcome.prop_name,
-            kind="belt",
-            summary=tr("{count} optical belt keyframes extracted from video.").format(
-                count=len(res.proposed_frames)
-            ),
-            belt_visual_frames=res.proposed_frames,
-            derived_csv_path=outcome.csv_path,
-        )
-    if isinstance(res, OpticalBallResult):
-        return PropMotionProposal(
-            prop_name=outcome.prop_name,
-            kind="ball",
-            summary=tr("3-DOF optical sphere orientation tracked across {n} frames.").format(
-                n=len(res.times_s)
-            ),
-            derived_csv_path=outcome.csv_path,
-        )
-    return None

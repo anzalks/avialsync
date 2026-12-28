@@ -91,18 +91,46 @@ class LandmarkPanel(QWidget):
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setMinimumHeight(100)
+        self.table.itemSelectionChanged.connect(self._sync_remove_enabled)
+        self.table.cellDoubleClicked.connect(self._seek_row)
         layout.addWidget(self.table)
         row = QHBoxLayout()
-        for text, action in (
-            (tr("Add pair"), self.add_pair),
-            (tr("Remove selected pair"), self.remove_pair),
-        ):
-            button = QPushButton(text, self)
-            button.setAccessibleName(text)
-            button.setAccessibleDescription(tr("Change the explicitly paired visual evidence."))
-            button.clicked.connect(action)
-            row.addWidget(button)
+        add_btn = QPushButton(tr("Add pair"), self)
+        add_btn.setAccessibleName(tr("Add pair"))
+        add_btn.setAccessibleDescription(tr("Add the captured reference and target event pair."))
+        add_btn.clicked.connect(self.add_pair)
+        row.addWidget(add_btn)
+
+        self._remove_btn = QPushButton(tr("Remove selected pair"), self)
+        self._remove_btn.setAccessibleName(tr("Remove selected pair"))
+        self._remove_btn.setAccessibleDescription(
+            tr("Remove the selected event pair from the visual landmarks list.")
+        )
+        self._remove_btn.setEnabled(False)
+        self._remove_btn.clicked.connect(self.remove_pair)
+        row.addWidget(self._remove_btn)
         layout.addLayout(row)
+
+    def _sync_remove_enabled(self) -> None:
+        selected = self.table.selectionModel()
+        has_row = bool(selected is not None and selected.selectedRows()) or (
+            0 <= self.table.currentRow() < len(self._pairs)
+        )
+        self._remove_btn.setEnabled(has_row and bool(self._pairs))
+
+    def _seek_row(self, row: int, _column: int = 0) -> None:
+        """Seek the master timeline to the double-clicked pair's reference event."""
+        if not (0 <= row < len(self._pairs)):
+            return
+        raw_ref = self._pairs[row][0]
+        specs = self._wizard._references
+        idx = self._wizard._reference_combo.currentIndex()
+        if specs and 0 <= idx < len(specs):
+            mapping = getattr(specs[idx], "accepted_mapping", None)
+            if mapping is not None:
+                self._wizard.seek_requested.emit(float(mapping.to_master(raw_ref)))
+                return
+        self._wizard.seek_requested.emit(float(raw_ref))
 
     def _time(self, label: str) -> QDoubleSpinBox:
         spin = QDoubleSpinBox(self)
@@ -148,7 +176,11 @@ class LandmarkPanel(QWidget):
 
     def add_pair(self) -> None:
         """Keep the person's correspondence in its original time domains."""
-        self._pairs.append((self.reference_time.value(), self.target_time.value()))
+        pair = (self.reference_time.value(), self.target_time.value())
+        if any(abs(r - pair[0]) < 1e-9 and abs(t - pair[1]) < 1e-9 for r, t in self._pairs):
+            self._wizard._status.setText(tr("That event pair is already listed."))
+            return
+        self._pairs.append(pair)
         self._pairs.sort()
         self._redraw()
 
@@ -173,4 +205,5 @@ class LandmarkPanel(QWidget):
         for row, pair in enumerate(self._pairs):
             for column, value in enumerate(pair):
                 self.table.setItem(row, column, QTableWidgetItem(f"{value:.6f}"))
+        self._sync_remove_enabled()
         self.changed.emit()

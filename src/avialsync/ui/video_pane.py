@@ -76,6 +76,7 @@ from avialsync.ui.design_tokens import spacing
 from avialsync.ui.elided_label import ElidedLabel
 from avialsync.ui.i18n import tr
 from avialsync.ui.levels_panel import LevelsPanel
+from avialsync.ui.overlay_registry import default_visible_for
 from avialsync.ui.theme import set_font_family
 from avialsync.ui.video_overlay import PaintCanvas
 from avialsync.ui.video_timing import VideoTimingMixin, displayed_frame_rate, format_video_osd
@@ -432,6 +433,7 @@ class VideoSurface(QWidget):
                     anchor.y() - new_offset_y - source_y * new_scale,
                 )
         self._clamp_pan()
+        self._sync_pan_cursor()
         self.update()
         self.view_changed.emit()
 
@@ -448,9 +450,11 @@ class VideoSurface(QWidget):
         """Restore the fitted, centred video view."""
         self._pending_view = None
         if self._zoom == 1.0 and self._pan.isNull():
+            self._sync_pan_cursor()
             return
         self._zoom = 1.0
         self._pan = QPointF()
+        self._sync_pan_cursor()
         self.update()
         self.view_changed.emit()
 
@@ -469,11 +473,13 @@ class VideoSurface(QWidget):
             self._pending_view = (clamped_zoom, px, py)
             self._zoom = clamped_zoom
             self._pan = QPointF(px, py)
+            self._sync_pan_cursor()
             return
         self._pending_view = None
         self._zoom = clamped_zoom
         self._pan = QPointF(px, py)
         self._clamp_pan()
+        self._sync_pan_cursor()
         self.update()
         self.view_changed.emit()
 
@@ -518,6 +524,14 @@ class VideoSurface(QWidget):
             return
         super().wheelEvent(event)
 
+    def _sync_pan_cursor(self) -> None:
+        if self._pan_origin is not None and self._pan_button is not None:
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+        elif self._pan_mode and self._zoom > 1.0:
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+        else:
+            self.unsetCursor()
+
     def set_pan_mode(self, enabled: bool) -> None:
         """Enable or disable left-button drag panning on this surface."""
         enabled = bool(enabled)
@@ -526,10 +540,7 @@ class VideoSurface(QWidget):
         self._pan_mode = enabled
         self._pan_origin = None
         self._pan_button = None
-        if enabled:
-            self.setCursor(Qt.CursorShape.OpenHandCursor)
-        else:
-            self.unsetCursor()
+        self._sync_pan_cursor()
 
     @property
     def pan_mode(self) -> bool:
@@ -608,10 +619,7 @@ class VideoSurface(QWidget):
         if self._pan_origin is not None and event.button() == self._pan_button:
             self._pan_origin = None
             self._pan_button = None
-            if self._pan_mode:
-                self.setCursor(Qt.CursorShape.OpenHandCursor)
-            else:
-                self.unsetCursor()
+            self._sync_pan_cursor()
             event.accept()
             return
         super().mouseReleaseEvent(event)
@@ -1267,9 +1275,15 @@ class VideoPane(VideoTimingMixin, QWidget):
         """
         self._overlay_visible = dict(visibility)
 
-        self.paint_canvas.set_points_visible(visibility.get("tracking.points", True))
-        self.paint_canvas.set_point_labels_visible(visibility.get("tracking.point_labels", False))
-        self.paint_canvas.set_skeleton_2d_visible(visibility.get("tracking.skeleton_2d", True))
+        self.paint_canvas.set_points_visible(
+            visibility.get("tracking.points", default_visible_for("tracking.points"))
+        )
+        self.paint_canvas.set_point_labels_visible(
+            visibility.get("tracking.point_labels", default_visible_for("tracking.point_labels"))
+        )
+        self.paint_canvas.set_skeleton_2d_visible(
+            visibility.get("tracking.skeleton_2d", default_visible_for("tracking.skeleton_2d"))
+        )
         self.paint_canvas.set_trails_visible(visibility.get("tracking.trails", False))
         self.paint_canvas.set_confidence_visible(visibility.get("tracking.confidence", True))
         self.paint_canvas.set_epipolar_visible(visibility.get("tracking.epipolar", True))

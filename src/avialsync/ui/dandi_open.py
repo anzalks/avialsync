@@ -28,36 +28,73 @@ if TYPE_CHECKING:
 
 def _ask_location(window: MainWindow) -> str:
     """A local NWB file or folder, or a DANDI asset URL; empty when cancelled."""
+    from avialsync.ui.export_destinations import default_recording_folder
+
+    start_dir = str(default_recording_folder(window))
     dialog = QDialog(window)
     dialog.setWindowTitle(window._act_open_nwb.text().rstrip("…"))
     dialog.setAccessibleName(tr("Open NWB"))
     field = QLineEdit(dialog)
-    field.setPlaceholderText(tr("A .nwb file or folder, or a DANDI asset URL"))
-    field.setAccessibleName(tr("NWB file or DANDI asset URL"))
-    browse = QPushButton(tr("Browse…"), dialog)
-    browse.setAccessibleName(tr("Choose a local NWB file"))
+    field.setPlaceholderText(tr("A .nwb file, .nwb.zarr folder, or a DANDI asset URL"))
+    field.setAccessibleName(tr("NWB file, folder, or DANDI asset URL"))
+    browse_file = QPushButton(tr("Browse File…"), dialog)
+    browse_file.setAccessibleName(tr("Choose a local NWB file"))
+    browse_folder = QPushButton(tr("Open Folder (.nwb.zarr)…"), dialog)
+    browse_folder.setAccessibleName(tr("Choose a local NWB Zarr folder"))
 
-    def choose() -> None:
+    def choose_file() -> None:
         path, _ = QFileDialog.getOpenFileName(
-            dialog, tr("Open NWB"), "", tr("NWB files (*.nwb);;All files (*)")
+            dialog, tr("Open NWB"), start_dir, tr("NWB files (*.nwb);;All files (*)")
         )
         if path:
             field.setText(path)
 
-    browse.clicked.connect(choose)
+    def choose_folder() -> None:
+        folder = QFileDialog.getExistingDirectory(
+            dialog, tr("Open NWB Folder (.nwb.zarr)"), start_dir
+        )
+        if folder:
+            field.setText(folder)
+
+    browse_file.clicked.connect(choose_file)
+    browse_folder.clicked.connect(choose_folder)
     buttons = QDialogButtonBox(
         QDialogButtonBox.StandardButton.Open | QDialogButtonBox.StandardButton.Cancel, dialog
     )
+    open_btn = buttons.button(QDialogButtonBox.StandardButton.Open)
+    open_btn.setEnabled(False)
+    open_btn.setToolTip(tr("Enter a DANDI URL or choose a local NWB file or folder."))
+
+    def _sync_open_enabled(text: str) -> None:
+        ready = bool(text.strip())
+        open_btn.setEnabled(ready)
+        open_btn.setToolTip(
+            "" if ready else tr("Enter a DANDI URL or choose a local NWB file or folder.")
+        )
+
+    field.textChanged.connect(_sync_open_enabled)
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
     row = QHBoxLayout()
     row.addWidget(field, 1)
-    row.addWidget(browse)
+    row.addWidget(browse_file)
+    row.addWidget(browse_folder)
+    hint = QLabel(
+        tr(
+            "Example: https://api.dandiarchive.org/api/assets/<asset-id>/download/ "
+            "or a local .nwb / .nwb.zarr path"
+        ),
+        dialog,
+    )
+    hint.setWordWrap(True)
     layout = QVBoxLayout(dialog)
-    layout.addWidget(QLabel(tr("Open a local NWB file, or stream one from DANDI by its address:")))
+    layout.addWidget(
+        QLabel(tr("Open a local NWB file or Zarr folder, or stream one from DANDI by its address:"))
+    )
     layout.addLayout(row)
+    layout.addWidget(hint)
     layout.addWidget(buttons)
-    dialog.resize(520, dialog.sizeHint().height())
+    dialog.resize(580, dialog.sizeHint().height())
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return ""
     return field.text().strip()

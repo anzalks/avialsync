@@ -74,30 +74,32 @@ def build_align_menu(window: MainWindow, menu: QMenuBar, _reg: Register) -> QMen
 
 def _add_nudge_actions(window: MainWindow, menu: QMenu, register: Register) -> None:
     """Add keyboard-shortcutted alignment nudge actions."""
+    from avialsync.ui.alignment_nudge import can_nudge_alignment
+
     act = menu.addAction(tr("Nudge selected source earlier"))
     act.setShortcut(QKeySequence("Ctrl+Shift+Left"))
     act.setToolTip(
-        tr("Shift the selected camera's alignment earlier on the master timeline (Ctrl+Shift+←)")
+        tr("Shift the selected source's alignment earlier on the master timeline (Ctrl+Shift+←)")
     )
     act.triggered.connect(lambda: window._nudge_alignment(+1))
     register(act, "Align")
     window._require(
         act,
-        lambda: bool(window.video_grid._paths),
-        tr("Load a video before nudging its alignment."),
+        lambda: can_nudge_alignment(window),
+        tr("Load a video, imaging stack, or sensor recording before nudging its alignment."),
     )
 
     act = menu.addAction(tr("Nudge selected source later"))
     act.setShortcut(QKeySequence("Ctrl+Shift+Right"))
     act.setToolTip(
-        tr("Shift the selected camera's alignment later on the master timeline (Ctrl+Shift+→)")
+        tr("Shift the selected source's alignment later on the master timeline (Ctrl+Shift+→)")
     )
     act.triggered.connect(lambda: window._nudge_alignment(-1))
     register(act, "Align")
     window._require(
         act,
-        lambda: bool(window.video_grid._paths),
-        tr("Load a video before nudging its alignment."),
+        lambda: can_nudge_alignment(window),
+        tr("Load a video, imaging stack, or sensor recording before nudging its alignment."),
     )
 
 

@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QByteArray, QSettings, Qt
 from PySide6.QtWidgets import QInputDialog
+from shiboken6 import isValid
 
 from avialsync.core.channel_reader import ChannelKey
 from avialsync.ui.app_settings import app_settings
@@ -39,6 +40,32 @@ from avialsync.ui.inspector_dock import (
     default_dock_width,
     dock_state,
     inspector_width_from_splitter_state,
+)
+from avialsync.ui.workspace_codec import (
+    as_bool as _as_bool,
+)
+from avialsync.ui.workspace_codec import (
+    as_bytes as _as_bytes,
+)
+from avialsync.ui.workspace_codec import (
+    as_camera_views as _as_camera_views,
+)
+from avialsync.ui.workspace_codec import (
+    as_int as _as_int,
+)
+from avialsync.ui.workspace_codec import (
+    as_json_dict as _as_json_dict,
+)
+from avialsync.ui.workspace_codec import (
+    as_json_list as _as_json_list,
+)
+from avialsync.ui.workspace_codec import (
+    as_pinned_channels as _as_pinned_channels,
+)
+from avialsync.ui.workspace_codec import (
+    decode_geometry_map,
+    decode_int_geometry_map,
+    encode_geometry_map,
 )
 
 if TYPE_CHECKING:
@@ -77,6 +104,12 @@ class Workspace:
     view_3d: dict[str, Any] = dataclasses.field(default_factory=dict)
     plot_view_mode: str = "stacked"
     pinned_channels: tuple[tuple[str, str], ...] = ()
+    detached_cameras: dict[str, QByteArray] = dataclasses.field(default_factory=dict)
+    popped_inspector_pages: dict[int, QByteArray] = dataclasses.field(default_factory=dict)
+    grid_mode: bool = False
+    bone_mode: str = ""
+    bone_thickness: int = 0
+    plot_row_height: int = 0
 
 
 def _store() -> QSettings:
@@ -85,7 +118,18 @@ def _store() -> QSettings:
 
 def capture(window: MainWindow) -> Workspace:
     """Take the window's current arrangement."""
+    from avialsync.ui.tracking_skeleton import BoneMode
+
     detachment = window.panel_detachment
+    bone_obj = getattr(window.tracking_3d_pane.canvas, "_bone_mode", BoneMode.AUTO)
+    bone_val = str(bone_obj.value) if isinstance(bone_obj, BoneMode) else str(bone_obj or "")
+    bone_spin = getattr(window.tracking_3d_pane, "bone_thickness", None)
+    bone_thick = int(round(float(bone_spin.value()))) if bone_spin is not None else 0
+    row_h = int(
+        getattr(window.plot_pane, "row_height", None)
+        or getattr(window.plot_pane, "_row_height", 0)
+        or 0
+    )
     return Workspace(
         geometry=window.saveGeometry(),
         splitters={
@@ -112,6 +156,20 @@ def capture(window: MainWindow) -> Workspace:
             for ch in window.plot_pane.channels
             if ch.pinned
         ),
+        detached_cameras={
+            path: dlg.saveGeometry()
+            for path, dlg in detachment.camera_windows.items()
+            if isValid(dlg)
+        },
+        popped_inspector_pages={
+            idx: dlg.saveGeometry()
+            for idx, dlg in detachment.inspector_windows.items()
+            if isValid(dlg)
+        },
+        grid_mode=bool(getattr(window.video_grid, "grid_mode", False)),
+        bone_mode=bone_val,
+        bone_thickness=bone_thick,
+        plot_row_height=row_h,
     )
 
 
@@ -142,6 +200,53 @@ def _apply_detached_panes(window: MainWindow, workspace: Workspace) -> None:
             det_img.restoreGeometry(workspace.imaging_geometry)
             window._bring_onto_screen(det_img)
 
+    detachment = window.panel_detachment
+    for existing_cam in list(detachment.camera_windows):
+        if existing_cam not in workspace.detached_cameras:
+            detachment.set_camera_detached(existing_cam, False)
+    loaded_cams = set(window.video_grid.pane_paths())
+    for cam_path, cam_geom in workspace.detached_cameras.items():
+        if cam_path in loaded_cams:
+            detachment.set_camera_detached(cam_path, True)
+            cam_dlg = detachment.camera_windows.get(cam_path)
+            if cam_dlg is not None and not cam_geom.isEmpty():
+                cam_dlg.restoreGeometry(cam_geom)
+                window._bring_onto_screen(cam_dlg)
+
+    for existing_idx in list(detachment.inspector_windows):
+        if existing_idx not in workspace.popped_inspector_pages:
+            detachment.return_inspector_page(existing_idx)
+    for page_idx, page_geom in workspace.popped_inspector_pages.items():
+        detachment.pop_out_inspector_page(page_idx)
+        page_dlg = detachment.inspector_windows.get(page_idx)
+        if page_dlg is not None and not page_geom.isEmpty():
+            page_dlg.restoreGeometry(page_geom)
+            window._bring_onto_screen(page_dlg)
+
+
+def _apply_canvas_and_plot_prefs(window: MainWindow, workspace: Workspace) -> None:
+    from avialsync.ui.tracking_skeleton import BoneMode
+
+    set_grid = getattr(window.video_grid, "set_grid_mode", None)
+    if callable(set_grid):
+        set_grid(workspace.grid_mode)
+    act_grid = getattr(window, "_act_grid_view", None)
+    if act_grid is not None:
+        blocked = act_grid.blockSignals(True)
+        act_grid.setChecked(workspace.grid_mode)
+        act_grid.blockSignals(blocked)
+    if workspace.bone_mode:
+        for candidate in BoneMode:
+            if candidate.value == workspace.bone_mode:
+                window.tracking_3d_pane.set_bone_mode(candidate)
+                break
+    bone_spin = getattr(window.tracking_3d_pane, "bone_thickness", None)
+    if workspace.bone_thickness > 0 and bone_spin is not None:
+        bone_spin.setValue(float(workspace.bone_thickness))
+    set_row_h = getattr(window.plot_pane, "set_row_height", None)
+    if workspace.plot_row_height > 0 and callable(set_row_h):
+        set_row_h(workspace.plot_row_height)
+
 
 def apply(window: MainWindow, workspace: Workspace) -> None:
     """Put the window into *workspace* and re-assert splitter invariants."""
@@ -161,17 +266,21 @@ def apply(window: MainWindow, workspace: Workspace) -> None:
             Qt.Orientation.Horizontal,
         )
 
+    _apply_detached_panes(window, workspace)
     tab_count = window._left_tabs.count()
     window._left_tabs.setCurrentIndex(max(0, min(workspace.inspector_tab, tab_count - 1)))
-    _apply_detached_panes(window, workspace)
 
     if workspace.camera_order:
         window.video_grid.reorder_panes(workspace.camera_order)
         window.sidebar.reorder_videos(workspace.camera_order)
+    window.video_grid.reset_all_views()
     if workspace.camera_views:
         window.video_grid.apply_camera_views(workspace.camera_views)
+    else:
+        window.video_grid.clear_camera_views()
     if workspace.view_3d:
         window.tracking_3d_pane.set_view_orientation(workspace.view_3d)
+    _apply_canvas_and_plot_prefs(window, workspace)
     window.plot_pane.set_view_mode(workspace.plot_view_mode)
     pinned_set = set(workspace.pinned_channels)
     for ch in list(window.plot_pane.channels):
@@ -211,6 +320,12 @@ def save(name: str, workspace: Workspace) -> None:
         "pinned_channels_json",
         json.dumps([list(pair) for pair in workspace.pinned_channels]),
     )
+    store.setValue("detached_cameras_json", encode_geometry_map(workspace.detached_cameras))
+    store.setValue("popped_inspector_json", encode_geometry_map(workspace.popped_inspector_pages))
+    store.setValue("grid_mode", workspace.grid_mode)
+    store.setValue("bone_mode", workspace.bone_mode)
+    store.setValue("bone_thickness", workspace.bone_thickness)
+    store.setValue("plot_row_height", workspace.plot_row_height)
     store.endGroup()
 
 
@@ -253,71 +368,17 @@ def load(name: str) -> Workspace | None:
             view_3d=_as_json_dict(store.value("view_3d_json", "")),
             plot_view_mode=plot_mode,
             pinned_channels=_as_pinned_channels(store.value("pinned_channels_json", "")),
+            detached_cameras=decode_geometry_map(store.value("detached_cameras_json", "")),
+            popped_inspector_pages=decode_int_geometry_map(
+                store.value("popped_inspector_json", "")
+            ),
+            grid_mode=_as_bool(store.value("grid_mode", False)),
+            bone_mode=str(store.value("bone_mode", "") or ""),
+            bone_thickness=_as_int(store.value("bone_thickness", 0)),
+            plot_row_height=_as_int(store.value("plot_row_height", 0)),
         )
     finally:
         store.endGroup()
-
-
-def _as_int(value: object, default: int = 0) -> int:
-    try:
-        return int(str(value))
-    except (TypeError, ValueError):
-        return default
-
-
-def _as_bool(value: object) -> bool:
-    if isinstance(value, bool):
-        return value
-    return str(value).strip().lower() in {"1", "true", "yes"}
-
-
-def _as_bytes(value: object) -> QByteArray:
-    return value if isinstance(value, QByteArray) else QByteArray()
-
-
-def _as_json_list(raw: object) -> list[str]:
-    if not isinstance(raw, str) or not raw.strip():
-        return []
-    try:
-        parsed = json.loads(raw)
-    except ValueError:
-        return []
-    return [str(item) for item in parsed] if isinstance(parsed, list) else []
-
-
-def _as_json_dict(raw: object) -> dict[str, Any]:
-    if not isinstance(raw, str) or not raw.strip():
-        return {}
-    try:
-        parsed = json.loads(raw)
-    except ValueError:
-        return {}
-    return dict(parsed) if isinstance(parsed, dict) else {}
-
-
-def _as_camera_views(raw: object) -> dict[str, dict[str, float]]:
-    parsed = _as_json_dict(raw)
-    out: dict[str, dict[str, float]] = {}
-    for path, spec in parsed.items():
-        if isinstance(spec, dict):
-            out[str(path)] = {
-                str(k): float(v) for k, v in spec.items() if isinstance(v, (int, float))
-            }
-    return out
-
-
-def _as_pinned_channels(raw: object) -> tuple[tuple[str, str], ...]:
-    if not isinstance(raw, str) or not raw.strip():
-        return ()
-    try:
-        parsed = json.loads(raw)
-    except ValueError:
-        return ()
-    if not isinstance(parsed, list):
-        return ()
-    return tuple(
-        (str(item[0]), str(item[1])) for item in parsed if isinstance(item, list) and len(item) == 2
-    )
 
 
 def names() -> list[str]:

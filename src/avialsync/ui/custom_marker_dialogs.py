@@ -11,11 +11,14 @@ place.
 from __future__ import annotations
 
 import re
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QKeyEvent, QShowEvent
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
@@ -23,14 +26,17 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from avialsync.ui.accessibility import apply_accessibility
 from avialsync.ui.i18n import tr
 
 __all__ = [
-    "ask_marker_name",
-    "ask_calibration_source",
+    "COMPUTE",
     "CalibrationSourceDialog",
     "IMPORT",
-    "COMPUTE",
+    "MarkerPlacementBar",
+    "ask_calibration_source",
+    "ask_marker_name",
+    "is_valid_marker_name",
 ]
 
 IMPORT = "import"
@@ -191,3 +197,82 @@ def ask_calibration_source(parent: QWidget | None, folder: str) -> str | None:
     dialog = CalibrationSourceDialog(folder, parent)
     dialog.exec()
     return dialog.choice
+
+
+def is_valid_marker_name(name: str, taken: Collection[str]) -> bool:
+    """Return whether *name* satisfies CSV/bodypart rules and is not in *taken*."""
+    clean = name.strip()
+    if not clean or not _NAME_PATTERN.match(clean):
+        return False
+    return clean.lower() not in {t.lower() for t in taken}
+
+
+class MarkerPlacementBar(QDialog):
+    """Non-modal helper allowing partial (>= 2 view) 3D triangulation and click undo."""
+
+    def __init__(
+        self,
+        *,
+        on_place: Callable[[], None],
+        on_undo: Callable[[], None],
+        on_cancel: Callable[[], None],
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._on_place = on_place
+        self._on_undo = on_undo
+        self._on_cancel = on_cancel
+        self.setModal(False)
+        self.setWindowTitle(tr("Place 3D Marker"))
+        self.setAccessibleName(tr("Place 3D Marker controls"))
+
+        layout = QVBoxLayout(self)
+        self.status_label = QLabel("", self)
+        self.status_label.setWordWrap(True)
+        layout.addWidget(self.status_label)
+
+        row = QHBoxLayout()
+        self.place_btn = QPushButton(tr("Place from 2 views"), self)
+        self.undo_btn = QPushButton(tr("Undo Last Click"), self)
+        self.cancel_btn = QPushButton(tr("Cancel"), self)
+        for btn, desc in (
+            (
+                self.place_btn,
+                tr("Triangulate and save the 3D marker from the currently clicked camera views."),
+            ),
+            (self.undo_btn, tr("Remove the most recently clicked camera view.")),
+            (self.cancel_btn, tr("Abort 3D marker placement.")),
+        ):
+            btn.setAccessibleName(btn.text())
+            btn.setAccessibleDescription(desc)
+            row.addWidget(btn)
+        layout.addLayout(row)
+
+        self.place_btn.clicked.connect(self._on_place)
+        self.undo_btn.clicked.connect(self._on_undo)
+        self.cancel_btn.clicked.connect(self._on_cancel)
+
+    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802
+        super().showEvent(event)
+        apply_accessibility(self)
+
+    def update_progress(self, name: str, frame: int, done: int, total: int, rest: str) -> None:
+        """Refresh button labels and enablement as cameras are clicked."""
+        self.status_label.setText(
+            tr("{name} at frame {frame}: {done}/{total} cameras — remaining: {rest}").format(
+                name=name, frame=frame, done=done, total=total, rest=rest or tr("none")
+            )
+        )
+        self.place_btn.setText(tr("Place from {n} views").format(n=max(2, done)))
+        self.place_btn.setAccessibleName(self.place_btn.text())
+        self.place_btn.setEnabled(done >= 2)
+        self.undo_btn.setEnabled(done >= 1)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.place_btn.isEnabled():
+            self._on_place()
+            return
+        if event.key() == Qt.Key.Key_Escape:
+            self._on_cancel()
+            return
+        super().keyPressEvent(event)

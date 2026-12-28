@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from avialsync.core.rois import WellGridROI
 from avialsync.ui.accessibility import apply_accessibility
 from avialsync.ui.action_button import ActionButton
 from avialsync.ui.i18n import tr
@@ -67,7 +68,7 @@ class ROIDialog(QDialog):
             tr("Lists arena boundaries, zones, operant regions, and exclusion masks.")
         )
         self.roi_list.setMaximumHeight(130)
-        self.roi_list.currentRowChanged.connect(lambda _row: self._sync_button_states())
+        self.roi_list.currentRowChanged.connect(self._on_roi_selected)
         root.addWidget(self.roi_list)
 
     def _build_new_roi_form(self, root: QVBoxLayout) -> None:
@@ -159,6 +160,9 @@ class ROIDialog(QDialog):
         root.addLayout(click_row)
 
         manage_row = QHBoxLayout()
+        self.update_btn = QPushButton(tr("Update Selected ROI"), self)
+        self.edit_handles_btn = QPushButton(tr("Adjust Handles"), self)
+        self.edit_handles_btn.setCheckable(True)
         self.delete_btn = QPushButton(tr("Delete Selected ROI"), self)
         self.clear_btn = QPushButton(tr("Clear Camera ROIs"), self)
         self.calibrate_roi_btn = ActionButton(self)
@@ -171,12 +175,16 @@ class ROIDialog(QDialog):
             self.calibrate_roi_btn.setAccessibleDescription(act.toolTip())
         self.close_btn = QPushButton(tr("Close"), self)
         for btn, desc in (
+            (self.update_btn, tr("Save edited label and role onto the selected ROI (undoable).")),
+            (self.edit_handles_btn, tr("Click and move corners, rim, or vertices on the video.")),
             (self.delete_btn, tr("Remove the highlighted ROI from this camera (undoable).")),
             (self.clear_btn, tr("Remove all ROIs from this camera (undoable).")),
             (self.close_btn, tr("Close the Arena ROIs dialog.")),
         ):
             btn.setAccessibleName(btn.text())
             btn.setAccessibleDescription(desc)
+        manage_row.addWidget(self.update_btn)
+        manage_row.addWidget(self.edit_handles_btn)
         manage_row.addWidget(self.delete_btn)
         manage_row.addWidget(self.clear_btn)
         manage_row.addWidget(self.calibrate_roi_btn)
@@ -188,6 +196,8 @@ class ROIDialog(QDialog):
         self.undo_click_btn.clicked.connect(self._tool.undo_last_click)
         self.finish_poly_btn.clicked.connect(self._tool.finish_polygon)
         self.cancel_clicks_btn.clicked.connect(self._tool.cancel_draft)
+        self.update_btn.clicked.connect(self._update_selected)
+        self.edit_handles_btn.toggled.connect(self._toggle_handle_edit)
         self.delete_btn.clicked.connect(self._delete_selected)
         self.clear_btn.clicked.connect(self._clear_camera)
         self.close_btn.clicked.connect(self.close)
@@ -224,13 +234,50 @@ class ROIDialog(QDialog):
             well_radius_fraction=float(self.radius_frac_spin.value()),
         )
 
-    def _delete_selected(self) -> None:
+    def _selected_roi_id(self) -> str:
         item = self.roi_list.currentItem()
-        camera = self.current_camera()
-        if item is None or not camera:
-            return
-        roi_id = str(item.data(Qt.ItemDataRole.UserRole) or "")
-        if roi_id:
+        return str(item.data(Qt.ItemDataRole.UserRole) or "") if item is not None else ""
+
+    def _on_roi_selected(self, _row: int) -> None:
+        camera, roi_id = self.current_camera(), self._selected_roi_id()
+        roi = next(
+            (r for r in self._tool.window.roi_store.for_camera(camera) if r.roi_id == roi_id),
+            None,
+        )
+        if roi is not None:
+            self.label_edit.setText(roi.label)
+            r_idx = self.role_combo.findData(roi.role)
+            if r_idx >= 0:
+                self.role_combo.setCurrentIndex(r_idx)
+            if isinstance(roi, WellGridROI):
+                self.rows_spin.setValue(int(roi.rows))
+                self.cols_spin.setValue(int(roi.cols))
+                self.radius_frac_spin.setValue(float(roi.well_radius_fraction))
+        if self.edit_handles_btn.isChecked():
+            self._tool.set_handle_edit(camera, roi_id if roi is not None else "")
+        self._sync_button_states()
+
+    def _update_selected(self) -> None:
+        camera, roi_id = self.current_camera(), self._selected_roi_id()
+        if camera and roi_id:
+            self._tool.update_roi(
+                camera,
+                roi_id,
+                label=self.label_edit.text(),
+                role=str(self.role_combo.currentData() or "arena"),
+                rows=int(self.rows_spin.value()),
+                cols=int(self.cols_spin.value()),
+                well_radius_fraction=float(self.radius_frac_spin.value()),
+            )
+
+    def _toggle_handle_edit(self, enabled: bool) -> None:
+        camera, roi_id = self.current_camera(), self._selected_roi_id()
+        self._tool.set_handle_edit(camera, roi_id if enabled else "")
+        self._sync_button_states()
+
+    def _delete_selected(self) -> None:
+        camera, roi_id = self.current_camera(), self._selected_roi_id()
+        if camera and roi_id:
             self._tool.delete_roi(camera, roi_id)
 
     def _clear_camera(self) -> None:
@@ -261,19 +308,24 @@ class ROIDialog(QDialog):
         self._sync_button_states()
 
     def _refresh_list(self) -> None:
+        prev_id = self._selected_roi_id()
+        self.roi_list.blockSignals(True)
         self.roi_list.clear()
         camera = self.current_camera()
-        if not camera:
-            return
-        for roi in self._tool.window.roi_store.for_camera(camera):
-            item = QListWidgetItem(_describe_roi(roi))
-            item.setData(Qt.ItemDataRole.UserRole, roi.roi_id)
-            self.roi_list.addItem(item)
+        if camera:
+            for roi in self._tool.window.roi_store.for_camera(camera):
+                item = QListWidgetItem(_describe_roi(roi))
+                item.setData(Qt.ItemDataRole.UserRole, roi.roi_id)
+                self.roi_list.addItem(item)
+                if roi.roi_id == prev_id:
+                    self.roi_list.setCurrentItem(item)
+        self.roi_list.blockSignals(False)
 
     def _sync_button_states(self) -> None:
         camera = self.current_camera()
         draft = self._tool.draft
         has_cam = bool(camera)
+        has_sel = self.roi_list.currentItem() is not None
         rois = self._tool.window.roi_store.for_camera(camera) if has_cam else ()
         self.start_btn.setEnabled(has_cam)
         self.undo_click_btn.setEnabled(draft is not None and bool(draft.clicks))
@@ -281,7 +333,13 @@ class ROIDialog(QDialog):
             draft is not None and draft.shape == "polygon" and len(draft.clicks) >= 3
         )
         self.cancel_clicks_btn.setEnabled(draft is not None)
-        self.delete_btn.setEnabled(self.roi_list.currentItem() is not None)
+        self.update_btn.setEnabled(has_sel)
+        self.edit_handles_btn.setEnabled(has_sel)
+        if not has_sel and self.edit_handles_btn.isChecked():
+            self.edit_handles_btn.blockSignals(True)
+            self.edit_handles_btn.setChecked(False)
+            self.edit_handles_btn.blockSignals(False)
+        self.delete_btn.setEnabled(has_sel)
         self.clear_btn.setEnabled(bool(rois))
 
 

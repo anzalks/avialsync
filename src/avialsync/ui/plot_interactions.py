@@ -17,7 +17,9 @@ from PySide6.QtGui import QAction
 from avialsync.core.channel_reader import ChannelKey
 from avialsync.ui.annotations import AnnotationStore
 from avialsync.ui.axis_nav import show_plot_exporter
+from avialsync.ui.i18n import tr
 from avialsync.ui.plot_crosshair import HoverCrosshair, redraw_measure_callouts
+from avialsync.ui.plot_mode_helpers import prompt_manual_y_range, resolve_mode_hover_channel
 from avialsync.ui.plot_modes import toggle_channel_pin
 from avialsync.ui.plot_overlays import (
     PageTransform,
@@ -155,6 +157,14 @@ class PlotInteractionController:
                 targets.append(SimpleNamespace(plot_item=p_item, visible=has_visible))
         return targets
 
+    def _on_dragged_measure_a(self, x_page: float) -> None:
+        clamped = min(self._pane.window_duration, max(0.0, x_page))
+        self.set_measure_a(self._pane.master_at(clamped))
+
+    def _on_dragged_measure_b(self, x_page: float) -> None:
+        clamped = min(self._pane.window_duration, max(0.0, x_page))
+        self.set_measure_b(self._pane.master_at(clamped))
+
     def redraw_measure_lines(self) -> None:
         """Refresh measurement pins in the current shared page across all channels and bands."""
         self._measure_a_lines, self._measure_b_lines = redraw_measure_lines(
@@ -165,6 +175,8 @@ class PlotInteractionController:
             self._measure_a_lines,
             self._measure_b_lines,
             self._pane.palette(),
+            on_move_a=self._on_dragged_measure_a,
+            on_move_b=self._on_dragged_measure_b,
         )
         self._measure_callout_items = redraw_measure_callouts(
             self._real_channels(),
@@ -451,6 +463,8 @@ class PlotInteractionController:
             self._pane.set_channel_y_mode(target, Y_AUTO)
         elif choice.action == "hold_y":
             self._pane.set_channel_y_mode(target, Y_MANUAL)
+        elif choice.action == "set_y_range":
+            self._pane.prompt_channel_y_range(channel)
         elif choice.action == "pin":
             toggle_channel_pin(self._pane, target)
         elif choice.action == "toggle_blinker" and isinstance(target, ChannelKey):
@@ -476,15 +490,32 @@ class PlotInteractionController:
         if hit is None:
             self.clear_hover()
             return
-        x_page = float(hit.vb.mapSceneToView(scene_pos).x())
+        view_pt = hit.vb.mapSceneToView(scene_pos)
+        x_page = float(view_pt.x())
         x_clamped = min(self._pane.window_duration, max(0.0, x_page))
         t_master = self._pane.master_at(x_clamped)
+        visible = [ch for ch in self._real_channels() if ch.visible]
+        hovered = resolve_mode_hover_channel(
+            self._pane._mode_view, visible, hit, float(view_pt.y()), t_master
+        )
+        new_key = hovered.reader.key if hovered is not None else None
+        if new_key != self._last_hovered_key:
+            self._last_hovered_key = new_key
+            self._pane.hovered_channel_changed.emit(new_key)
         targets = self._overlay_targets()
-        self._hover.update(targets, None, x_clamped, t_master, self._pane.palette())
+        self._hover.update(
+            targets,
+            hovered,
+            x_clamped,
+            t_master,
+            self._pane.palette(),
+            host_plot=hit,
+            show_name=True,
+        )
         self._pane.hover_time_changed.emit(t_master)
 
     def on_mode_context_menu(self, event: Any) -> None:
-        """Show time-axis context menu on Grouped / Overlaid / Heatmap canvas."""
+        """Show time-axis and channel context menu on Grouped / Overlaid / Heatmap canvas."""
         mode_plots = self._mode_plots()
         if not mode_plots or self._pane.sweep_start is None:
             return
@@ -493,16 +524,53 @@ class PlotInteractionController:
             (p_item for p_item in mode_plots if p_item.vb.sceneBoundingRect().contains(scene_pos)),
             mode_plots[0],
         )
-        choice = show_mode_context_menu(
-            event, target_plot, self._pane.master_at, self._extra_context_actions
+        view_pt = target_plot.vb.mapSceneToView(scene_pos)
+        x_clamped = min(self._pane.window_duration, max(0.0, float(view_pt.x())))
+        t_master = self._pane.master_at(x_clamped)
+        visible = [ch for ch in self._real_channels() if ch.visible]
+        mode_view = self._pane._mode_view
+        hovered = resolve_mode_hover_channel(
+            mode_view, visible, target_plot, float(view_pt.y()), t_master
         )
-        if choice is None:
-            return
-        if choice.action == "annotate":
-            self._pane.annotate_at_requested.emit(choice.time)
-        elif choice.action == "measure_a":
-            self.set_measure_a(choice.time)
-        elif choice.action == "measure_b":
-            self.set_measure_b(choice.time)
-        elif choice.action == "clear_measure":
-            self.clear_measure()
+        band_info = mode_view.band_info_for_plot(target_plot)
+        is_heatmap = (band_info is not None and band_info[0] == "heatmap") or (
+            band_info is None and mode_view.mode == "heatmap"
+        )
+        is_blinker = (
+            bool(self._blinker_predicate(hovered.reader.key))
+            if (hovered is not None and callable(self._blinker_predicate))
+            else False
+        )
+        choice = show_mode_context_menu(
+            event,
+            target_plot,
+            self._pane.master_at,
+            self._extra_context_actions,
+            channel=hovered,
+            is_heatmap_band=is_heatmap,
+            percentile_clip=mode_view.heatmap_percentile_clip,
+            is_blinker_selected=is_blinker,
+        )
+        if choice is not None:
+            self._apply_mode_context_choice(choice, target_plot, hovered)
+            event.accept()
+
+    def _apply_mode_context_choice(
+        self, choice: Any, target_plot: pg.PlotItem, hovered: ChannelPlot | None
+    ) -> None:
+        if choice.action in ("annotate", "measure_a", "measure_b", "clear_measure"):
+            self._apply_context_choice(choice, hovered)
+        elif choice.action in ("pin", "toggle_blinker", "hide") and hovered is not None:
+            self._apply_context_choice(choice, hovered)
+        elif choice.action == "export":
+            show_plot_exporter(target_plot)
+        elif choice.action == "fit_y":
+            self._pane.fit_all_y()
+        elif choice.action == "set_y_range":
+            y_lo, y_hi = target_plot.vb.viewRange()[1]
+            res = prompt_manual_y_range(self._pane, tr("Combined Plot"), (float(y_lo), float(y_hi)))
+            if res is not None:
+                self._pane._mode_view.set_plot_manual_y_range(target_plot, res)
+        elif choice.action in ("scale_percentile", "scale_minmax"):
+            self._pane._mode_view.set_heatmap_percentile_clip(choice.action == "scale_percentile")
+            self._pane._refresh_mode_view()

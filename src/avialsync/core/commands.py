@@ -22,9 +22,16 @@ from avialsync.core.custom_markers import CustomMarker
 from avialsync.core.document import MarkerRecord, MutationTarget, SourceRecord
 from avialsync.core.physical_props import Ladder, LadderLayout, LadderStep, PhysicalProp
 from avialsync.core.prop_context import PropContext
+from avialsync.core.ux_commands import (
+    BatchCommand,
+    SetEthogramSlotsCommand,
+    SetPhysicalPoseMappingCommand,
+    SetPlotViewStateCommand,
+)
 from avialsync.core.wheel import Wheel
 
 __all__ = [
+    "BatchCommand",
     "SetSourceMappingCommand",
     "SetSourceMappingsCommand",
     "AddMarkerCommand",
@@ -60,6 +67,9 @@ __all__ = [
     "SetStimulusBlinkersCommand",
     "SetCameraROIsCommand",
     "SetROICalibrationCommand",
+    "SetPhysicalPoseMappingCommand",
+    "SetPlotViewStateCommand",
+    "SetEthogramSlotsCommand",
     "ResetSessionCommand",
 ]
 

@@ -22,7 +22,8 @@ from avialsync.engine.stimulus_grid_render import RowReader, _image_to_rgb, _ren
 from avialsync.ui import stimulus_blinker
 from avialsync.ui.clip_naming import non_overwriting_path
 from avialsync.ui.controllers.artifact_write_controller import loaded_sources, show_exported
-from avialsync.ui.export_destinations import choose_file, choose_folder
+from avialsync.ui.export_activity import bind_export_activity, default_export_path
+from avialsync.ui.export_destinations import choose_file, choose_folder, default_recording_folder
 from avialsync.ui.i18n import tr
 from avialsync.ui.job_manager import on_ui_thread
 
@@ -49,6 +50,8 @@ class AnnotatedFramesExportWorker(QObject):
         *,
         high_detail: bool = False,
         forbidden: Iterable[Path] = (),
+        title_template: str = "Annotated frame #{index} · {time:.3f} s",
+        current_template: str = "Master time: {time:.3f} s",
     ) -> None:
         super().__init__()
         self._videos = videos
@@ -57,6 +60,8 @@ class AnnotatedFramesExportWorker(QObject):
         self._labels = labels
         self._high_detail = high_detail
         self._forbidden = tuple(forbidden)
+        self._title_template = title_template
+        self._current_template = current_template
         self._cancelled = False
 
     def cancel(self) -> None:
@@ -108,13 +113,11 @@ class AnnotatedFramesExportWorker(QObject):
                         self.cancelled.emit()
                         return
                     frame_labels = GridLabels(
-                        title=tr("Annotated frame #{index} · {time:.3f} s").format(
-                            index=ev_idx, time=ev_time
-                        ),
+                        title=self._title_template.format(index=ev_idx, time=ev_time),
                         event=self._labels.event,
                         no_footage=self._labels.no_footage,
                         ruler=self._labels.ruler,
-                        current=tr("Master time: {time:.3f} s").format(time=ev_time),
+                        current=self._current_template.format(time=ev_time),
                         no_signal=self._labels.no_signal,
                         frame=self._labels.frame,
                         no_imaging=self._labels.no_imaging,
@@ -160,7 +163,10 @@ def start_annotated_frames_export(
         labels,
         high_detail=high_detail,
         forbidden=loaded_sources(window),
+        title_template=tr("Annotated frame #{index} · {time:.3f} s"),
+        current_template=tr("Master time: {time:.3f} s"),
     )
+    job_label = tr("Exporting {count} annotated frame image(s)").format(count=len(events))
 
     def _wire(_thread: QThread) -> None:
         worker.finished.connect(
@@ -190,10 +196,11 @@ def start_annotated_frames_export(
                 window,
             )
         )
+        bind_export_activity(window, worker, job_label)
 
     window._run_job(
         worker,
-        label=tr("Exporting {count} annotated frame image(s)").format(count=len(events)),
+        label=job_label,
         configure=_wire,
     )
 
@@ -217,8 +224,9 @@ def run_selected_grid_export(
         return
     mode = dialog.export_mode()
     before, after = dialog.before_spin.value(), dialog.after_spin.value()
+    rec_folder = default_recording_folder(window)
     if mode == "clips":
-        out_dir = choose_folder(window, "clip", tr("Export Event Video Clips"), Path.home())
+        out_dir = choose_folder(window, "clip", tr("Export Event Video Clips"), rec_folder)
         if out_dir:
             clips = sources.event_clips(
                 window,
@@ -249,12 +257,13 @@ def run_selected_grid_export(
             else row
             for row in videos
         )
+    is_annotation = kind_key == "annotation-grid"
     if mode == "frames":
         out_dir = choose_folder(
             window,
             kind_key,
             tr("Export Annotated Frame Images"),
-            Path.home(),
+            rec_folder,
         )
         if out_dir:
             start_annotated_frames_export(
@@ -262,7 +271,7 @@ def run_selected_grid_export(
                 videos,
                 events,
                 out_dir,
-                sources.grid_labels(),
+                sources.grid_labels(annotation=is_annotation),
                 high_detail=dialog.high_detail(),
             )
         return
@@ -270,7 +279,7 @@ def run_selected_grid_export(
         window,
         kind_key,
         dialog_title or tr("Export Stimulus Grid"),
-        Path(default_filename),
+        default_export_path(window, default_filename),
         tr("MP4 Video (*.mp4)"),
     )
     if not destination:

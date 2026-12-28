@@ -13,12 +13,14 @@ from __future__ import annotations
 
 import dataclasses
 import time
+from collections.abc import Callable, Sequence
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QGroupBox,
     QHeaderView,
+    QPushButton,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -53,12 +55,13 @@ class JobsPanel(QGroupBox):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(spacing("s"), spacing("s"), spacing("s"), spacing("s"))
 
-        self._table = ThemedTable(0, 3)
-        self._table.setHorizontalHeaderLabels([tr("Task"), tr("State"), tr("Time")])
+        self._table = ThemedTable(0, 4)
+        self._table.setHorizontalHeaderLabels([tr("Task"), tr("State"), tr("Time"), ""])
         header = self._table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         self._table.verticalHeader().setVisible(False)
         self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
@@ -81,18 +84,30 @@ class JobsPanel(QGroupBox):
         self._history.insert(0, FinishedJob(label, outcome, duration_s, time.monotonic()))
         del self._history[_MAX_HISTORY:]
 
-    def refresh(self, running: list[tuple[str, str, float]]) -> None:
+    def refresh(
+        self,
+        running: list[tuple[str, str, float]],
+        cancel_callbacks: Sequence[Callable[[], None] | None] | None = None,
+    ) -> None:
         """Redraw from *running* -- ``(label, state, elapsed_seconds)`` -- plus history.
 
         Callers rate-limit this; it is never driven from the clock tick.
         """
-        rows = [(label, state, elapsed, False) for label, state, elapsed in running]
-        rows += [(job.label, job.outcome, job.duration_s, True) for job in self._history]
+        rows: list[tuple[str, str, float, bool, Callable[[], None] | None]] = []
+        for idx, (label, state, elapsed) in enumerate(running):
+            cancel_cb = (
+                cancel_callbacks[idx]
+                if cancel_callbacks is not None and idx < len(cancel_callbacks)
+                else None
+            )
+            rows.append((label, state, elapsed, False, cancel_cb))
+        rows.extend((job.label, job.outcome, job.duration_s, True, None) for job in self._history)
 
         self._table.setRowCount(len(rows))
         self._table.setVisible(bool(rows))
         self.empty_note.setVisible(not rows)
-        for index, (label, state, seconds, done) in enumerate(rows):
+        for index, (label, state, seconds, done, cancel_cb) in enumerate(rows):
+            self._table.removeCellWidget(index, 3)
             name = QTableWidgetItem(label)
             if done:
                 # Finished rows read as history rather than competing with what
@@ -104,9 +119,19 @@ class JobsPanel(QGroupBox):
             state_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             self._table.setItem(index, 1, state_item)
 
-            time_item = QTableWidgetItem(f"{seconds:.1f} s")
+            time_item = QTableWidgetItem(tr("{seconds:.1f} s").format(seconds=seconds))
             time_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             self._table.setItem(index, 2, time_item)
+
+            if not done and cancel_cb is not None:
+                btn = QPushButton(tr("Cancel"), self._table)
+                btn.setAccessibleName(tr("Cancel {task}").format(task=label))
+                btn.setToolTip(tr("Stop {task}").format(task=label))
+                btn.setEnabled("cancelling" not in state)
+                btn.clicked.connect(cancel_cb)
+                self._table.setCellWidget(index, 3, btn)
+            else:
+                self._table.setItem(index, 3, QTableWidgetItem(""))
 
     # ── inspection ───────────────────────────────────────────────────
 

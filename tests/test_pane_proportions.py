@@ -195,7 +195,7 @@ def test_the_first_run_layout_survives_the_first_window_resize(
     """
     _resize(window, qapp, 1280, 800)
 
-    assert _fractions(window._v_splitter) == pytest.approx([380 / 620, 240 / 620], abs=0.02)
+    assert _fractions(window._v_splitter) == pytest.approx([420 / 620, 200 / 620], abs=0.02)
     # D-180: Data Streams' slot is its lane area, the rest is the workspace's.
     assert window._content_splitter.sizes()[1] <= window.data_streams.maximumHeight()
 

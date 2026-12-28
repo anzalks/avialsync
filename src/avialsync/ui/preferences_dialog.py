@@ -304,5 +304,7 @@ class PreferencesDialog(QDialog):
                 editor.setValue(float(value))
             elif isinstance(editor, QSpinBox):
                 editor.setValue(int(value))
+            elif isinstance(editor, QLineEdit):
+                editor.setText(str(value))
         finally:
             editor.blockSignals(blocked)

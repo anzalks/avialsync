@@ -426,6 +426,31 @@ class WindowMutationTarget:
         with self.replaying():
             self._window.stimulus_blinkers.apply_snapshot(channels)
 
+    def set_physical_pose_mapping(self, source_id: str, mapping: dict[str, Any] | None) -> None:
+        from avialsync.ui.physical_pose_export_ui import apply_physical_pose_mapping_dict
+
+        with self.replaying():
+            apply_physical_pose_mapping_dict(self._window, source_id, mapping)
+
+    def set_plot_view_state(self, mode: str, pins: tuple[tuple[str, str], ...]) -> None:
+        window = self._window
+        with self.replaying():
+            window.plot_pane.set_view_mode(mode)
+            wanted = {ChannelKey(src, ch) for src, ch in pins}
+            for row in list(window.plot_pane.channels):
+                key = ChannelKey(str(row.reader.source_id), str(row.name))
+                if row.pinned and key not in wanted:
+                    window.plot_pane.set_channel_pinned(key, False)
+            apply_pins = getattr(window.plot_pane, "apply_pinned_channels", None)
+            if pins and callable(apply_pins):
+                apply_pins([{"source_id": src, "channel": ch} for src, ch in pins])
+            for src, ch in pins:
+                window.plot_pane.set_channel_pinned(ChannelKey(src, ch), True)
+
+    def set_ethogram_slots(self, slots: tuple[dict[str, Any], ...]) -> None:
+        with self.replaying():
+            self._window.changes_panel.ethogram_bar.set_records(slots, persist_settings=True)
+
     def apply_sync(
         self, source_id: str, offset: float, drift_ms_per_hour: float, evidence: Any
     ) -> None:

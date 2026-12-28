@@ -133,7 +133,7 @@ class CommandPalette(QDialog):
         what it is called.
         """
         category = str(action.property("av_category") or "")
-        text = action.text().replace("&", "").strip()
+        text = action.text().replace("&&", "\x00").replace("&", "").replace("\x00", "&").strip()
         return f"{category} — {text}" if category else text
 
     # ── running ──────────────────────────────────────────────────────

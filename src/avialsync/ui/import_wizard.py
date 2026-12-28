@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QSpinBox,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -141,12 +142,16 @@ class ImportWizard(QDialog):
     """
 
     _units_table: ThemedTable
+    _tz_combo: QComboBox
+    _tz_filter: QLineEdit
+    _time_parse_ok: bool
 
     def __init__(self, path: Path, preview: bytes, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle(tr("Import — {name}").format(name=path.name))
         self.setMinimumSize(750, 550)
         self._path = path
+        self._time_parse_ok = True
 
         # The registered preview worker supplies this bounded prefix. A dialog
         # constructor must never open the recording on the UI thread.
@@ -196,8 +201,9 @@ class ImportWizard(QDialog):
 
         # Separator
         self._sep_combo = QComboBox()
+        self._sep_combo.setAccessibleName(tr("Separator"))
         for label, val in _SEPARATORS:
-            self._sep_combo.addItem(label, val)
+            self._sep_combo.addItem(tr(label), val)
         for i, (_, val) in enumerate(_SEPARATORS):
             if val == sep:
                 self._sep_combo.setCurrentIndex(i)
@@ -205,12 +211,26 @@ class ImportWizard(QDialog):
         self._sep_combo.currentIndexChanged.connect(self._on_separator_changed)
         self._form.addRow(tr("Separator:"), self._sep_combo)
 
+        # Skip preamble rows (DAQ / LabVIEW / Bonsai metadata headers before CSV table)
+        self._skip_rows_spin = QSpinBox()
+        self._skip_rows_spin.setRange(0, 500)
+        self._skip_rows_spin.setValue(0)
+        self._skip_rows_spin.setAccessibleName(tr("Skip preamble rows"))
+        self._skip_rows_spin.setToolTip(
+            tr("Skip metadata or comment lines at the top of the file before the header row.")
+        )
+        self._skip_rows_spin.setAccessibleDescription(self._skip_rows_spin.toolTip())
+        self._skip_rows_spin.valueChanged.connect(self._on_separator_changed)
+        self._form.addRow(tr("Skip preamble rows:"), self._skip_rows_spin)
+
         # Time column
         self._time_col_combo = QComboBox()
+        self._time_col_combo.setAccessibleName(tr("Time column"))
         self._form.addRow(tr("Time column:"), self._time_col_combo)
 
         # Timestamp format
         self._fmt_combo = QComboBox()
+        self._fmt_combo.setAccessibleName(tr("Timestamp format"))
         for label, val in _common_formats():
             self._fmt_combo.addItem(label, val)
         self._format_chosen_by_user = False
@@ -219,30 +239,24 @@ class ImportWizard(QDialog):
         # Custom format input
         self._custom_fmt = QLineEdit()
         self._custom_fmt.setPlaceholderText(tr("e.g. %Y-%m-%d %H:%M:%S.%f"))
+        self._custom_fmt.setAccessibleName(tr("Custom timestamp format"))
         self._custom_fmt.setVisible(False)
         self._form.addRow("", self._custom_fmt)
         self._select_format(guessed_fmt)
         self._fmt_combo.currentIndexChanged.connect(self._on_format_changed)
         self._fmt_combo.activated.connect(self._on_format_chosen)
-        self._custom_fmt.textChanged.connect(lambda _text: self._refresh_time_check())
+        self._custom_fmt.textChanged.connect(lambda _text: self._refresh_validity())
 
-        # Time unit: only an elapsed number needs one. An epoch format names
-        # its own unit, and offering a second control that silently lost to it
-        # (or silently won, for seconds) let the two disagree.
+        # Time unit: only an elapsed number needs one.
         self._unit_combo = QComboBox()
+        self._unit_combo.setAccessibleName(tr("Numeric unit"))
         for label, val in _TIME_UNITS:
             self._unit_combo.addItem(tr(label), val)
-        self._unit_combo.currentIndexChanged.connect(lambda _i: self._refresh_time_check())
+        self._unit_combo.currentIndexChanged.connect(lambda _i: self._refresh_validity())
         self._form.addRow(tr("Numeric unit:"), self._unit_combo)
 
-        # Timezone: an explicit choice whenever it decides the instant, never
-        # a silent UTC (AGENTS trap: 1-2 h "corruption" reports).
-        self._tz_combo = QComboBox()
-        self._tz_combo.addItem(tr("Choose a time zone…"), "")
-        for label, val in _TIMEZONES:
-            self._tz_combo.addItem(tr(label), val)
-        self._tz_combo.currentIndexChanged.connect(lambda _i: self._refresh_validity())
-        self._form.addRow(tr("Timezone:"), self._tz_combo)
+        # Timezone: full searchable IANA database alongside common lab zones.
+        self._form.addRow(tr("Timezone:"), import_wizard_fields.build_timezone_row(self))
 
         # Anchor date (for time-only formats)
         anchor_row = QHBoxLayout()
@@ -405,7 +419,9 @@ class ImportWizard(QDialog):
 
     def _on_separator_changed(self, _idx: int) -> None:
         sep = self._sep_combo.currentData()
-        reader = csv.reader(io.StringIO("\n".join(self._raw_lines[:50])), delimiter=sep)
+        skip = self._skip_rows_spin.value() if hasattr(self, "_skip_rows_spin") else 0
+        lines = self._raw_lines[skip : skip + 50]
+        reader = csv.reader(io.StringIO("\n".join(lines)), delimiter=sep)
         rows = list(reader)
         if self._has_headers:
             self._headers = rows[0] if rows else []
@@ -437,24 +453,8 @@ class ImportWizard(QDialog):
         self._sentinel_custom.setVisible(val == "custom")
 
     def _blocking_reason(self) -> str:
-        """Why Import cannot proceed yet, or an empty string when it can.
-
-        One function, read by both the button's enabled state and the message
-        beside it, so the two can never disagree about whether the form is
-        ready.
-        """
-        if not self._headers:
-            return tr("No columns were detected in this file. Check the separator and encoding.")
-        if not self._time_col_combo.currentText():
-            return tr("Choose which column holds the timestamps.")
-        if self._anchor_chk.isChecked() and not self._anchor_date.text().strip():
-            return tr("Enter the anchor date, or turn off “Use anchor date”.")
-        if self._timezone_needed() and not self._tz_combo.currentData():
-            return tr(
-                "Choose the time zone these clock times were written in: "
-                "the timestamps do not state one."
-            )
-        return ""
+        """Why Import cannot proceed yet, or an empty string when it can."""
+        return import_wizard_fields.blocking_reason(self)
 
     def _refresh_validity(self) -> None:
         """Show what is missing, and let Import run only when nothing is."""
@@ -506,6 +506,9 @@ class ImportWizard(QDialog):
             "sentinel": sentinel if sentinel else None,
             "euro_decimal": self._euro_chk.isChecked(),
         }
+        skip_rows = self._skip_rows_spin.value()
+        if skip_rows > 0:
+            config["skip_rows"] = skip_rows
         # Only when one was typed, so an unchanged import keeps its cache key.
         units = self._units()
         if units:

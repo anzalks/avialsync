@@ -89,14 +89,100 @@ def version_report() -> str:
     return "\n".join(lines)
 
 
-def citation_text() -> str:
-    """The citation the release process maintains, or a note that it is absent.
+def _parse_cff_fields(raw_cff: str) -> tuple[str, str, str, list[tuple[str, str, str]]]:
+    """Extract ``(title, version, url, [(family, given, orcid), ...])`` from CITATION.cff."""
+    title = "AvialSync"
+    version = __version__
+    url = _FALLBACK_URLS["Homepage"]
+    authors: list[tuple[str, str, str]] = []
+    cur_family = ""
+    cur_given = ""
+    cur_orcid = ""
+    in_authors = False
 
-    Read from the shipped ``CITATION.cff`` rather than retyped, so it cannot
-    drift from the file the release keeps in step with the version. For a tool
-    used to produce published figures this is not
-    decoration.
-    """
+    def _flush_author() -> None:
+        nonlocal cur_family, cur_given, cur_orcid
+        if cur_family or cur_given:
+            authors.append((cur_family, cur_given, cur_orcid))
+        cur_family = ""
+        cur_given = ""
+        cur_orcid = ""
+
+    for raw_line in raw_cff.splitlines():
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if not raw_line.startswith(" "):
+            if in_authors:
+                _flush_author()
+                in_authors = False
+            key, _, val = stripped.partition(":")
+            clean = val.strip().strip('"').strip("'")
+            if key == "authors":
+                in_authors = True
+            elif key == "title" and clean:
+                title = clean
+            elif key == "version" and clean:
+                version = clean
+            elif key == "url" and clean:
+                url = clean
+            continue
+        if in_authors:
+            if stripped.startswith("- "):
+                _flush_author()
+                stripped = stripped[2:].strip()
+            key, _, val = stripped.partition(":")
+            clean = val.strip().strip('"').strip("'")
+            if key == "family-names":
+                cur_family = clean
+            elif key == "given-names":
+                cur_given = clean
+            elif key == "orcid":
+                cur_orcid = clean
+    if in_authors:
+        _flush_author()
+    return title, version, url, authors
+
+
+def _format_citation_sections(raw_cff: str) -> str:
+    """Format plain-text citation, BibTeX entry, and the canonical CITATION.cff source."""
+    title, version, url, authors = _parse_cff_fields(raw_cff)
+    if authors:
+        plain_authors = "; ".join(
+            f"{family}, {given}".strip(", ") for family, given, _orcid in authors
+        )
+        bib_authors = " and ".join(
+            f"{family}, {given}".strip(", ") for family, given, _orcid in authors
+        )
+        first_slug = "".join(ch.lower() for ch in authors[0][0] if ch.isalnum()) or "avialsync"
+        cite_key = f"{first_slug}_avialsync"
+    else:
+        plain_authors = "AvialSync contributors"
+        bib_authors = "AvialSync contributors"
+        cite_key = "avialsync"
+
+    plain = f"{plain_authors}. {title} (v{version}). {url}"
+    bibtex = "\n".join(
+        [
+            f"@software{{{cite_key},",
+            f"  author  = {{{bib_authors}}},",
+            f"  title   = {{{title}}},",
+            f"  version = {{{version}}},",
+            f"  url     = {{{url}}}",
+            "}",
+        ]
+    )
+    return "\n\n".join(
+        [
+            f"Plain-text citation\n{'-' * 19}\n{plain}",
+            f"BibTeX\n{'-' * 6}\n{bibtex}",
+            f"CITATION.cff\n{'-' * 12}\n{raw_cff.strip()}",
+        ]
+    )
+
+
+def citation_text() -> str:
+    """The citation the release process maintains, rendered as plain text, BibTeX, and CFF."""
     from pathlib import Path
 
     # The wheel and the frozen bundle ship it in resources/; a source checkout
@@ -108,7 +194,7 @@ def citation_text() -> str:
     ):
         try:
             if candidate.is_file():
-                return candidate.read_text(encoding="utf-8")
+                return _format_citation_sections(candidate.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
     return (

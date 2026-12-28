@@ -15,10 +15,15 @@ from avialsync.core.session_io import (
     exact_mapping_dir,
     load_session_file,
     parse_camera_rois,
+    parse_ethogram_slots,
     parse_imaging_entries,
     parse_marker_entries,
+    parse_nonnegative_int,
+    parse_physical_pose_mappings,
     parse_roi_calibrations,
     parse_sensor_entries,
+    parse_session_bool,
+    parse_session_str,
     parse_sync_provenance,
     parse_trigger_entries,
     parse_video_entries,
@@ -104,6 +109,7 @@ class MarkerEntry:
     t_end: float | None = None
     label: str = ""
     video_frames: list[dict[str, Any]] = dataclasses.field(default_factory=list)
+    comment: str = ""
 
 
 @dataclasses.dataclass
@@ -176,6 +182,7 @@ class TriggerEntry:
     config: dict[str, Any] = dataclasses.field(default_factory=dict)
     offset: float = 0.0
     drift_ms_per_hour: float = 0.0
+    active_low: bool = False
 
 
 @dataclasses.dataclass
@@ -226,6 +233,18 @@ class SessionState:
     rois: dict[str, list[dict[str, Any]]] = dataclasses.field(default_factory=dict)
     #: Per-camera click-based physical ROI calibration records.
     roi_calibrations: dict[str, dict[str, Any]] = dataclasses.field(default_factory=dict)
+    #: Per-pose-source physical space mapping configurations.
+    physical_pose_mappings: dict[str, dict[str, Any]] = dataclasses.field(default_factory=dict)
+    #: Configured ethogram hotkey slot definitions.
+    ethogram_slots: list[dict[str, Any]] = dataclasses.field(default_factory=list)
+    #: Whether camera/plot grid view is enabled in this session.
+    grid_view: bool = False
+    #: Plot channel row height in pixels (0 = automatic sizing).
+    plot_row_height: int = 0
+    #: Skeleton bone rendering mode override ("" = automatic default).
+    bone_mode: str = ""
+    #: Skeleton bone line thickness override in pixels (0 = automatic default).
+    bone_thickness: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         """Serialise to a JSON-compatible dict (always writes version 15)."""
@@ -235,6 +254,7 @@ class SessionState:
                 "t_start": m.t_start,
                 "t_end": m.t_end,
                 "label": m.label,
+                "comment": m.comment,
                 "video_frames": [dict(vf) for vf in m.video_frames],
             }
             for m in self.markers
@@ -274,6 +294,14 @@ class SessionState:
                 for camera, cal in self.roi_calibrations.items()
                 if isinstance(cal, dict) and cal
             },
+            "physical_pose_mappings": {
+                str(source_id): dict(cfg) for source_id, cfg in self.physical_pose_mappings.items()
+            },
+            "ethogram_slots": [dict(slot) for slot in self.ethogram_slots],
+            "grid_view": bool(self.grid_view),
+            "plot_row_height": int(self.plot_row_height),
+            "bone_mode": str(self.bone_mode),
+            "bone_thickness": int(self.bone_thickness),
         }
 
     def exact_pairs(self) -> list[tuple[NDArray[np.float64], NDArray[np.float64]]]:
@@ -327,6 +355,12 @@ class SessionState:
             stimulus_blinkers=blinkers,
             rois=parse_camera_rois(data.get("rois")),
             roi_calibrations=parse_roi_calibrations(data.get("roi_calibrations")),
+            physical_pose_mappings=parse_physical_pose_mappings(data.get("physical_pose_mappings")),
+            ethogram_slots=parse_ethogram_slots(data.get("ethogram_slots")),
+            grid_view=parse_session_bool(data.get("grid_view", False)),
+            plot_row_height=parse_nonnegative_int(data.get("plot_row_height", 0)),
+            bone_mode=parse_session_str(data.get("bone_mode", "")),
+            bone_thickness=parse_nonnegative_int(data.get("bone_thickness", 0)),
         )
 
     def save(self, path: Path) -> None:

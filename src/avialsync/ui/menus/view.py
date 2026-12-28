@@ -76,7 +76,7 @@ def _populate_overlays_menu_items(
             window._overlay_actions[layer.overlay_id] = prev
             continue
 
-        action = QAction(tr(layer.label), window)
+        action = QAction(tr(layer.label).replace("&", "&&"), window)
         window._overlays_menu.addAction(action)
         action.setCheckable(True)
         action.setChecked(window.overlay_state.is_visible(layer.overlay_id))
@@ -194,6 +194,7 @@ def _view_modes(window: MainWindow, view_menu: QMenu, _reg: Register) -> None:
         ta.setData(key)
         ta.setToolTip(theme_tips[key])
         window._theme_group.addAction(ta)
+        _reg(ta, "View")
     window._theme_group.triggered.connect(window._on_theme_selected)
     window._sync_theme_menu()
 
@@ -208,6 +209,7 @@ def _view_modes(window: MainWindow, view_menu: QMenu, _reg: Register) -> None:
         fa.setData(key)
         fa.setToolTip(tr("Scale interface text to {size}").format(size=tr(label)))
         window._font_size_group.addAction(fa)
+        _reg(fa, "View")
     window._font_size_group.triggered.connect(window._on_font_size_selected)
     window._sync_font_size_menu()
 
@@ -229,6 +231,7 @@ def _view_modes(window: MainWindow, view_menu: QMenu, _reg: Register) -> None:
         ta.setToolTip(time_tips[mode])
         ta.setChecked(mode == TimeDisplayMode.RELATIVE)
         window._time_mode_group.addAction(ta)
+        _reg(ta, "View")
     window._time_mode_group.triggered.connect(lambda a: window._set_time_mode(a.data()))
 
     view_menu.addSeparator()
@@ -252,7 +255,7 @@ def _view_overlays(window: MainWindow, view_menu: QMenu, _reg: Register) -> None
     )
     window._act_show_original_tracker = view_menu.addAction(tr("Show Original Tracking"))
     window._act_show_original_tracker.setCheckable(True)
-    window._act_show_original_tracker.triggered.connect(window._set_show_original_tracker)
+    window._act_show_original_tracker.toggled.connect(window._set_show_original_tracker)
     _reg(window._act_show_original_tracker, "View")
     window._act_show_original_tracker.setToolTip(
         tr("Draw the tracking the model predicted, ignoring accepted identity swaps")
@@ -263,6 +266,21 @@ def _view_overlays(window: MainWindow, view_menu: QMenu, _reg: Register) -> None
         lambda: bool(window._pose_schemas),
         tr("Import a pose source before comparing the original tracker."),
     )
+
+
+def _sync_workspace_actions(window: MainWindow, _reg: Register) -> None:
+    """Expose View -> Workspace commands to CommandPalette without leaking stale entries."""
+    window._all_actions[:] = [
+        act for act in window._all_actions if not act.property("av_workspace_dynamic")
+    ]
+    for act in window._workspace_menu.actions():
+        if act.isSeparator() or not act.text():
+            continue
+        sub = act.menu()
+        if sub is not None:
+            continue
+        act.setProperty("av_workspace_dynamic", True)
+        _reg(act, "View")
 
 
 def _view_panels(window: MainWindow, view_menu: QMenu, _reg: Register) -> None:
@@ -308,6 +326,8 @@ def _view_panels(window: MainWindow, view_menu: QMenu, _reg: Register) -> None:
 
     window._workspace_menu = _attach_menu(window, view_menu, QMenu(tr("Workspace"), view_menu))
     window._rebuild_workspace_menu()
+    _sync_workspace_actions(window, _reg)
+    window._workspace_menu.aboutToShow.connect(lambda: _sync_workspace_actions(window, _reg))
     view_menu.addSeparator()
 
 

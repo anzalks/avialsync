@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from avialsync.core.arena_props import ArenaProp
 from avialsync.core.commands import SetPropTrackingSelectionCommand
 from avialsync.core.physical_props import BallProp, BeltProp, Ladder, PhysicalProp
 from avialsync.core.prop_tracking_selection import (
@@ -36,6 +37,7 @@ from avialsync.core.wheel import Wheel
 from avialsync.ui.accessibility import apply_accessibility
 from avialsync.ui.batch_import_dialog import _disambiguated_video_names
 from avialsync.ui.i18n import tr
+from avialsync.ui.prop_tracking_channels import cleanup_derived_prop_channels
 from avialsync.ui.prop_tracking_export import (
     available_prop_targets,
     derived_specs_for_window,
@@ -85,6 +87,7 @@ class PropTrackingDialog(QDialog):
         parent: QWidget | None = None,
         *,
         on_plot_derived: Callable[[str], None] | None = None,
+        on_remove_derived: Callable[[str], None] | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(tr("Pick Prop Tracking Features"))
@@ -93,6 +96,7 @@ class PropTrackingDialog(QDialog):
         self._entries = list(entries)
         self._by_name = {e.name: e for e in self._entries}
         self._on_plot_derived = on_plot_derived
+        self._on_remove_derived = on_remove_derived
         self._current_prop = self._entries[0].name if self._entries else ""
         self._drafts: dict[str, _DraftChoice] = {}
         for entry in self._entries:
@@ -164,6 +168,14 @@ class PropTrackingDialog(QDialog):
         )
         self._plot_derived_btn.clicked.connect(self._handle_plot_derived)
         row.addWidget(self._plot_derived_btn)
+
+        self._remove_derived_btn = QPushButton(tr("Remove Plotted Traces"), self)
+        self._remove_derived_btn.setAccessibleName(tr("Remove plotted derived prop channels"))
+        self._remove_derived_btn.setAccessibleDescription(
+            tr("Remove this prop's plotted kinematic traces from the plot pane")
+        )
+        self._remove_derived_btn.clicked.connect(self._handle_remove_derived)
+        row.addWidget(self._remove_derived_btn)
         return row
 
     def _build_toolbar(self) -> QHBoxLayout:
@@ -262,6 +274,7 @@ class PropTrackingDialog(QDialog):
         )
         self._derived_check.blockSignals(False)
         self._plot_derived_btn.setEnabled(has_derived and self._on_plot_derived is not None)
+        self._remove_derived_btn.setEnabled(has_derived and self._on_remove_derived is not None)
 
         chosen_set = set(draft.features)
         self._table.blockSignals(True)
@@ -379,6 +392,10 @@ class PropTrackingDialog(QDialog):
         if self._current_prop and self._on_plot_derived is not None:
             self._on_plot_derived(self._current_prop)
 
+    def _handle_remove_derived(self) -> None:
+        if self._current_prop and self._on_remove_derived is not None:
+            self._on_remove_derived(self._current_prop)
+
     def _accept_with_sync(self) -> None:
         self._sync_current_draft()
         self.accept()
@@ -409,6 +426,8 @@ def _prop_kind_label(prop: PhysicalProp) -> str:
         return tr("Belt")
     if isinstance(prop, BallProp):
         return tr("Ball")
+    if isinstance(prop, ArenaProp):
+        return tr("Arena / Apparatus")
     return tr("Prop")
 
 
@@ -460,6 +479,7 @@ def open_prop_tracking_dialog(window: MainWindow, *, parent: QWidget | None = No
         initial,
         parent or window,
         on_plot_derived=_plot_now,
+        on_remove_derived=lambda prop_name: cleanup_derived_prop_channels(window, prop_name),
     )
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return False

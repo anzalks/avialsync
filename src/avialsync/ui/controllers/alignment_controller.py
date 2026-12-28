@@ -27,15 +27,13 @@ if TYPE_CHECKING:
 
 
 def nudge_alignment(window: MainWindow, direction: int) -> None:
-    """Shift the focused video by one frame against the master clock.
-
-    Aligning by eye is the most common real workflow and had no direct
-    path: the only control was a spin box with 0.05 s steps, which is more
-    than a frame at any rate this application targets. A frame is the unit
-    the user is actually judging.
-    """
+    """Shift the focused video, imaging stack, or sole sensor by one frame/sample."""
     path = window._focused_video_path()
     if path is None:
+        from avialsync.ui.alignment_nudge import nudge_non_video_alignment
+
+        if nudge_non_video_alignment(window, direction):
+            return
         if window.video_grid.pane_paths():
             # Several cameras and none chosen. Guessing moved the wrong
             # one silently, which is worse than saying so.
@@ -53,7 +51,10 @@ def nudge_alignment(window: MainWindow, direction: int) -> None:
     window.sidebar.set_video_offset(path, new_offset)
     window._on_video_offset_changed(path, new_offset)
     window.transport.set_status(
-        f"{Path(path).name} offset {new_offset:+.3f} s ({direction:+d} frame)", "info"
+        tr("{name} offset {offset:+.3f} s ({direction:+d} frame)").format(
+            name=Path(path).name, offset=new_offset, direction=direction
+        ),
+        "info",
     )
 
 
@@ -85,10 +86,12 @@ def alignment_confidence(window: MainWindow, path: str) -> str:
         if entry.target_id != path:
             continue
         if entry.superseded_by:
-            return f"alignment superseded: {entry.superseded_by}"
+            return tr("alignment superseded: {reason}").format(reason=entry.superseded_by)
         reference = Path(entry.reference_id).name or entry.reference_id
-        return f"aligned to {reference}: {window._describe_provenance(entry)}"
-    return "no accepted alignment"
+        return tr("aligned to {reference}: {details}").format(
+            reference=reference, details=window._describe_provenance(entry)
+        )
+    return tr("no accepted alignment")
 
 
 def refresh_alignment_badges(window: MainWindow) -> None:
@@ -120,11 +123,12 @@ def open_trigger_evidence(window: MainWindow) -> None:
     from PySide6.QtWidgets import QFileDialog
 
     from avialsync.core.errors import FileUnreadableError
+    from avialsync.ui.export_destinations import default_recording_folder
 
     chosen, _ = QFileDialog.getOpenFileName(
         window,
         tr("Open Trigger Evidence"),
-        "",
+        str(default_recording_folder(window)),
         tr("Trigger and TTL files (*.csv *.tsv *.txt);;All files (*)"),
     )
     if not chosen:
@@ -198,7 +202,11 @@ def start_trigger_read(
             )
         )
 
-    window._run_job(worker, label=f"Reading triggers from {path.name}", configure=configure)
+    window._run_job(
+        worker,
+        label=tr("Reading triggers from {name}").format(name=path.name),
+        configure=configure,
+    )
 
 
 def on_trigger_trains_read(window: MainWindow, path: str, results: object) -> None:
@@ -321,9 +329,11 @@ def open_sync_wizard(window: MainWindow) -> None:
 
     from avialsync.ui.sync_landmarks import visual_evidence
 
-    if window._sync_wizard is not None:
-        window._sync_wizard.show()
-        window._sync_wizard.raise_()
+    existing = window._sync_wizard
+    if existing is not None:
+        existing._refresh_sources()
+        existing.show()
+        existing.raise_()
         return
     wizard = SyncWizard(references, targets, window, visual_references=visual_evidence(window))
     wizard.set_coverage(window._source_coverage())

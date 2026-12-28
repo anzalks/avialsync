@@ -28,6 +28,7 @@ from avialsync.engine.stimulus_grid_worker import (
 )
 from avialsync.ui.clip_naming import planned_trim_clips
 from avialsync.ui.controllers.artifact_write_controller import loaded_sources, show_exported
+from avialsync.ui.export_activity import bind_export_activity, default_export_path
 from avialsync.ui.export_destinations import choose_file, choose_folder
 from avialsync.ui.i18n import tr
 from avialsync.ui.job_manager import on_ui_thread
@@ -138,12 +139,7 @@ def on_region_stats_error(window: MainWindow, request_id: int, error: str) -> No
 
 
 def export_snapshot_for_pane(window: MainWindow, path: str) -> None:
-    """Export a snapshot of a single video pane.
-
-    Captured before the file dialog, as in :func:`export_snapshot`: the figure
-    records the frame the user was looking at when they asked, not whatever the
-    pane had decoded by the time they finished naming a file.
-    """
+    """Export a snapshot of a single video pane, captured before the file dialog."""
     try:
         idx = window.video_grid._paths.index(path)
     except ValueError:
@@ -159,7 +155,7 @@ def export_snapshot_for_pane(window: MainWindow, path: str) -> None:
         window,
         "snapshot",
         tr("Snapshot — {name}").format(name=Path(path).name),
-        Path(f"snapshot_{Path(path).stem}.png"),
+        default_export_path(window, f"snapshot_{Path(path).stem}.png"),
         tr("PNG Images (*.png)"),
     )
     if not out_path:
@@ -168,29 +164,22 @@ def export_snapshot_for_pane(window: MainWindow, path: str) -> None:
 
 
 def export_snapshot(window: MainWindow) -> None:
-    """Compose the displayed cameras, 3D pose, and channel stack into one figure.
-
-    The capture happens before the file dialog is raised, so the figure records
-    the instant the user asked for rather than whatever the window drifted to
-    while they picked a filename.
-    """
+    """Compose the displayed cameras, 3D pose, and channel stack into one figure."""
     figure = capture_figure(window)
     if figure.is_empty:
         window.notifications.show_warning(
             tr("There is nothing to snapshot: load a video or a data file first.")
         )
         return
-
     path = choose_file(
         window,
         "snapshot",
         tr("Export Snapshot"),
-        Path("snapshot.png"),
+        default_export_path(window, "snapshot.png"),
         tr("PNG Images (*.png)"),
     )
     if not path:
         return
-
     window._start_snapshot_export(figure, path)
 
 
@@ -199,12 +188,14 @@ def start_snapshot_export(window: MainWindow, figure: SnapshotFigure, path: Path
     from avialsync.engine.export_worker import SnapshotWorker
 
     worker = SnapshotWorker(figure, path, loaded_sources(window), window.session_runtime.path)
+    label = tr("Exporting snapshot {name}").format(name=path.name)
 
     def _wire(thread: QThread) -> None:
+        del thread
         worker.finished.connect(window._on_snapshot_finished)
         worker.error.connect(window._on_snapshot_error)
+        bind_export_activity(window, worker, label)
 
-    label = tr("Exporting snapshot {name}").format(name=path.name)
     window._run_job(worker, label=label, configure=_wire)
 
 
@@ -244,7 +235,11 @@ def export_data_slice(window: MainWindow) -> None:
         else tr("CSV files (*.csv)")
     )
     path = choose_file(
-        window, "data-slice", tr("Export Data Slice"), Path("data_export.csv"), file_filter
+        window,
+        "data-slice",
+        tr("Export Data Slice"),
+        default_export_path(window, "data_export.csv"),
+        file_filter,
     )
     if not path:
         return
@@ -267,16 +262,15 @@ def start_data_export(window: MainWindow, t0: float, t1: float, path: Path) -> N
         window.session_runtime.path,
         alignment_evidence=window.accepted_alignment_records(),
     )
+    label = tr("Exporting data to {name}").format(name=path.name)
 
     def _wire(thread: QThread) -> None:
+        del thread
         worker.finished.connect(window._on_data_export_finished)
         worker.error.connect(window._on_data_export_error)
+        bind_export_activity(window, worker, label)
 
-    window._run_job(
-        worker,
-        label=tr("Exporting data to {name}").format(name=path.name),
-        configure=_wire,
-    )
+    window._run_job(worker, label=label, configure=_wire)
 
 
 def on_data_export_finished(window: MainWindow, path: str) -> None:
@@ -305,15 +299,12 @@ def export_video_clip(window: MainWindow) -> None:
     if not window.video_grid._paths:
         window.notifications.show_warning(tr("Load a video before exporting a clip."))
         return
-
-    t0 = window.transport._ab_in_t
-    t1 = window.transport._ab_out_t
+    t0, t1 = window.transport._ab_in_t, window.transport._ab_out_t
     if t0 is None or t1 is None:
         window.notifications.show_warning(
             tr("Set an A/B loop first — the [ and ] buttons mark where a clip starts and ends.")
         )
         return
-
     if t0 > t1:
         t0, t1 = t1, t0
 
@@ -322,7 +313,7 @@ def export_video_clip(window: MainWindow) -> None:
             window,
             "clip",
             tr("Export Trimmed Video Clip"),
-            Path("clip.mp4"),
+            default_export_path(window, "clip.mp4"),
             tr("Video files (*.mp4 *.mkv *.mov *.avi)"),
         )
         if not path:
@@ -332,7 +323,9 @@ def export_video_clip(window: MainWindow) -> None:
             (window.video_grid.media_path_for(only), *_source_range(window, only, t0, t1), path)
         ]
     else:
-        out_dir = choose_folder(window, "clip", tr("Export Trimmed Video Clip"), Path.home())
+        out_dir = choose_folder(
+            window, "clip", tr("Export Trimmed Video Clip"), default_export_path(window, "").parent
+        )
         if not out_dir:
             return
         clips = planned_trim_clips(
@@ -352,8 +345,14 @@ def start_video_clip_export(
     from avialsync.engine.export_worker import VideoClipWorker
 
     worker = VideoClipWorker(clips, loaded_sources(window))
+    label = (
+        tr("Exporting 1 video clip")
+        if len(clips) == 1
+        else tr("Exporting {count} video clips").format(count=len(clips))
+    )
 
     def _wire(thread: QThread) -> None:
+        del thread
         worker.finished.connect(
             on_ui_thread(
                 lambda successful, total: on_video_clip_finished(
@@ -363,12 +362,8 @@ def start_video_clip_export(
             )
         )
         worker.error.connect(window._on_video_clip_error)
+        bind_export_activity(window, worker, label)
 
-    label = (
-        tr("Exporting 1 video clip")
-        if len(clips) == 1
-        else tr("Exporting {count} video clips").format(count=len(clips))
-    )
     window._run_job(worker, label=label, configure=_wire)
 
 
@@ -464,11 +459,13 @@ def start_stimulus_grid_export(
         loaded_sources(window),
     )
 
+    label = tr("Exporting stimulus grid to {path}").format(path=destination)
+
     def _wire(_thread: QThread) -> None:
         worker.finished.connect(window._on_stimulus_grid_export_finished)
         worker.error.connect(window._on_stimulus_grid_export_error)
+        bind_export_activity(window, worker, label)
 
-    label = tr("Exporting stimulus grid to {path}").format(path=destination)
     window._run_job(worker, label=label, configure=_wire)
 
 

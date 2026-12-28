@@ -27,9 +27,11 @@ from avialsync.ui.accessibility import apply_accessibility
 from avialsync.ui.action_button import ActionButton
 from avialsync.ui.i18n import tr
 from avialsync.ui.roi_calibration_widgets import (
+    CALIB_TABLE_COLS,
     DEFAULT_WORLD_ANCHORS,
     insert_anchor_row,
     make_calib_button,
+    populate_anchor_residuals,
     read_table_anchors,
 )
 from avialsync.ui.tables import ThemedTable
@@ -40,7 +42,7 @@ if TYPE_CHECKING:
 __all__ = ["ROICalibrationDialog", "parse_part_heights"]
 
 parse_part_heights = helpers.parse_part_heights
-_TABLE_COLS = ("Label", "Img/Src X", "Img/Src Y", "World X", "World Y", "World Z")
+_TABLE_COLS = CALIB_TABLE_COLS
 _btn = make_calib_button
 
 
@@ -86,9 +88,7 @@ class ROICalibrationDialog(QDialog):
         ):
             self.mode_combo.addItem(lbl, key)
         self.mode_combo.setAccessibleName(tr("Physical calibration mode"))
-        self.mode_combo.setAccessibleDescription(
-            tr("Choose click calibration or 3D alignment mode.")
-        )
+        self.mode_combo.setAccessibleDescription(tr("Choose click calibration or 3D alignment."))
         self.mode_combo.currentIndexChanged.connect(self._on_mode_changed)
         form.addRow(tr("Mode"), self.mode_combo)
 
@@ -111,9 +111,7 @@ class ROICalibrationDialog(QDialog):
         self.ruler_length_spin.setDecimals(3)
         self.ruler_length_spin.setValue(100.0)
         self.ruler_length_spin.setAccessibleName(tr("Known ruler distance"))
-        self.ruler_length_spin.setAccessibleDescription(
-            tr("Distance between the two clicked points.")
-        )
+        self.ruler_length_spin.setAccessibleDescription(tr("Distance between the two points."))
         self.ruler_length_spin.valueChanged.connect(self._on_ruler_length_changed)
         r_lay.addWidget(self.ruler_length_spin, 1)
         root.addWidget(self.ruler_row)
@@ -164,9 +162,7 @@ class ROICalibrationDialog(QDialog):
         self.anchor_table.verticalHeader().hide()
         self.anchor_table.setMaximumHeight(175)
         self.anchor_table.setAccessibleName(tr("Calibration anchor coordinates"))
-        self.anchor_table.setAccessibleDescription(
-            tr("Edit pixel/source and physical X, Y, Z values.")
-        )
+        self.anchor_table.setAccessibleDescription(tr("Edit pixel/source and physical X, Y, Z."))
         for col in range(len(_TABLE_COLS)):
             self.anchor_table.horizontalHeader().setSectionResizeMode(
                 col, QHeaderView.ResizeMode.Stretch
@@ -180,12 +176,12 @@ class ROICalibrationDialog(QDialog):
         self.undo_click_btn = _btn(self, tr("Undo Last Click"), tr("Pop last clicked landmark."))
         self.cancel_clicks_btn = _btn(self, tr("Cancel Clicks"), tr("Exit landmark click mode."))
         self.add_row_btn = _btn(self, tr("Add Row"), tr("Append an editable anchor row."))
+        self.delete_row_btn = _btn(self, tr("Delete Row"), tr("Delete selected anchor row."))
+        self.clear_table_btn = _btn(self, tr("Clear Table"), tr("Remove all anchor rows."))
         for b in (
-            self.start_clicks_btn,
-            self.undo_click_btn,
-            self.cancel_clicks_btn,
-            self.add_row_btn,
-        ):
+            self.start_clicks_btn, self.undo_click_btn, self.cancel_clicks_btn,
+            self.add_row_btn, self.delete_row_btn, self.clear_table_btn,
+        ):  # fmt: skip
             click_row.addWidget(b)
         root.addLayout(click_row)
 
@@ -226,6 +222,9 @@ class ROICalibrationDialog(QDialog):
         self.undo_click_btn.clicked.connect(self._tool.undo_calibration_click)
         self.cancel_clicks_btn.clicked.connect(self._tool.cancel_calibration_draft)
         self.add_row_btn.clicked.connect(self._append_blank_row)
+        self.delete_row_btn.clicked.connect(self.delete_selected_row)
+        self.clear_table_btn.clicked.connect(self.clear_anchor_table)
+        self.anchor_table.itemSelectionChanged.connect(self._sync_states)
         self.fit_btn.clicked.connect(self.fit_proposal)
         self.apply_btn.clicked.connect(self.apply_proposal)
         self.apply_multicam_btn.clicked.connect(self.apply_multi_camera_calibration)
@@ -254,9 +253,16 @@ class ROICalibrationDialog(QDialog):
 
     def _on_mode_changed(self, _index: int) -> None:
         mode = self.current_mode()
+        is_3d = mode == "arena_frame_3d"
         self.ruler_row.setVisible(mode == "scale_2pt")
         self.seed_row.setVisible(mode in ("homography_planar", "box_3d_pnp"))
-        self.pose3d_row.setVisible(mode == "arena_frame_3d")
+        self.pose3d_row.setVisible(is_3d)
+        self.anchor_table.setColumnHidden(6, not is_3d)
+        hdr = self.anchor_table.horizontalHeader()
+        vis_src_z = hdr.visualIndex(6)
+        target_vis = 3 if is_3d else 6
+        if vis_src_z >= 0 and vis_src_z != target_vis:
+            hdr.moveSection(vis_src_z, target_vis)
         self._invalidate_proposal()
 
     def _on_ruler_length_changed(self, value: float) -> None:
@@ -312,12 +318,24 @@ class ROICalibrationDialog(QDialog):
         insert_anchor_row(self.anchor_table, label, px, py, wx, wy, wz)
         self._updating_table = False
 
+    def delete_selected_row(self) -> None:
+        sel = sorted({idx.row() for idx in self.anchor_table.selectedIndexes()}, reverse=True)
+        cur = self.anchor_table.currentRow()
+        for r in sel or ([cur] if cur >= 0 else []):
+            if 0 <= r < self.anchor_table.rowCount():
+                self.anchor_table.removeRow(r)
+                self._invalidate_proposal()
+
+    def clear_anchor_table(self) -> None:
+        self._tool.cancel_calibration_draft()
+        self.set_anchors(())
+
     def set_anchors(self, anchors: Sequence[Any]) -> None:
         self._updating_table = True
         self.anchor_table.setRowCount(0)
-        self._updating_table = False
         for anchor in anchors:
-            self._insert_row(anchor.label, *anchor.pixel_xy, *anchor.world_xyz)
+            insert_anchor_row(self.anchor_table, anchor.label, *anchor.pixel_xy, *anchor.world_xyz)
+        self._updating_table = False
         self._invalidate_proposal()
 
     def current_anchors(self) -> list[Any]:
@@ -362,6 +380,9 @@ class ROICalibrationDialog(QDialog):
             )
         except Exception as exc:  # noqa: BLE001
             self._proposal = None
+            self._updating_table = True
+            populate_anchor_residuals(self.anchor_table, None)
+            self._updating_table = False
             if not quiet:
                 self.proposal_label.setText(
                     tr("Could not fit calibration: {reason}").format(reason=str(exc))
@@ -369,6 +390,13 @@ class ROICalibrationDialog(QDialog):
             self._sync_states()
             return None
         self._proposal = proposal
+        self._updating_table = True
+        populate_anchor_residuals(
+            self.anchor_table,
+            proposal,
+            helpers.camera_model_for(self._tool.window, self.current_camera()),
+        )
+        self._updating_table = False
         self.proposal_label.setText(
             tr(
                 "Proposal ({mode}): RMS {px:.2f} px · {u:.3f} {units} "
@@ -405,8 +433,7 @@ class ROICalibrationDialog(QDialog):
             self.refresh()
 
     def refresh(self) -> None:
-        selected = self.current_camera()
-        videos = self._tool.window.video_grid.pane_paths()
+        selected, videos = self.current_camera(), self._tool.window.video_grid.pane_paths()
         self.camera_combo.blockSignals(True)
         self.camera_combo.clear()
         for path in videos:
@@ -454,14 +481,20 @@ class ROICalibrationDialog(QDialog):
 
     def _sync_states(self) -> None:
         cam, mode, draft = self.current_camera(), self.current_mode(), self._tool.calib_draft
+        done_scale = getattr(self._tool, "_completed_scale_draft", None)
+        n_rows = self.anchor_table.rowCount()
+        has_sel = bool(self.anchor_table.selectedIndexes()) or self.anchor_table.currentRow() >= 0
         self.start_clicks_btn.setEnabled(bool(cam) and mode != "arena_frame_3d")
-        self.undo_click_btn.setEnabled(draft is not None and bool(draft.clicks))
-        self.cancel_clicks_btn.setEnabled(draft is not None)
-        self.fit_btn.setEnabled(self.anchor_table.rowCount() >= 2)
-        self.apply_btn.setEnabled(self._proposal is not None)
-        self.clear_calib_btn.setEnabled(
-            bool(cam) and self._tool.window.roi_store.calibration_for(cam) is not None
+        self.undo_click_btn.setEnabled(
+            bool(draft and draft.clicks) or bool(done_scale and done_scale.clicks)
         )
+        self.cancel_clicks_btn.setEnabled(draft is not None)
+        self.delete_row_btn.setEnabled(n_rows > 0 and has_sel)
+        self.clear_table_btn.setEnabled(n_rows > 0)
+        self.fit_btn.setEnabled(n_rows >= 2)
+        self.apply_btn.setEnabled(self._proposal is not None)
+        has_cal = bool(cam) and self._tool.window.roi_store.calibration_for(cam) is not None
+        self.clear_calib_btn.setEnabled(has_cal)
         self.apply_multicam_btn.setEnabled(
             helpers.can_build_multi_camera_calibration(self._tool.window, self._proposal)
         )

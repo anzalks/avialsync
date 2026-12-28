@@ -27,6 +27,7 @@ user-visible mutation.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 
 import pyqtgraph as pg
 from pyqtgraph.GraphicsScene.mouseEvents import MouseClickEvent, MouseDragEvent
@@ -135,6 +136,9 @@ class IdentityPanel(QWidget):
     #: ``(group id, part)`` -- what to scan, when the user asks.
     detect_requested = Signal(str, str)
     new_group_requested = Signal()
+    edit_group_requested = Signal(str)
+    delete_group_requested = Signal(str)
+    source_selected = Signal(str)
     #: The selected crossing's short review span on the master timeline.
     play_region_requested = Signal(float, float)
     #: ``(group id, part)`` -- what the selectors now show.
@@ -212,6 +216,20 @@ class IdentityPanel(QWidget):
 
     def _build_controls(self) -> QVBoxLayout:
         controls = QVBoxLayout()
+        self._source_row_widget = QWidget(self)
+        source_row = QHBoxLayout(self._source_row_widget)
+        source_row.setContentsMargins(0, 0, 0, 0)
+        source_row.addWidget(QLabel(tr("Source"), self._source_row_widget))
+        self._source_box = QComboBox(self._source_row_widget)
+        self._source_box.setAccessibleName(tr("Pose tracking source"))
+        self._source_box.setAccessibleDescription(
+            tr("Choose which loaded 2D pose tracking source to inspect and repair")
+        )
+        self._source_box.currentIndexChanged.connect(self._on_source_box_changed)
+        source_row.addWidget(self._source_box, 1)
+        self._source_row_widget.setVisible(False)
+        controls.addWidget(self._source_row_widget)
+
         self._group_box = QComboBox(self)
         self._group_box.setAccessibleName(tr("Identity group"))
         self._group_box.setAccessibleDescription(tr("Choose labels that may have exchanged"))
@@ -229,6 +247,18 @@ class IdentityPanel(QWidget):
         self._new_group.setAccessibleDescription(tr("Map other pose columns into two lanes"))
         self._new_group.setToolTip(tr("Pair other pose point labels as two identity lanes"))
         self._new_group.clicked.connect(self.new_group_requested)
+        self._edit_group = QPushButton(tr("Edit group…"), self)
+        self._edit_group.setAccessibleName(tr("Edit custom identity group"))
+        self._edit_group.setAccessibleDescription(
+            tr("Modify lanes or part pairs of the selected custom identity group")
+        )
+        self._edit_group.clicked.connect(self._handle_edit_group)
+        self._delete_group = QPushButton(tr("Delete group"), self)
+        self._delete_group.setAccessibleName(tr("Delete custom identity group"))
+        self._delete_group.setAccessibleDescription(
+            tr("Remove the selected user-declared custom identity group (undoable)")
+        )
+        self._delete_group.clicked.connect(self._handle_delete_group)
 
         self._part_box = QComboBox(self)
         self._part_box.setAccessibleName(tr("Body part"))
@@ -258,6 +288,8 @@ class IdentityPanel(QWidget):
         group_row.addWidget(self._pair_label)
         group_row.addWidget(self._pair_box, 1)
         group_row.addWidget(self._new_group)
+        group_row.addWidget(self._edit_group)
+        group_row.addWidget(self._delete_group)
         controls.addLayout(group_row)
         part_row = QHBoxLayout()
         part_row.addWidget(QLabel(tr("Part"), self))
@@ -278,6 +310,24 @@ class IdentityPanel(QWidget):
         self._node_box.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self._node_box.currentIndexChanged.connect(self._on_node_changed)
         crossing_row.addWidget(self._node_box, 1)
+        self._prev_crossing = QPushButton(tr("Prev"), self)
+        self._prev_crossing.setAccessibleName(tr("Previous crossing"))
+        self._prev_crossing.setAccessibleDescription(
+            tr("Select and seek to the previous candidate or accepted crossing (Alt+Up)")
+        )
+        self._prev_crossing.setToolTip(tr("Jump to previous crossing (Alt+Up)"))
+        self._prev_crossing.setShortcut(QKeySequence("Alt+Up"))
+        self._prev_crossing.clicked.connect(lambda: self.step_crossing(-1))
+        self._next_crossing = QPushButton(tr("Next"), self)
+        self._next_crossing.setAccessibleName(tr("Next crossing"))
+        self._next_crossing.setAccessibleDescription(
+            tr("Select and seek to the next candidate or accepted crossing (Alt+Down)")
+        )
+        self._next_crossing.setToolTip(tr("Jump to next crossing (Alt+Down)"))
+        self._next_crossing.setShortcut(QKeySequence("Alt+Down"))
+        self._next_crossing.clicked.connect(lambda: self.step_crossing(1))
+        crossing_row.addWidget(self._prev_crossing)
+        crossing_row.addWidget(self._next_crossing)
         self._fit = QPushButton(tr("Show all"), self)
         self._fit.setAccessibleName(tr("Show the whole identity recording"))
         self._fit.setAccessibleDescription(tr("Reset the braid time range to the full recording"))
@@ -313,9 +363,9 @@ class IdentityPanel(QWidget):
             )
         )
         self._apply.setToolTip(
-            tr("Swap these two from here on — watch the video and press it (Ctrl+Shift+S)")
+            tr("Swap these two from here on — watch the video and press it (Ctrl+Return)")
         )
-        self._apply.setShortcut(QKeySequence("Ctrl+Shift+S"))
+        self._apply.setShortcut(QKeySequence("Ctrl+Return"))
         self._apply.clicked.connect(self.apply_requested)
         self._remove = QPushButton(tr("Remove swap"), self)
         self._remove.setAccessibleName(tr("Remove the selected accepted identity swap"))
@@ -362,11 +412,13 @@ class IdentityPanel(QWidget):
         self._source_id = source_id
         self._groups = tuple(groups)
         self._counts = dict(counts or {})
+        self._sync_available_sources(source_id)
         with _quiet(self._group_box):
             self._group_box.clear()
             for group in self._groups:
                 self._group_box.addItem(group_label(group.name), group.name)
         self._refresh_parts()
+        self._sync_custom_group_buttons()
         if not self._groups:
             # Not a dead end: this is the recording that needs New group most.
             # Nothing in its names says which two points a tracker confuses, so
@@ -729,6 +781,126 @@ class IdentityPanel(QWidget):
             self._remove.setEnabled(
                 model is not None and any(candidate.accepted for candidate in model.nodes)
             )
+            has_nodes = self._node_box.count() > 0
+            cur_node = self._node_box.currentIndex()
+            self._prev_crossing.setEnabled(has_nodes and cur_node > 0)
+            self._next_crossing.setEnabled(has_nodes and cur_node < self._node_box.count() - 1)
+        self._sync_custom_group_buttons()
+
+    def step_crossing(self, delta: int) -> bool:
+        """Select the previous (``-1``) or next (``+1``) crossing in ``_node_box``."""
+        count = self._node_box.count()
+        if count <= 0:
+            return False
+        cur = self._node_box.currentIndex()
+        nxt = 0 if cur < 0 else cur + delta
+        if not 0 <= nxt < count:
+            return False
+        self._node_box.setCurrentIndex(nxt)
+        return True
+
+    def set_sources(self, sources: Sequence[str], current: str = "") -> None:
+        """Populate the 2D pose-source selector; shown when >= 2 sources exist."""
+        active = current or self._source_id
+        with _quiet(self._source_box):
+            self._source_box.clear()
+            for sid in sources:
+                self._source_box.addItem(Path(sid).name or sid, sid)
+            idx = self._source_box.findData(active)
+            if idx >= 0:
+                self._source_box.setCurrentIndex(idx)
+        self._source_row_widget.setVisible(len(sources) > 1)
+
+    def _sync_available_sources(self, current: str) -> None:
+        win = self._host_main_window()
+        schemas = getattr(win, "_pose_schemas", None)
+        if isinstance(schemas, Mapping) and schemas:
+            two_d = [
+                sid
+                for sid, sc in schemas.items()
+                if any({"x", "y"}.issubset(p.axes) and "z" not in p.axes for p in sc.points)
+            ] or list(schemas)
+            self.set_sources(two_d, current)
+
+    def _host_main_window(self) -> object | None:
+        w: QWidget | None = self.parentWidget()
+        while w is not None:
+            if hasattr(w, "identity_swaps") and hasattr(w, "document"):
+                return w
+            w = w.parentWidget()
+        return None
+
+    def _on_source_box_changed(self, _index: int) -> None:
+        sid = str(self._source_box.currentData() or "")
+        if not sid or sid == self._source_id:
+            return
+        self.source_selected.emit(sid)
+        win = self._host_main_window()
+        refresh = getattr(win, "_refresh_identity_panel", None)
+        if callable(refresh):
+            refresh(sid)
+
+    def _sync_custom_group_buttons(self) -> None:
+        if not hasattr(self, "_edit_group"):
+            return
+        gid = self.group_id()
+        is_cust = bool(gid and split_group_id(gid)[0] == CUSTOM)
+        for btn in (self._edit_group, self._delete_group):
+            btn.setVisible(is_cust)
+            btn.setEnabled(is_cust)
+
+    def _handle_edit_group(self) -> None:
+        gid = self.group_id()
+        if not gid or split_group_id(gid)[0] != CUSTOM:
+            return
+        self.edit_group_requested.emit(gid)
+        win = self._host_main_window()
+        group = self.group()
+        if win is None or group is None:
+            return
+        from PySide6.QtWidgets import QDialog
+
+        from avialsync.core.commands import BatchCommand, SetIdentityGroupCommand
+        from avialsync.ui.identity_group_dialog import IdentityGroupDialog
+
+        schema = getattr(win, "_pose_schemas", {}).get(self._source_id)
+        if schema is None:
+            return
+        existing = win.identity_swaps.groups_for(self._source_id)  # type: ignore[attr-defined]
+        dlg = IdentityGroupDialog(schema, existing, self, initial=group)
+        if dlg.exec() != QDialog.DialogCode.Accepted or (updated := dlg.group()) is None:
+            return
+        if updated == group:
+            return
+        cmds = (
+            _RemoveIdentityGroupCommand(self._source_id, group),
+            SetIdentityGroupCommand(self._source_id, updated),
+        )
+        win.document.execute(  # type: ignore[attr-defined]
+            BatchCommand(cmds, label=tr("Edit identity group {name}").format(name=updated.name)),
+            win._mutations,  # type: ignore[attr-defined]
+        )
+        refresh = getattr(win, "_refresh_identity_panel", None)
+        if callable(refresh):
+            refresh(self._source_id)
+        self.select_group(updated.name)
+
+    def _handle_delete_group(self) -> None:
+        gid = self.group_id()
+        if not gid or split_group_id(gid)[0] != CUSTOM:
+            return
+        self.delete_group_requested.emit(gid)
+        win = self._host_main_window()
+        group = self.group()
+        if win is None or group is None:
+            return
+        win.document.execute(  # type: ignore[attr-defined]
+            _RemoveIdentityGroupCommand(self._source_id, group),
+            win._mutations,  # type: ignore[attr-defined]
+        )
+        refresh = getattr(win, "_refresh_identity_panel", None)
+        if callable(refresh):
+            refresh(self._source_id)
 
     def _nudge(self, step: int) -> None:
         model = self._model
@@ -950,6 +1122,26 @@ class IdentityWindow(QDockWidget):
         self.setTitleBarWidget(self.title_bar)
         self.panel = IdentityPanel(self)
         self.setWidget(self.panel)
+
+
+class _RemoveIdentityGroupCommand:
+    """Undoable removal of a user-declared custom identity group."""
+
+    command_id = "tracking.identity_group_remove"
+
+    def __init__(self, source_id: str, group: SwapGroup) -> None:
+        self.source_id = source_id
+        self.group = group
+
+    @property
+    def label(self) -> str:
+        return tr("Delete identity group {name}").format(name=group_label(self.group.name))
+
+    def apply(self, target: object) -> None:
+        target.set_identity_group(self.source_id, self.group, False)  # type: ignore[attr-defined]
+
+    def revert(self, target: object) -> None:
+        target.set_identity_group(self.source_id, self.group, True)  # type: ignore[attr-defined]
 
 
 class _quiet:

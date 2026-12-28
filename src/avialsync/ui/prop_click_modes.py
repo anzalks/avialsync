@@ -83,6 +83,14 @@ def handle_escape_key(window: MainWindow, watched: QObject, event: QEvent) -> bo
             return False
     if not _belongs_to_window(window, watched):
         return False
+    grid = getattr(window, "video_grid", None)
+    if grid is not None:
+        for pane in getattr(grid, "panes", ()):
+            canvas = getattr(pane, "paint_canvas", None)
+            if canvas is not None and hasattr(canvas, "cancel_active_drag"):
+                if canvas.cancel_active_drag():
+                    window.transport.set_status(tr("Point drag cancelled."), "info")
+                    return True
     roi_tool = getattr(window, "roi_tool", None)
     if roi_tool is not None and (roi_tool.draft is not None or roi_tool.calib_draft is not None):
         roi_tool.cancel_draft()
@@ -110,6 +118,18 @@ def handle_escape_key(window: MainWindow, watched: QObject, event: QEvent) -> bo
             return True
     if getattr(window, "_marker_placement", None) is not None:
         custom_marker_controller.cancel(window, tr("3D marker not added."))
+        return True
+    act_fix = getattr(window, "_act_fix_tracker", None)
+    if act_fix is not None and act_fix.isChecked():
+        act_fix.setChecked(False)
+        return True
+    if grid is not None and getattr(grid, "pan_mode", False):
+        act_pan = getattr(window, "_act_pan_videos", None)
+        if act_pan is not None and act_pan.isChecked():
+            act_pan.setChecked(False)
+        else:
+            grid.set_pan_mode(False)
+        window.transport.set_status(tr("Pan mode off."), "info")
         return True
     return False
 

@@ -1,30 +1,8 @@
-"""Add 3D Marker: name a point, click it in every camera, see it in 3D.
+"""Add 3D Marker: name a point, click it across calibrated cameras, and triangulate.
 
-The flow, end to end:
-
-1. The action asks for a name (:mod:`avialsync.ui.custom_marker_dialogs`).
-2. The calibration is resolved, imported or fitted
-   (:mod:`avialsync.ui.controllers.calibration_controller`).
-3. Every pane takes a left click as the marker's position, in any order;
-   clicking a pane again re-places it there. Playback is paused, as for Fix
-   Tracker, and the marker belongs to the frame on screen.
-4. Once every calibrated camera has a click the point is triangulated and the
-   marker goes through the command bus, so it can be undone.
-
-Afterwards a marker is a regular point: Fix Tracker drags it (re-triangulating
-on release), and with Fix Tracker off the pane's context menu deletes it.
-
-**Where markers live.** Beside the data, never in it, as for corrections: a
-DLC-layout CSV per camera next to that camera's 2D pose file (in
-``pose-3d/`` for a camera without one), and an anipose-layout CSV next to the
-3D pose file (see :mod:`avialsync.core.custom_markers`). They are written on every change, from
-the mutation funnel, and read back as pose sources are imported.
-
-**Frames.** A marker is keyed by the video frame the panes show when it is
-placed. On an AOL session every camera shows the same frame number for the same
-instant, and that number is the anipose ``fnum``; a click in a pane that has
-moved to another frame starts the placement over on that frame rather than
-mixing two instants in one triangulation.
+Supports full multi-camera completion, partial (>= 2 view) placement via the
+non-modal placement bar, click undo, Fix Tracker drag re-triangulation,
+undoable renaming/deletion, and off-thread sidecar persistence in ``pose-3d/``.
 """
 
 from __future__ import annotations
@@ -38,16 +16,21 @@ import numpy as np
 
 from avialsync.core import custom_markers
 from avialsync.core.calibration import triangulate
-from avialsync.core.commands import SetCustomMarkerCommand
+from avialsync.core.commands import BatchCommand, SetCustomMarkerCommand
 from avialsync.core.custom_markers import CustomMarker
 from avialsync.core.errors import CalibrationError
 from avialsync.ui.controllers import calibration_controller as calibration
 from avialsync.ui.controllers import rig_paths
-from avialsync.ui.custom_marker_dialogs import ask_marker_name
+from avialsync.ui.custom_marker_dialogs import (
+    MarkerPlacementBar,
+    ask_marker_name,
+    is_valid_marker_name,
+)
 from avialsync.ui.i18n import tr
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from typing import Any
 
     from avialsync.ui.main_window import MainWindow
 
@@ -62,17 +45,27 @@ class MarkerPlacement:
     frame: int
     #: Video path -> ``(x, y)`` in that video's pixels.
     clicks: dict[str, tuple[float, float]] = field(default_factory=dict)
+    order: list[str] = field(default_factory=list)
+    bar: Any = None
+
+
+def _placement(window: MainWindow) -> MarkerPlacement | None:
+    return window._marker_placement
+
+
+def _set_placement(window: MainWindow, value: MarkerPlacement | None) -> None:
+    window._marker_placement = value
+
+
+def _execute(window: MainWindow, command: Any) -> None:
+    window.document.execute(command, window._mutations)
 
 
 # ── where things are ─────────────────────────────────────────────────
 
 
 def _marker_file_2d(window: MainWindow, video: str) -> Path:
-    """Beside the camera's 2D pose file; in ``pose-3d/`` when it has none.
-
-    Never beside the video itself: a recording folder is the acquisition's, and
-    ``pose-3d/`` is where this session's derived files already go.
-    """
+    """Beside the camera's 2D pose file, or in ``pose-3d/`` when it has none."""
     pose = rig_paths.pose_2d_file(window.rig_paths, video)
     if pose is not None:
         return custom_markers.marker_file_for(pose)
@@ -135,25 +128,51 @@ def _begin_placement(window: MainWindow, name: str) -> None:
     window._cancel_competing_placement("marker")
     if window.clock.state.playing:
         window.transport.play_toggled.emit(False)
-    window._marker_placement = MarkerPlacement(name=name, frame=frame)
+
+    def _place() -> None:
+        finish_placement(window)
+
+    def _undo() -> None:
+        undo_last_click(window)
+
+    bar = MarkerPlacementBar(
+        on_place=_place,
+        on_undo=_undo,
+        on_cancel=lambda: cancel(window, tr("3D marker not added.")),
+        parent=window,
+    )
+    _set_placement(window, MarkerPlacement(name=name, frame=frame, bar=bar))
     _set_action_checked(window, True)
     window.video_grid.set_marker_place_mode(True)
+    if window.isVisible():
+        bar.show()
     _report_progress(window)
 
 
 def _report_progress(window: MainWindow) -> None:
-    placement = window._marker_placement
+    placement = _placement(window)
     state = window._calibration_state
     if placement is None or state is None:
         return
     remaining = [Path(v).stem for v in state.cameras if v not in placement.clicks]
+    rest_text = ", ".join(remaining)
+    if placement.bar is not None:
+        placement.bar.update_progress(
+            placement.name, placement.frame, len(placement.clicks), len(state.cameras), rest_text
+        )
+    hint = (
+        tr(" (or click Place from {n} views)").format(n=len(placement.clicks))
+        if len(placement.clicks) >= 2
+        else ""
+    )
     window.transport.set_status(
-        tr("{name} at frame {frame}: {done}/{total} cameras — click it in {rest}.").format(
+        tr("{name} at frame {frame}: {done}/{total} cameras — click it in {rest}{hint}.").format(
             name=placement.name,
             frame=placement.frame,
             done=len(placement.clicks),
             total=len(state.cameras),
-            rest=", ".join(remaining),
+            rest=rest_text,
+            hint=hint,
         ),
         "info",
     )
@@ -161,8 +180,11 @@ def _report_progress(window: MainWindow) -> None:
 
 def cancel(window: MainWindow, message: str | None = None) -> None:
     """Abandon a placement in progress, if there is one."""
-    had = window._marker_placement is not None
-    window._marker_placement = None
+    placement = _placement(window)
+    had = placement is not None
+    if placement is not None and placement.bar is not None:
+        placement.bar.close()
+    _set_placement(window, None)
     window.video_grid.set_marker_place_mode(False)
     window.video_grid.refresh_point_edits()
     _set_action_checked(window, False)
@@ -170,9 +192,43 @@ def cancel(window: MainWindow, message: str | None = None) -> None:
         window.transport.set_status(message, "info")
 
 
+def undo_last_click(window: MainWindow) -> bool:
+    """Remove the most recently clicked camera view during an active placement."""
+    placement = _placement(window)
+    if placement is None or not placement.clicks:
+        return False
+    last_video = placement.order.pop() if placement.order else next(reversed(placement.clicks))
+    placement.clicks.pop(last_video, None)
+    window.video_grid.refresh_point_edits()
+    _report_progress(window)
+    return True
+
+
+def finish_placement(window: MainWindow) -> bool:
+    """Triangulate and commit the in-progress 3D marker from >= 2 clicked views."""
+    placement = _placement(window)
+    if placement is None or len(placement.clicks) < 2:
+        return False
+    marker = CustomMarker(name=placement.name, frame=placement.frame)
+    for clicked, (cx, cy) in placement.clicks.items():
+        marker = marker.with_view(rig_paths.camera_name(clicked), cx, cy)
+    solved = _triangulated(window, marker)
+    cancel(window)
+    if solved is None:
+        return False
+    _execute(window, SetCustomMarkerCommand(solved.name, solved.frame, None, solved))
+    window.transport.set_status(
+        tr("{name} added at frame {frame} ({error:.1f} px reprojection).").format(
+            name=solved.name, frame=solved.frame, error=solved.error or 0.0
+        ),
+        "info",
+    )
+    return True
+
+
 def on_clicked(window: MainWindow, video: str, x: float, y: float) -> None:
     """One click of a placement: record it, and finish once every camera has one."""
-    placement = window._marker_placement
+    placement = _placement(window)
     state = window._calibration_state
     if placement is None or state is None:
         return
@@ -188,27 +244,16 @@ def on_clicked(window: MainWindow, video: str, x: float, y: float) -> None:
     if frame is not None and frame != placement.frame:
         placement.frame = frame
         placement.clicks.clear()
+        placement.order.clear()
+    if video in placement.order:
+        placement.order.remove(video)
+    placement.order.append(video)
     placement.clicks[video] = (float(x), float(y))
     if len(placement.clicks) < len(state.cameras):
         window.video_grid.refresh_point_edits()
         _report_progress(window)
         return
-    marker = CustomMarker(name=placement.name, frame=placement.frame)
-    for clicked, (cx, cy) in placement.clicks.items():
-        marker = marker.with_view(rig_paths.camera_name(clicked), cx, cy)
-    solved = _triangulated(window, marker)
-    cancel(window)
-    if solved is None:
-        return
-    window.document.execute(
-        SetCustomMarkerCommand(solved.name, solved.frame, None, solved), window._mutations
-    )
-    window.transport.set_status(
-        tr("{name} added at frame {frame} ({error:.1f} px reprojection).").format(
-            name=solved.name, frame=solved.frame, error=solved.error or 0.0
-        ),
-        "info",
-    )
+    finish_placement(window)
 
 
 def _triangulated(window: MainWindow, marker: CustomMarker) -> CustomMarker | None:
@@ -251,7 +296,7 @@ def on_moved(window: MainWindow, video: str, name: str, frame: int, x: float, y:
         )
     else:
         moved = _triangulated(window, moved) or moved
-    window.document.execute(SetCustomMarkerCommand(name, frame, before, moved), window._mutations)
+    _execute(window, SetCustomMarkerCommand(name, frame, before, moved))
 
 
 def delete(window: MainWindow, name: str, frame: int) -> None:
@@ -259,7 +304,37 @@ def delete(window: MainWindow, name: str, frame: int) -> None:
     before = window.custom_markers.get(name, frame)
     if before is None:
         return
-    window.document.execute(SetCustomMarkerCommand(name, frame, before, None), window._mutations)
+    _execute(window, SetCustomMarkerCommand(name, frame, before, None))
+
+
+def rename(window: MainWindow, old_name: str, new_name: str, frame: int | None = None) -> bool:
+    """Rename a hand-placed 3D marker across one or all frames as one undo step."""
+    clean = new_name.strip()
+    taken = _taken_names(window) - {old_name}
+    if clean == old_name or not is_valid_marker_name(clean, taken):
+        return False
+    targets = [
+        m
+        for m in window.custom_markers
+        if m.name == old_name and (frame is None or m.frame == frame)
+    ]
+    if not targets:
+        return False
+    cmds: list[SetCustomMarkerCommand] = []
+    for marker in targets:
+        renamed = CustomMarker(
+            name=clean, frame=marker.frame, views=marker.views, xyz=marker.xyz, error=marker.error
+        )
+        cmds.append(SetCustomMarkerCommand(old_name, marker.frame, marker, None))
+        cmds.append(SetCustomMarkerCommand(clean, marker.frame, None, renamed))
+    _execute(
+        window,
+        BatchCommand(
+            commands=tuple(cmds),
+            label=tr("Rename 3D marker {old} to {new}").format(old=old_name, new=clean),
+        ),
+    )
+    return True
 
 
 # ── display, persistence, adoption ───────────────────────────────────
@@ -280,13 +355,7 @@ def refresh(window: MainWindow) -> None:
 
 
 def points_at(window: MainWindow, t_master: float) -> list[tuple[str, np.ndarray]]:
-    """The 3D view's hand-placed markers at *t_master*: those on the frame shown.
-
-    A marker exists on the frame it was placed on and nowhere else. The
-    earlier behaviour -- every marker assumed bolted to a wheel and carried by
-    the encoder -- is the wheel model now, where it is declared,
-    fitted, and checked rather than assumed.
-    """
+    """Return 3D hand-placed markers active on the frame shown at *t_master*."""
     if not len(window.custom_markers):
         return []
     frame = rig_paths.frame_at(window.rig_paths, t_master)
@@ -323,11 +392,7 @@ def _enqueue(window: MainWindow, target: Path, write: Callable[[], Path]) -> Non
 
 
 def persist(window: MainWindow) -> None:
-    """Queue every camera's marker file and the 3D one, now.
-
-    Called only from the mutation funnel, so reading the files back in never
-    echoes them straight out again (as for corrections).
-    """
+    """Queue every camera's 2D marker file and the 3D marker file off-thread."""
     markers = list(window.custom_markers)
     for video in rig_paths.open_videos(window.rig_paths):
         target_2d = _marker_file_2d(window, video)
@@ -406,43 +471,29 @@ def _cached_read_3d(
 
 
 def adopt(window: MainWindow) -> None:
-    """Read the marker files beside whatever pose data is loaded now.
-
-    Called as each pose source registers; caching by ``(mtime_ns, size)`` avoids
-    re-parsing unchanged CSVs across multi-camera loads.
-    """
+    """Read the marker files beside whatever pose data is loaded now."""
     views: dict[tuple[str, int], list[tuple[str, float, float]]] = {}
     for video in set(rig_paths.open_videos(window.rig_paths)) | set(window._overlay_sources):
         camera = rig_paths.camera_name(video)
         source = _marker_file_2d(window, video)
         if not source.exists():
-            # The first marker build wrote a camera without a pose file beside
-            # its video; read that until this camera's file is written anew.
             source = custom_markers.marker_file_for(Path(video))
         for key, (x, y) in _cached_read_2d(source).items():
             views.setdefault(key, []).append((camera, x, y))
     solved = _cached_read_3d(_marker_file_3d(window))
-    # A marker with a 3D position but no view in any camera is real too: one
-    # placed by geometry rather than by clicking (a wheel's bars, most of them
-    # out of shot) exists only in the 3D file.
     for key in solved:
         views.setdefault(key, [])
     if not views:
         return
-    markers = []
-    for (name, frame), placed in views.items():
-        xyz, error = solved.get((name, frame), (None, None))
-        markers.append(
-            CustomMarker(
-                name=name,
-                frame=frame,
-                views=tuple(sorted(placed)),
-                xyz=xyz,
-                error=error,
-            )
+    markers = [
+        CustomMarker(
+            name=name,
+            frame=frame,
+            views=tuple(sorted(placed)),
+            xyz=solved.get((name, frame), (None, None))[0],
+            error=solved.get((name, frame), (None, None))[1],
         )
-    # Markers on disk mean a calibration was in use: pick it up now, without
-    # asking, so reprojection can draw them from the first frame shown rather
-    # than only after Add 3D Marker is pressed.
+        for (name, frame), placed in views.items()
+    ]
     calibration.calibration_quietly(window)
     window.custom_markers.load(markers)

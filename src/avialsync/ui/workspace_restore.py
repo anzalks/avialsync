@@ -30,10 +30,17 @@ def restore_workspace_snapshot(window: MainWindow, snapshot: Any) -> None:
 
 
 def _restore_chrome_and_sync(window: MainWindow, state: Any) -> None:
+    from avialsync.ui.physical_pose_export_ui import restore_physical_pose_mappings
+
     window.overlay_state.load(state.overlays)
     window.reprojection_selection.load(getattr(state, "reprojection_markers", None))
     window.prop_tracking_selection.load(getattr(state, "prop_tracking", None))
     window.stimulus_blinkers.load(getattr(state, "stimulus_blinkers", None))
+    window.roi_tool.restore_session(state, {})
+    restore_physical_pose_mappings(window, getattr(state, "physical_pose_mappings", None))
+    etho = getattr(state, "ethogram_slots", None)
+    if etho:
+        window.changes_panel.ethogram_bar.set_records(etho, persist_settings=False)
     window._apply_overlay_state()
     video_levels.restore(window, state.display_levels)
     window._show_original_tracker = state.show_original_tracker
@@ -108,10 +115,19 @@ def _restore_views_and_markers(window: MainWindow, state: Any) -> None:
             for vf in entry.video_frames
         ]
         if entry.t_end is None:
-            window.annotation_store.add_point(entry.t_start, entry.label, video_frames=vfs)
+            window.annotation_store.add_point(
+                entry.t_start,
+                entry.label,
+                video_frames=vfs,
+                comment=str(getattr(entry, "comment", "")),
+            )
         else:
             window.annotation_store.add_range(
-                entry.t_start, entry.t_end, entry.label, video_frames=vfs
+                entry.t_start,
+                entry.t_end,
+                entry.label,
+                video_frames=vfs,
+                comment=str(getattr(entry, "comment", "")),
             )
     if state.plot_x0 is not None and state.plot_x1 is not None:
         window.plot_pane.set_window_duration(state.plot_x1 - state.plot_x0)

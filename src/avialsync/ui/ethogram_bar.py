@@ -4,16 +4,14 @@ from __future__ import annotations
 
 import dataclasses
 import json
-from typing import TYPE_CHECKING, Literal
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Literal
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
-    QComboBox,
     QDialog,
-    QDialogButtonBox,
-    QFormLayout,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -26,9 +24,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from avialsync.core.commands import SetEthogramSlotsCommand
 from avialsync.ui.annotations import AnnotationStore, VideoFrame
 from avialsync.ui.app_settings import app_settings
 from avialsync.ui.design_tokens import ControlRole, apply_role, spacing
+from avialsync.ui.ethogram_dialog import EthogramConfigDialog as _EthogramConfigDialog
 from avialsync.ui.i18n import tr
 
 if TYPE_CHECKING:
@@ -42,10 +42,13 @@ __all__ = [
     "load_ethogram_slots",
     "mark_ab_range",
     "save_ethogram_slots",
+    "slot_from_dict",
+    "slot_to_dict",
     "trigger_ethogram_slot",
 ]
 
 EthogramMode = Literal["point", "bout"]
+_EXCLUSION_GROUPS = ("", "A", "B", "C", "D")
 
 _SETTINGS_KEY = "annotations/ethogram_json"
 
@@ -71,6 +74,35 @@ class EthogramSlot:
     digit: int
     label: str
     mode: EthogramMode = "bout"
+    group: str = ""
+
+
+def slot_to_dict(slot: EthogramSlot) -> dict[str, Any]:
+    """Serialize an :class:`EthogramSlot` to a session/settings dictionary."""
+    out: dict[str, Any] = {
+        "digit": int(slot.digit),
+        "label": slot.label.strip(),
+        "mode": slot.mode,
+    }
+    if slot.group:
+        out["group"] = slot.group
+    return out
+
+
+def slot_from_dict(entry: Mapping[str, Any]) -> EthogramSlot | None:
+    """Parse an :class:`EthogramSlot` from a session or settings record."""
+    try:
+        digit = int(entry.get("digit", entry.get("slot", 0)))
+    except (TypeError, ValueError):
+        return None
+    if not 1 <= digit <= 9:
+        return None
+    mode_raw = str(entry.get("mode", entry.get("kind", "bout")))
+    mode: EthogramMode = "point" if mode_raw == "point" else "bout"
+    label = str(entry.get("label", "")).strip()
+    raw_grp = str(entry.get("group", "")).strip().upper()
+    group = raw_grp if raw_grp in _EXCLUSION_GROUPS else ""
+    return EthogramSlot(digit=digit, label=label, mode=mode, group=group)
 
 
 @dataclasses.dataclass
@@ -95,89 +127,17 @@ def load_ethogram_slots() -> list[EthogramSlot]:
             parsed = []
         if isinstance(parsed, list):
             for entry in parsed:
-                if not isinstance(entry, dict):
-                    continue
-                try:
-                    digit = int(entry.get("digit", 0))
-                except (TypeError, ValueError):
-                    continue
-                if not 1 <= digit <= 9:
-                    continue
-                mode_raw = str(entry.get("mode", "bout"))
-                mode: EthogramMode = "point" if mode_raw == "point" else "bout"
-                label = str(entry.get("label", "")).strip()
-                by_digit[digit] = EthogramSlot(digit=digit, label=label, mode=mode)
+                if isinstance(entry, Mapping):
+                    slot = slot_from_dict(entry)
+                    if slot is not None:
+                        by_digit[slot.digit] = slot
     return [by_digit[d] for d in range(1, 10)]
 
 
 def save_ethogram_slots(slots: list[EthogramSlot]) -> None:
     """Persist ``1``–``9`` ethogram definitions to ``QSettings``."""
-    payload = [
-        {"digit": slot.digit, "label": slot.label.strip(), "mode": slot.mode}
-        for slot in slots
-        if 1 <= slot.digit <= 9
-    ]
+    payload = [slot_to_dict(slot) for slot in slots if 1 <= slot.digit <= 9]
     app_settings().setValue(_SETTINGS_KEY, json.dumps(payload))
-
-
-class _EthogramConfigDialog(QDialog):
-    """Edit behavioral labels and Point/Bout modes for hotkeys 1–9."""
-
-    def __init__(self, slots: list[EthogramSlot], parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setWindowTitle(tr("Configure Ethogram Hotkeys (1–9)"))
-        self.setAccessibleName(tr("Configure Ethogram Hotkeys"))
-        layout = QVBoxLayout(self)
-        lead = QLabel(
-            tr(
-                "Assign behaviors to number keys 1–9. A Point adds an instant flag; "
-                "a Bout starts on the first press and records a range on the second press."
-            ),
-            self,
-        )
-        lead.setWordWrap(True)
-        layout.addWidget(lead)
-
-        form = QFormLayout()
-        self._edits: list[tuple[int, QLineEdit, QComboBox]] = []
-        for slot in slots:
-            row = QWidget(self)
-            row_layout = QHBoxLayout(row)
-            row_layout.setContentsMargins(0, 0, 0, 0)
-            row_layout.setSpacing(spacing("xs"))
-            edit = QLineEdit(slot.label, row)
-            edit.setPlaceholderText(tr("(unused)"))
-            edit.setAccessibleName(tr("Label for hotkey {digit}").format(digit=slot.digit))
-            combo = QComboBox(row)
-            combo.addItem(tr("Bout (start/stop)"), "bout")
-            combo.addItem(tr("Point (instant)"), "point")
-            combo.setCurrentIndex(1 if slot.mode == "point" else 0)
-            combo.setAccessibleName(tr("Mode for hotkey {digit}").format(digit=slot.digit))
-            row_layout.addWidget(edit, 1)
-            row_layout.addWidget(combo)
-            form.addRow(tr("Key {digit}:").format(digit=slot.digit), row)
-            self._edits.append((slot.digit, edit, combo))
-        layout.addLayout(form)
-
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
-            self,
-        )
-        for btn in buttons.buttons():
-            apply_role(btn, ControlRole.SECONDARY)
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-
-    def result_slots(self) -> list[EthogramSlot]:
-        return [
-            EthogramSlot(
-                digit=digit,
-                label=edit.text().strip(),
-                mode="point" if combo.currentData() == "point" else "bout",
-            )
-            for digit, edit, combo in self._edits
-        ]
 
 
 class EthogramBar(QWidget):
@@ -229,8 +189,15 @@ class EthogramBar(QWidget):
         self.cancel_bout_button.clicked.connect(self.cancel_active_bouts)
         bout_row.addWidget(self.active_bout_label, 1)
         bout_row.addWidget(self.cancel_bout_button)
+        self._per_bout_row = QHBoxLayout()
+        self._per_bout_row.setContentsMargins(0, 0, 0, 0)
+        self._per_bout_buttons: list[QPushButton] = []
         self._bout_widget = QWidget(self)
-        self._bout_widget.setLayout(bout_row)
+        bout_col = QVBoxLayout(self._bout_widget)
+        bout_col.setContentsMargins(0, 0, 0, 0)
+        bout_col.setSpacing(spacing("xs"))
+        bout_col.addLayout(bout_row)
+        bout_col.addLayout(self._per_bout_row)
         self._bout_widget.setVisible(False)
         root.addWidget(self._bout_widget)
 
@@ -240,14 +207,39 @@ class EthogramBar(QWidget):
     def slots(self) -> list[EthogramSlot]:
         return list(self._slots)
 
-    def set_slots(self, slots: list[EthogramSlot]) -> None:
-        """Replace and persist configured ethogram slots."""
+    def set_slots(self, slots: list[EthogramSlot], *, persist_settings: bool = True) -> None:
+        """Replace and optionally persist configured ethogram slots."""
         self._slots = list(slots)
-        save_ethogram_slots(self._slots)
+        if persist_settings:
+            save_ethogram_slots(self._slots)
         self._rebuild_buttons()
+
+    def to_records(self) -> list[dict[str, Any]]:
+        """Serialize current slots for ``SessionState.ethogram_slots`` or commands."""
+        return [slot_to_dict(s) for s in self._slots]
+
+    def set_records(
+        self, records: Sequence[Mapping[str, Any]], *, persist_settings: bool = True
+    ) -> None:
+        """Apply serialized ethogram slot records onto this bar."""
+        if not records:
+            return
+        by_digit = {
+            digit: EthogramSlot(digit=digit, label=label, mode=mode)
+            for digit, label, mode in _default_slots()
+        }
+        for entry in records:
+            if isinstance(entry, Mapping) and (slot := slot_from_dict(entry)) is not None:
+                by_digit[slot.digit] = slot
+        self.set_slots([by_digit[d] for d in range(1, 10)], persist_settings=persist_settings)
 
     def active_bout_digits(self) -> tuple[int, ...]:
         return tuple(sorted(self._active_bouts))
+
+    def cancel_bout(self, digit: int) -> None:
+        """Cancel a single in-progress bout *digit* without affecting parallel bouts."""
+        if self._active_bouts.pop(digit, None) is not None:
+            self._sync_bout_ui()
 
     def cancel_active_bouts(self) -> None:
         """Cancel any open state bouts without writing markers."""
@@ -256,8 +248,32 @@ class EthogramBar(QWidget):
 
     def open_config_dialog(self) -> None:
         dlg = _EthogramConfigDialog(self._slots, self)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
-            self.set_slots(dlg.result_slots())
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        new_slots = dlg.result_slots()
+        before = tuple(self.to_records())
+        after = tuple(slot_to_dict(s) for s in new_slots)
+        if after == before:
+            return
+        win = self.window()
+        if hasattr(win, "document") and hasattr(win, "_mutations"):
+            win.document.execute(  # type: ignore[attr-defined]
+                SetEthogramSlotsCommand(before=before, after=after),
+                win._mutations,  # type: ignore[attr-defined]
+            )
+            save_ethogram_slots(new_slots)
+        else:
+            self.set_slots(new_slots)
+
+    def _finish_bout(
+        self, active: _ActiveBout, t_master: float, frames: list[VideoFrame]
+    ) -> tuple[float, float]:
+        if t_master < active.t_start:
+            t0, t1, start_frames = t_master, active.t_start, frames
+        else:
+            t0, t1, start_frames = active.t_start, t_master, active.video_frames
+        self._annotations.add_range(t0, t1, active.label, video_frames=start_frames)
+        return t0, t1
 
     def trigger_slot(
         self,
@@ -276,6 +292,14 @@ class EthogramBar(QWidget):
 
         active = self._active_bouts.pop(digit, None)
         if active is None:
+            if slot.group:
+                same_group = [
+                    d
+                    for d in list(self._active_bouts)
+                    if next((s.group for s in self._slots if s.digit == d), "") == slot.group
+                ]
+                for other_d in same_group:
+                    self._finish_bout(self._active_bouts.pop(other_d), t_master, frames)
             self._active_bouts[digit] = _ActiveBout(
                 digit=digit, label=slot.label, t_start=t_master, video_frames=frames
             )
@@ -284,13 +308,7 @@ class EthogramBar(QWidget):
                 label=slot.label, time=t_master, digit=digit
             )
 
-        if t_master < active.t_start:
-            t0, t1 = t_master, active.t_start
-            start_frames = frames
-        else:
-            t0, t1 = active.t_start, t_master
-            start_frames = active.video_frames
-        self._annotations.add_range(t0, t1, active.label, video_frames=start_frames)
+        t0, t1 = self._finish_bout(active, t_master, frames)
         self._sync_bout_ui()
         return tr("Recorded {label} ({start:.3f}–{end:.3f}s)").format(
             label=active.label, start=t0, end=t1
@@ -339,12 +357,29 @@ class EthogramBar(QWidget):
                 blocked = btn.blockSignals(True)
                 btn.setChecked(digit in self._active_bouts)
                 btn.blockSignals(blocked)
+        for old_btn in self._per_bout_buttons:
+            self._per_bout_row.removeWidget(old_btn)
+            old_btn.deleteLater()
+        self._per_bout_buttons.clear()
         if not self._active_bouts:
             self._bout_widget.setVisible(False)
             self.active_bout_label.setText("")
             return
         parts = [f"[{b.digit}] {b.label} ({b.t_start:.2f}s…)" for b in self._active_bouts.values()]
         self.active_bout_label.setText(tr("Active: {bouts}").format(bouts=", ".join(parts)))
+        if len(self._active_bouts) > 1:
+            for bout in self._active_bouts.values():
+                pbtn = QPushButton(tr("Cancel [{d}]").format(d=bout.digit), self._bout_widget)
+                apply_role(pbtn, ControlRole.SECONDARY)
+                pbtn.setAccessibleName(tr("Cancel active {label} bout").format(label=bout.label))
+                pbtn.setAccessibleDescription(
+                    tr(
+                        "Discard in-progress {label} bout without cancelling other active bouts."
+                    ).format(label=bout.label)
+                )
+                pbtn.clicked.connect(lambda _c=False, d=bout.digit: self.cancel_bout(d))
+                self._per_bout_row.addWidget(pbtn)
+                self._per_bout_buttons.append(pbtn)
         self._bout_widget.setVisible(True)
 
 

@@ -29,6 +29,7 @@ from PySide6.QtGui import (
     QRegularExpressionValidator,
     QResizeEvent,
     QShowEvent,
+    QWheelEvent,
 )
 from PySide6.QtWidgets import (
     QApplication,
@@ -71,7 +72,7 @@ from avialsync.ui.theme import (
     surface_color,
     system_accent,
 )
-from avialsync.ui.time_format import TimeDisplayMode, format_time
+from avialsync.ui.time_format import TimeDisplayMode, format_time, parse_time_input
 
 #: Surface left above and below every mark in a lane, so rows read as a rhythm
 #: and a span never touches the one above it.
@@ -195,9 +196,10 @@ class _CoverageLane:
 
 @dataclass(frozen=True)
 class _EventLane:
-    """Point events (accepted TTL matches, or imported data gaps)."""
+    """Point events (accepted TTL matches, imported data gaps, or identity events)."""
 
     events: tuple[tuple[float, str], ...]
+    candidates: tuple[tuple[float, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -307,6 +309,8 @@ class TimelineOverview(QWidget):
 
     seek_requested = Signal(float)
     viewport_seek_requested = Signal(float, bool)
+    viewport_pan_requested = Signal(float)
+    zoom_changed = Signal(bool)
     marker_move_requested = Signal(int, float, object)
     evidence_changed = Signal()
     _LABEL_WIDTH = 220
@@ -339,6 +343,7 @@ class TimelineOverview(QWidget):
             )
         )
         self._bounds = (0.0, 0.0)
+        self._zoom_bounds: tuple[float, float] | None = None
         self._cursor = 0.0
         #: source id -> (start, end, kind, coverage group). Keyed per source
         #: even when grouped, so one member can still be replaced or removed
@@ -377,6 +382,7 @@ class TimelineOverview(QWidget):
         self._viewport_start = 0.0
         self._viewport_duration = 0.0
         self._viewport_phase = 0.0
+        self._drag_phase = 0.0
         self._hover_time: float | None = None
         self._ab_pins: tuple[float | None, float | None] = (None, None)
         self._dragging_viewport = False
@@ -414,6 +420,68 @@ class TimelineOverview(QWidget):
     def set_bounds(self, t0: float, t1: float) -> None:
         """Set the shared master-time range rendered by this overview."""
         self._bounds = (t0, t1)
+        if self._zoom_bounds is not None:
+            z0, z1 = self._zoom_bounds
+            zc0, zc1 = max(t0, z0), min(t1, z1)
+            if t1 <= t0 or zc1 <= zc0 or (zc1 - zc0) >= (t1 - t0) - 1e-6:
+                self._zoom_bounds = None
+                self.zoom_changed.emit(False)
+            else:
+                self._zoom_bounds = (zc0, zc1)
+        self.update()
+
+    @property
+    def is_zoomed(self) -> bool:
+        """Whether Data Streams is zoomed into a sub-window of the session."""
+        return self._zoom_bounds is not None
+
+    def effective_bounds(self) -> tuple[float, float]:
+        """Return the active zoomed sub-span when set, otherwise the full session bounds."""
+        if self._zoom_bounds is not None and self._bounds[1] > self._bounds[0]:
+            z0 = max(self._bounds[0], self._zoom_bounds[0])
+            z1 = min(self._bounds[1], self._zoom_bounds[1])
+            if z1 > z0:
+                return (z0, z1)
+        return self._bounds
+
+    def reset_overview_zoom(self) -> None:
+        """Restore Data Streams to the full master-timeline extent."""
+        if self._zoom_bounds is None:
+            return
+        self._zoom_bounds = None
+        self.zoom_changed.emit(False)
+        self.update()
+
+    def zoom_overview_around(self, factor: float, anchor_t: float) -> None:
+        """Scale the visible Data Streams span around *anchor_t*."""
+        b0, b1 = self._bounds
+        full_span = b1 - b0
+        if full_span <= 0.0 or factor <= 0.0:
+            return
+        cur0, cur1 = self.effective_bounds()
+        cur_span = max(1e-6, cur1 - cur0)
+        min_span = min(full_span, 0.25)
+        next_span = min(full_span, max(min_span, cur_span * factor))
+        if next_span >= full_span - 1e-6:
+            self.reset_overview_zoom()
+            return
+        frac = min(1.0, max(0.0, (anchor_t - cur0) / cur_span))
+        z0 = min(max(anchor_t - frac * next_span, b0), max(b0, b1 - next_span))
+        was_zoomed = self._zoom_bounds is not None
+        self._zoom_bounds = (z0, z0 + next_span)
+        if not was_zoomed:
+            self.zoom_changed.emit(True)
+        self.update()
+
+    def pan_overview_by(self, delta_t: float) -> None:
+        """Shift a zoomed Data Streams window horizontally by *delta_t* seconds."""
+        if self._zoom_bounds is None:
+            return
+        b0, b1 = self._bounds
+        z0, z1 = self._zoom_bounds
+        span = z1 - z0
+        clamped0 = min(max(z0 + delta_t, b0), max(b0, b1 - span))
+        self._zoom_bounds = (clamped0, clamped0 + span)
         self.update()
 
     def set_cursor(self, t: float) -> None:
@@ -440,8 +508,11 @@ class TimelineOverview(QWidget):
 
     def set_viewport(self, start: float, duration: float, phase: float) -> None:
         """Render the one shared plot page without creating another time authority."""
-        self._viewport_start = start
         self._viewport_duration = max(0.0, duration)
+        if self._dragging_viewport:
+            self.update()
+            return
+        self._viewport_start = start
         self._viewport_phase = max(0.0, min(1.0, phase / duration)) if duration > 0 else 0.0
         self.update()
 
@@ -849,7 +920,13 @@ class TimelineOverview(QWidget):
         if self._gap_events:
             lanes.append(("Data gaps", "gap", _EventLane(self._gap_events)))
         if self._identity_events or self._identity_candidates:
-            lanes.append(("Identity", "identity", _EventLane(self._identity_events)))
+            lanes.append(
+                (
+                    "Identity",
+                    "identity",
+                    _EventLane(self._identity_events, self._identity_candidates),
+                )
+            )
         if self._message_events:
             lanes.append((tr("Log"), "message", _EventLane(self._message_events)))
         if self._markers:
@@ -860,7 +937,7 @@ class TimelineOverview(QWidget):
 
     def _paint_segments(self, painter: QPainter, lane: _SegmentLane, top: int, height: int) -> None:
         """Alternate two shades so neighbouring trials read apart, each named if it fits."""
-        t0, t1 = self._bounds
+        t0, t1 = self.effective_bounds()
         if t1 <= t0 or not lane.segments:
             return
         vis = self._segment_index_for(lane.segments).overlapping(t0, t1)
@@ -909,7 +986,7 @@ class TimelineOverview(QWidget):
         self, painter: QPainter, payload: _AnnotationLane, band_top: int, band_height: int
     ) -> None:
         """Paint visible point and range annotations without overdrawing collapsed columns."""
-        t0, t1 = self._bounds
+        t0, t1 = self.effective_bounds()
         if t1 <= t0 or not payload.markers:
             return
         vis = self._marker_index_for(payload.markers).overlapping(t0, t1)
@@ -976,7 +1053,8 @@ class TimelineOverview(QWidget):
 
     def _content_x(self, time: float) -> int:
         warp = self._warp
-        t0, t1 = (warp.to_view(t) for t in self._bounds)
+        eb = self.effective_bounds()
+        t0, t1 = (warp.to_view(t) for t in eb)
         width = max(1, self.width() - self._LABEL_WIDTH - 1)
         if t1 <= t0:
             return self._LABEL_WIDTH
@@ -986,7 +1064,8 @@ class TimelineOverview(QWidget):
         if len(times) == 0:
             return np.empty(0, dtype=np.int64)
         warp = self._warp
-        t0, t1 = warp.to_view(self._bounds[0]), warp.to_view(self._bounds[1])
+        eb = self.effective_bounds()
+        t0, t1 = warp.to_view(eb[0]), warp.to_view(eb[1])
         width = max(1, self.width() - self._LABEL_WIDTH - 1)
         if t1 <= t0:
             return np.full(len(times), self._LABEL_WIDTH, dtype=np.int64)
@@ -998,14 +1077,15 @@ class TimelineOverview(QWidget):
 
     def _time_at_x(self, x: float) -> float:
         warp = self._warp
-        t0, t1 = (warp.to_view(t) for t in self._bounds)
+        eb = self.effective_bounds()
+        t0, t1 = (warp.to_view(t) for t in eb)
         width = max(1, self.width() - self._LABEL_WIDTH - 1)
         fraction = min(1.0, max(0.0, (x - self._LABEL_WIDTH) / width))
         return warp.to_master(t0 + fraction * (t1 - t0), snap=0.5 * (t1 - t0) / width)
 
     def _visible_span_x(self, start: float, end: float) -> tuple[int, int] | None:
         """Return the clipped timeline span, excluding the source-label gutter."""
-        t0, t1 = self._bounds
+        t0, t1 = self.effective_bounds()
         first, last = sorted((start, end))
         if t1 <= t0 or last < t0 or first > t1:
             return None
@@ -1080,6 +1160,7 @@ class TimelineOverview(QWidget):
                 )
                 if viewport is not None and viewport[0] <= event.position().x() <= viewport[1]:
                     self._dragging_viewport = True
+                    self._drag_phase = self._viewport_phase
                     self._viewport_drag_offset = event.position().x() - viewport[0]
                     self._press_x = event.position().x()
                     self._viewport_moved = False
@@ -1141,25 +1222,54 @@ class TimelineOverview(QWidget):
             return
         super().mouseReleaseEvent(event)
 
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        """Zoom Data Streams horizontally on Ctrl/Cmd+Wheel, or pan on Shift+Wheel."""
+        mods = event.modifiers()
+        delta = event.angleDelta().y() or event.pixelDelta().y() or event.angleDelta().x()
+        if delta and self._bounds[1] > self._bounds[0]:
+            if bool(
+                mods & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier)
+            ):
+                anchor_x = max(float(self._LABEL_WIDTH), float(event.position().x()))
+                steps = delta / 120.0
+                self.zoom_overview_around(0.80**steps, self._time_at_x(anchor_x))
+                event.accept()
+                return
+            if self._zoom_bounds is not None and bool(mods & Qt.KeyboardModifier.ShiftModifier):
+                cur0, cur1 = self.effective_bounds()
+                self.pan_overview_by(-(cur1 - cur0) * 0.12 * (delta / 120.0))
+                event.accept()
+                return
+        super().wheelEvent(event)
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
+        """Reset horizontal overview zoom on double-click."""
+        if event.button() == Qt.MouseButton.LeftButton and self._zoom_bounds is not None:
+            self.reset_overview_zoom()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
     def _move_viewport(self, x: float, *, exact: bool) -> None:
-        """Move the page while preserving the playhead's fractional page position."""
+        """Drag the plot page while preserving initial phase without runaway."""
         t0, t1 = self._bounds
         if t1 <= t0 or self._viewport_duration <= 0:
             return
         start = self._time_at_x(x - self._viewport_drag_offset)
         start = min(max(start, t0), max(t0, t1 - self._viewport_duration))
         self._viewport_start = start
-        self._cursor = start + self._viewport_phase * self._viewport_duration
+        self._cursor = start + self._drag_phase * self._viewport_duration
         self.update()
+        self.viewport_pan_requested.emit(self._warp.to_view(start))
         self.viewport_seek_requested.emit(self._cursor, exact)
 
     def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)
         palette = self.palette()
         painter.fillRect(self.rect(), surface_color(palette))
-        t0, t1 = self._bounds
+        t0, t1 = self.effective_bounds()
         lanes = self._lanes()
-        if t1 <= t0:
+        if self._bounds[1] <= self._bounds[0] or t1 <= t0:
             painter.setPen(palette.color(palette.ColorRole.PlaceholderText))
             painter.drawText(
                 self.rect(), Qt.AlignmentFlag.AlignCenter, "No timeline evidence loaded"
@@ -1304,9 +1414,10 @@ class TimelineOverview(QWidget):
             painter.setPen(QPen(hover_color, 1, Qt.PenStyle.DotLine))
             hx = min(self.width() - 1, max(self._LABEL_WIDTH, self._content_x(self._hover_time)))
             painter.drawLine(hx, 0, hx, self.height() - 1)
-        painter.setPen(palette.color(palette.ColorRole.BrightText))
-        cursor_x = min(self.width() - 1, max(self._LABEL_WIDTH, self._content_x(self._cursor)))
-        painter.drawLine(cursor_x, 0, cursor_x, self.height() - 1)
+        if t0 <= self._cursor <= t1:
+            painter.setPen(palette.color(palette.ColorRole.BrightText))
+            cursor_x = min(self.width() - 1, max(self._LABEL_WIDTH, self._content_x(self._cursor)))
+            painter.drawLine(cursor_x, 0, cursor_x, self.height() - 1)
         if self.hasFocus() and lanes:
             # Which lane the arrow keys read; without it, focus was invisible.
             lane = min(self._focus_lane, len(lanes) - 1)
@@ -1318,7 +1429,7 @@ class TimelineOverview(QWidget):
         """A collapsed gap is a double dashed line, so a break never reads as a seam (D-218)."""
         if not self._warp.gaps:
             return
-        t0, t1 = self._bounds
+        t0, t1 = self.effective_bounds()
         starts = self._warp._starts
         lo = int(np.searchsorted(starts, t0, side="left"))
         hi = int(np.searchsorted(starts, t1, side="right"))
@@ -1351,7 +1462,7 @@ class TimelineOverview(QWidget):
 
     def _event_detail(self, x: float, y: float) -> str:
         """Return concise inspectable evidence nearest the pointer, if any."""
-        t0, t1 = self._bounds
+        t0, t1 = self.effective_bounds()
         if t1 <= t0:
             return ""
         collapsed = self._break_detail(x)
@@ -1430,8 +1541,19 @@ class TimelineEvidence(QWidget):
         self.collapse_button.setToolTip(tr("Hide or show the Data Streams lanes"))
         self.collapse_button.clicked.connect(self.toggle_collapsed)
         header.addWidget(self.collapse_button)
+        self.reset_zoom_button = QPushButton(tr("Reset Zoom"), self)
+        self.reset_zoom_button.setAccessibleName(tr("Reset Data Streams zoom"))
+        self.reset_zoom_button.setToolTip(
+            tr("Show the full session span in Data Streams (Ctrl+wheel zooms, double-click resets)")
+        )
+        self.reset_zoom_button.setEnabled(False)
+        self.reset_zoom_button.setVisible(False)
+        header.addWidget(self.reset_zoom_button)
         header.addStretch(1)
         self.overview = TimelineOverview(self)
+        self.reset_zoom_button.clicked.connect(self.overview.reset_overview_zoom)
+        self.overview.zoom_changed.connect(self.reset_zoom_button.setEnabled)
+        self.overview.zoom_changed.connect(self.reset_zoom_button.setVisible)
         self.lane_scroll = QScrollArea(self)
         self.lane_scroll.setAccessibleName(tr("Data Streams scroll area"))
         self.lane_scroll.setAccessibleDescription(
@@ -1543,6 +1665,7 @@ class Transport(QWidget):
 
     play_toggled = Signal(bool)
     seek_requested = Signal(float, bool)  # t, exact
+    viewport_pan_requested = Signal(float)  # view_start
     rate_changed = Signal(float)
     direction_changed = Signal(int)  # +1 forward, -1 reverse
     frame_step_requested = Signal(int)  # -1 or +1
@@ -1578,6 +1701,7 @@ class Transport(QWidget):
         self.overview.viewport_seek_requested.connect(
             lambda t, exact: self.seek_requested.emit(t, exact)
         )
+        self.overview.viewport_pan_requested.connect(self.viewport_pan_requested)
         self.overview.marker_move_requested.connect(self.marker_move_requested)
         self._root_layout.addWidget(self.evidence)
         self._root_layout.addLayout(self._timeline_layout)
@@ -1628,7 +1752,7 @@ class Transport(QWidget):
         # ── Jump back 1 s ─────────────────────────────────────────────
         self._jump_back_btn = QPushButton(tr("Back 1 s"))
         self._jump_back_btn.setAccessibleName(tr("Jump back one second"))
-        self._jump_back_btn.setToolTip(tr("Jump back 1 second (J or Shift+←)"))
+        self._jump_back_btn.setToolTip(tr("Jump back 1 second (Shift+←)"))
         apply_role(self._jump_back_btn, ControlRole.TOOL, "jump-back")
         self._jump_back_btn.clicked.connect(lambda: self.jump_requested.emit(-1.0))
 
@@ -1693,8 +1817,15 @@ class Transport(QWidget):
         for r in self._RATE_STEPS:
             self.rate_combo.addItem(rate_label(r), r)
         self.rate_combo.setCurrentText("1.0x")
-        self.rate_combo.setToolTip(tr("Playback rate (L = step up, K = pause)"))
+        self.rate_combo.setToolTip(
+            tr("Playback rate (J = reverse shuttle, K = pause, L = forward shuttle)")
+        )
         self.rate_combo.currentIndexChanged.connect(self._on_rate_changed)
+        self._reverse_badge = QLabel("", self)
+        self._reverse_badge.setAccessibleName(tr("Reverse shuttle direction indicator"))
+        self._reverse_badge.setToolTip(tr("Playback is shuttling in reverse; press K to pause"))
+        self._reverse_badge.setGeometry(0, 0, 0, 0)
+        self._reverse_badge.setVisible(False)
         self._playhead_buttons = (
             self._jump_back_btn,
             self._step_back_btn,
@@ -1710,6 +1841,7 @@ class Transport(QWidget):
         )
         for index, button in enumerate(self._playhead_buttons):
             self._timeline_layout.insertWidget(index, button)
+        self._timeline_layout.addWidget(self._reverse_badge)
         for control in self._loop_rate_controls:
             self._timeline_layout.addWidget(control)
 
@@ -1773,28 +1905,70 @@ class Transport(QWidget):
         self._update_shuttle_tooltip()
 
     def shuttle_forward(self) -> None:
-        """Start forward playback at 1x, or step forward speed up (L key)."""
+        """Start forward playback (keeping sub-1x slow rate if selected), or step speed up."""
+        cur_rate = float(self.rate_combo.currentData() or 1.0)
         if not self.play_btn.isChecked() or self._direction < 0:
+            keep_slow = not self.play_btn.isChecked() and self._direction > 0 and cur_rate < 1.0
             self.set_direction(1)
-            idx_1x = self.rate_combo.findData(1.0)
-            if idx_1x >= 0:
-                self.rate_combo.setCurrentIndex(idx_1x)
+            if not keep_slow:
+                idx_1x = self.rate_combo.findData(1.0)
+                if idx_1x >= 0:
+                    self.rate_combo.setCurrentIndex(idx_1x)
             self.set_playing(True)
             self.play_toggled.emit(True)
             return
         self.step_rate_up()
 
     def shuttle_reverse(self) -> None:
-        """Start reverse playback at -1x, or step reverse speed up (J key)."""
+        """Start reverse playback (keeping sub-1x slow rate if selected), or step speed up."""
+        cur_rate = float(self.rate_combo.currentData() or 1.0)
         if not self.play_btn.isChecked() or self._direction > 0:
+            keep_slow = not self.play_btn.isChecked() and self._direction < 0 and cur_rate < 1.0
             self.set_direction(-1)
-            idx_1x = self.rate_combo.findData(1.0)
-            if idx_1x >= 0:
-                self.rate_combo.setCurrentIndex(idx_1x)
+            if not keep_slow:
+                idx_1x = self.rate_combo.findData(1.0)
+                if idx_1x >= 0:
+                    self.rate_combo.setCurrentIndex(idx_1x)
             self.set_playing(True)
             self.play_toggled.emit(True)
             return
         self.step_rate_up()
+
+    def shuttle_slow_forward(self) -> None:
+        """Shuttle forward starting from slow-motion 0.25x (0.25x → 0.5x → 1.0x)."""
+        if not self.play_btn.isChecked() or self._direction < 0:
+            self.set_direction(1)
+            idx = self.rate_combo.findData(0.25)
+            if idx >= 0:
+                self.rate_combo.setCurrentIndex(idx)
+            self.set_playing(True)
+            self.play_toggled.emit(True)
+            return
+        self.step_rate_up()
+
+    def shuttle_slow_reverse(self) -> None:
+        """Shuttle in reverse starting from slow-motion -0.25x (-0.25x → -0.5x → -1.0x)."""
+        if not self.play_btn.isChecked() or self._direction > 0:
+            self.set_direction(-1)
+            idx = self.rate_combo.findData(0.25)
+            if idx >= 0:
+                self.rate_combo.setCurrentIndex(idx)
+            self.set_playing(True)
+            self.play_toggled.emit(True)
+            return
+        self.step_rate_up()
+
+    def shuttle_decelerate_or_reverse(self, target_dir: int) -> None:
+        """Step speed down when playing opposite *target_dir*, reversing once at <= 1x."""
+        want = -1 if target_dir < 0 else 1
+        cur_rate = float(self.rate_combo.currentData() or 1.0)
+        if self.play_btn.isChecked() and self._direction != want and cur_rate > 1.0:
+            self.step_rate_down()
+            return
+        if want > 0:
+            self.shuttle_forward()
+        else:
+            self.shuttle_reverse()
 
     def shuttle_pause(self) -> None:
         """Pause unconditionally and reset shuttle direction to forward (K key)."""
@@ -1811,10 +1985,20 @@ class Transport(QWidget):
             self.rate_combo.setCurrentIndex(idx)
 
     def _update_shuttle_tooltip(self) -> None:
-        if self._direction < 0 and self.play_btn.isChecked():
+        reversing = self._direction < 0 and self.play_btn.isChecked()
+        was_visible = not self._reverse_badge.isHidden()
+        if reversing:
             self.play_btn.setToolTip(tr("Playing in reverse — press K or Space to pause"))
+            self._reverse_badge.setText(
+                tr("◀ REV -{rate}").format(rate=self.rate_combo.currentText())
+            )
+            self._reverse_badge.setVisible(True)
         else:
             self.play_btn.setToolTip(tr("Play / Pause (Space)"))
+            self._reverse_badge.clear()
+            self._reverse_badge.setVisible(False)
+        if was_visible != reversing:
+            self._sync_timeline_mode(self.width())
 
     def set_ab_region(self, start: float, end: float) -> None:
         """Show a review span using the same A/B pins as the transport buttons."""
@@ -2046,6 +2230,11 @@ class Transport(QWidget):
         idx = min(self.rate_combo.currentIndex() + 1, self.rate_combo.count() - 1)
         self.rate_combo.setCurrentIndex(idx)
 
+    def step_rate_down(self) -> None:
+        """Step the rate combo one notch slower."""
+        idx = max(0, self.rate_combo.currentIndex() - 1)
+        self.rate_combo.setCurrentIndex(idx)
+
     # ── Internal helpers ──────────────────────────────────────────────
 
     def _t_from_slider(self, val: int) -> float:
@@ -2076,6 +2265,7 @@ class Transport(QWidget):
             *self._playhead_buttons,
             self._time_edit,
             self._end_time_label,
+            *([self._reverse_badge] if not self._reverse_badge.isHidden() else []),
             *self._loop_rate_controls,
         )
         controls_w = sum(max(w.minimumWidth(), w.minimumSizeHint().width()) for w in items)
@@ -2106,6 +2296,7 @@ class Transport(QWidget):
             for button in self._playhead_buttons:
                 self._controls_layout.addWidget(button)
             self._controls_layout.addStretch(1)
+            self._controls_layout.addWidget(self._reverse_badge)
             for control in self._loop_rate_controls:
                 self._controls_layout.addWidget(control)
             self._root_layout.addLayout(self._controls_layout)
@@ -2115,6 +2306,7 @@ class Transport(QWidget):
             self._timeline_layout.addWidget(self._time_edit)
             self._timeline_layout.addWidget(self.slider, 1)
             self._timeline_layout.addWidget(self._end_time_label)
+            self._timeline_layout.addWidget(self._reverse_badge)
             for control in self._loop_rate_controls:
                 self._timeline_layout.addWidget(control)
         self._compact_timeline = want_compact
@@ -2173,7 +2365,9 @@ class Transport(QWidget):
         self.seek_requested.emit(self._t_from_slider(self.slider.value()), True)
 
     def _on_rate_changed(self, idx: int) -> None:
+        del idx
         rate = self.rate_combo.currentData()
+        self._update_shuttle_tooltip()
         self.rate_changed.emit(rate)
 
     def _on_text_edited(self, _text: str) -> None:
@@ -2182,9 +2376,14 @@ class Transport(QWidget):
     def _on_editing_done(self) -> None:
         self._time_editing = False
 
+    def _current_pin_time(self) -> float:
+        return (
+            self._last_t if self._last_t is not None else self._t_from_slider(self.slider.value())
+        )
+
     def _on_ab_in(self) -> None:
         """Set A/B in-point at the exact playhead time (or slider position if unset)."""
-        t = self._last_t if self._last_t is not None else self._t_from_slider(self.slider.value())
+        t = self._current_pin_time()
         t_in, t_out = t, self._ab_out_t
         if t_out is not None and t_in > t_out:
             t_in, t_out = t_out, t_in
@@ -2192,12 +2391,20 @@ class Transport(QWidget):
         self.set_ab_points(t_in, t_out, emit=True)
 
     def _on_ab_in_clicked(self, _checked: bool = False) -> None:
-        """Button click — set A/B in-point (button state managed here)."""
+        """Set or clear the In pin; moving In past an existing Out starts a fresh In."""
+        t = self._current_pin_time()
+        alt = bool(QApplication.keyboardModifiers() & Qt.KeyboardModifier.AltModifier)
+        if self._ab_in_t is not None and (alt or abs(t - self._ab_in_t) <= 1e-6):
+            self.set_ab_points(None, self._ab_out_t, emit=True)
+            return
+        if self._ab_in_t is not None and self._ab_out_t is not None and t > self._ab_out_t:
+            self.set_ab_points(t, None, emit=True)
+            return
         self._on_ab_in()
 
     def _on_ab_out(self) -> None:
         """Set A/B out-point at the exact playhead time (or slider position if unset)."""
-        t = self._last_t if self._last_t is not None else self._t_from_slider(self.slider.value())
+        t = self._current_pin_time()
         t_in, t_out = self._ab_in_t, t
         if t_in is not None and t_in > t_out:
             t_in, t_out = t_out, t_in
@@ -2205,7 +2412,15 @@ class Transport(QWidget):
         self.set_ab_points(t_in, t_out, emit=True)
 
     def _on_ab_out_clicked(self, _checked: bool = False) -> None:
-        """Button click — set A/B out-point (button state managed here)."""
+        """Set or clear the Out pin; moving Out before an existing In sets Out alone."""
+        t = self._current_pin_time()
+        alt = bool(QApplication.keyboardModifiers() & Qt.KeyboardModifier.AltModifier)
+        if self._ab_out_t is not None and (alt or abs(t - self._ab_out_t) <= 1e-6):
+            self.set_ab_points(self._ab_in_t, None, emit=True)
+            return
+        if self._ab_in_t is not None and self._ab_out_t is not None and t < self._ab_in_t:
+            self.set_ab_points(None, t, emit=True)
+            return
         self._on_ab_out()
 
     def _on_ab_clear(self) -> None:
@@ -2220,30 +2435,24 @@ class Transport(QWidget):
 
     def _on_jump(self) -> None:
         text = self._time_edit.text().strip()
+        self._time_editing = False
         if not text:
+            if self._last_t is not None:
+                self._time_edit.setText(format_time(self._last_t, self._time_mode, self._t_epoch))
             return
-        t = self._parse_time_input(text)
+        t = parse_time_input(text, self._time_mode, self._t_epoch)
         if t is not None:
             clamped = max(self._bounds[0], min(self._bounds[1], t))
             self.seek_requested.emit(clamped, True)
-            self._time_editing = False
             self.setFocus(Qt.FocusReason.OtherFocusReason)
+        elif self._last_t is not None:
+            self._time_edit.setText(format_time(self._last_t, self._time_mode, self._t_epoch))
 
     @staticmethod
-    def _parse_time_input(text: str) -> float | None:
-        """Parse HH:MM:SS.fff, MM:SS, or bare seconds."""
-        try:
-            return float(text)
-        except ValueError:
-            pass
-        parts = text.split(":")
-        try:
-            if len(parts) == 3:
-                h, m, s = parts
-                return int(h) * 3600 + int(m) * 60 + float(s)
-            if len(parts) == 2:
-                m, s = parts
-                return int(m) * 60 + float(s)
-        except (ValueError, IndexError):
-            pass
-        return None
+    def _parse_time_input(
+        text: str,
+        mode: TimeDisplayMode = TimeDisplayMode.RELATIVE,
+        t_epoch: float = 0.0,
+    ) -> float | None:
+        """Parse HH:MM:SS.fff [UTC], MM:SS, or bare seconds."""
+        return parse_time_input(text, mode, t_epoch)

@@ -20,6 +20,8 @@ MARKER_COLUMNS: tuple[str, ...] = (
     "video_path",
     "frame_index",
     "media_timestamp",
+    "t_end",
+    "duration_s",
 )
 
 

@@ -124,13 +124,15 @@ def test_one_row_per_marker_and_camera() -> None:
 
     assert len(rows) == 3, "two cameras on the first marker, none on the second"
     assert rows[0][:3] == ["stance", "", 1.0]
-    assert rows[2][3:] == ["", "", ""], "a marker with no footage still gets a row"
+    assert rows[2][3:] == ["", "", "", "", ""], "a marker with no footage still gets a row"
 
 
 def test_the_layout_is_defined_once(tmp_path: Path, qtbot) -> None:
     """Three copies of these columns existed; the header comes from one now."""
     target = tmp_path / "ann.csv"
-    worker = ChangesExportWorker([AnnotationJob(target=target, rows=[["a", "", 1.0, "", "", ""]])])
+    worker = ChangesExportWorker(
+        [AnnotationJob(target=target, rows=[["a", "", 1.0, "", "", "", "", ""]])]
+    )
 
     _run(worker, qtbot)
 
@@ -141,7 +143,7 @@ def test_annotations_cannot_replace_a_loaded_source(tmp_path: Path) -> None:
     source = tmp_path / "tracking.csv"
     source.write_text("original", encoding="utf-8")
     with pytest.raises(ExportError, match="loaded source"):
-        write_marker_rows(source, [["a", "", 1.0, "", "", ""]], sources=(source,))
+        write_marker_rows(source, [["a", "", 1.0, "", "", "", "", ""]], sources=(source,))
     assert source.read_text(encoding="utf-8") == "original"
 
 
@@ -181,7 +183,7 @@ def test_every_artifact_is_reported_in_one_answer(tmp_path: Path, qtbot) -> None
     """They are chosen together, so the user gets one result, not three."""
     source = _pose_file(tmp_path)
     jobs = [
-        AnnotationJob(target=tmp_path / "ann.csv", rows=[["a", "", 1.0, "", "", ""]]),
+        AnnotationJob(target=tmp_path / "ann.csv", rows=[["a", "", 1.0, "", "", "", "", ""]]),
         CorrectedPoseJob(
             source=source,
             target=tmp_path / "eks_corrected.csv",

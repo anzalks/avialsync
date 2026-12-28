@@ -44,7 +44,7 @@ from collections.abc import Callable
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QPalette
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSizePolicy, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenu, QPushButton, QSizePolicy, QWidget
 
 from avialsync.ui.design_tokens import spacing
 from avialsync.ui.i18n import tr
@@ -74,6 +74,7 @@ class _Pending:
     action_label: str
     on_action: Callable[[], None] | None
     on_dismiss: Callable[[], None] | None = None
+    extra_actions: tuple[tuple[str, Callable[[], None]], ...] = ()
 
     @property
     def is_transient(self) -> bool:
@@ -114,11 +115,16 @@ class NotificationStrip(QWidget):
         self._pending_label = QLabel("")
         self._pending_label.setVisible(False)
 
-        #: The one named action a message may offer. Public so the thing that
+        #: The primary named action a message may offer. Public so the thing that
         #: posts the offer can drive it.
         self.action_button = QPushButton("")
         self.action_button.clicked.connect(self._run_action)
         self.action_button.setVisible(False)
+
+        #: Secondary recovery button when an error offers more than one recovery.
+        self.secondary_action_button = QPushButton("")
+        self.secondary_action_button.clicked.connect(self._run_secondary_action)
+        self.secondary_action_button.setVisible(False)
 
         self._details_button = QPushButton(tr("Show details"))
         self._details_button.setAccessibleName(tr("Show the full error text"))
@@ -132,6 +138,7 @@ class NotificationStrip(QWidget):
         layout.addWidget(self._label)
         layout.addWidget(self._pending_label)
         layout.addWidget(self.action_button)
+        layout.addWidget(self.secondary_action_button)
         layout.addWidget(self._details_button)
         layout.addWidget(self._dismiss)
 
@@ -171,14 +178,24 @@ class NotificationStrip(QWidget):
         """
         self._post(message, "warning", details, action_label, on_action, on_dismiss)
 
-    def show_error(self, message: str, details: str = "") -> None:
-        """Report a failure. Stays until dismissed.
-
-        Sticky on purpose: a failure that fades before it is read is worse than
-        one that interrupts, and this is the alternative to the modal it
-        replaces, not to silence.
-        """
-        self._post(message, "error", details)
+    def show_error(
+        self,
+        message: str,
+        details: str = "",
+        *,
+        action_label: str = "",
+        on_action: Callable[[], None] | None = None,
+        extra_actions: tuple[tuple[str, Callable[[], None]], ...] = (),
+    ) -> None:
+        """Report a failure with optional named recovery actions. Stays until dismissed."""
+        self._post(
+            message,
+            "error",
+            details,
+            action_label=action_label,
+            on_action=on_action,
+            extra_actions=extra_actions,
+        )
 
     def _post(
         self,
@@ -188,9 +205,18 @@ class NotificationStrip(QWidget):
         action_label: str = "",
         on_action: Callable[[], None] | None = None,
         on_dismiss: Callable[[], None] | None = None,
+        extra_actions: tuple[tuple[str, Callable[[], None]], ...] = (),
     ) -> None:
         """Queue a message, and show it now if the strip is free to."""
-        posted = _Pending(message, severity, details, action_label, on_action, on_dismiss)
+        posted = _Pending(
+            message,
+            severity,
+            details,
+            action_label,
+            on_action,
+            on_dismiss,
+            extra_actions,
+        )
         if self._already_says(posted):
             return
 
@@ -209,12 +235,7 @@ class NotificationStrip(QWidget):
         self._refresh_pending_count()
 
     def _forget_queued_successes(self) -> None:
-        """Keep only the newest success waiting behind a sticky message.
-
-        A failure on the strip must not turn every import that finished while
-        it sat there into a line the user dismisses one at a time. The failure
-        itself is untouched: rule 1 still forbids displacing it.
-        """
+        """Keep only the newest success waiting behind a sticky message."""
         self._queue = deque(pending for pending in self._queue if not pending.is_transient)
 
     def _already_says(self, posted: _Pending) -> bool:
@@ -232,6 +253,19 @@ class NotificationStrip(QWidget):
         self.action_button.setText(pending.action_label)
         self.action_button.setAccessibleName(pending.action_label)
         self.action_button.setVisible(bool(pending.action_label))
+        if len(pending.extra_actions) == 1:
+            sec_label = pending.extra_actions[0][0]
+            self.secondary_action_button.setText(sec_label)
+            self.secondary_action_button.setAccessibleName(sec_label)
+            self.secondary_action_button.setVisible(True)
+        elif len(pending.extra_actions) > 1:
+            more_label = tr("More actions…")
+            self.secondary_action_button.setText(more_label)
+            self.secondary_action_button.setAccessibleName(more_label)
+            self.secondary_action_button.setVisible(True)
+        else:
+            self.secondary_action_button.setText("")
+            self.secondary_action_button.setVisible(False)
 
         def _style(palette: QPalette) -> str:
             return f"color: {status_color(palette, pending.severity).name()};"
@@ -283,6 +317,8 @@ class NotificationStrip(QWidget):
         self._details_button.setVisible(False)
         self.action_button.setText("")
         self.action_button.setVisible(False)
+        self.secondary_action_button.setText("")
+        self.secondary_action_button.setVisible(False)
         self._pending_label.setVisible(False)
 
     def _emit_details(self) -> None:
@@ -299,6 +335,30 @@ class NotificationStrip(QWidget):
         self.clear(dismissed=False)
         if callback is not None:
             callback()
+
+    def _run_secondary_action(self) -> None:
+        """Invoke the secondary recovery action or show a menu when >1 extras exist."""
+        extras = self._current.extra_actions if self._current is not None else ()
+        if not extras:
+            return
+        if len(extras) == 1:
+            callback = extras[0][1]
+            self.clear(dismissed=False)
+            callback()
+            return
+        menu = QMenu(self)
+        for label, cb in extras:
+            act = menu.addAction(label)
+            act.triggered.connect(lambda _checked=False, fn=cb: self._invoke_extra(fn))
+        menu.popup(
+            self.secondary_action_button.mapToGlobal(
+                self.secondary_action_button.rect().bottomLeft()
+            )
+        )
+
+    def _invoke_extra(self, callback: Callable[[], None]) -> None:
+        self.clear(dismissed=False)
+        callback()
 
     # ── inspection ───────────────────────────────────────────────────
 

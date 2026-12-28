@@ -109,12 +109,16 @@ def run_startup_diagnostics(parent=None) -> dict:
         diag: dict = {
             "hwdec": {},
             "disk_speed_mbps": 0.0,
+            "probing": True,
         }
         _STARTUP_DIAGNOSTICS = diag
 
     def _probe():
-        diag["hwdec"] = probe_hwdec()
-        diag["disk_speed_mbps"] = probe_disk_speed()
+        try:
+            diag["hwdec"] = probe_hwdec()
+            diag["disk_speed_mbps"] = probe_disk_speed()
+        finally:
+            diag["probing"] = False
 
         notifications = getattr(parent, "notifications", None)
         if diag["disk_speed_mbps"] < 50.0 and notifications is not None:
@@ -172,14 +176,20 @@ def format_diagnostics(diag: dict) -> str:
         f"Decoder: PyAV {_pyav_version()}",
     ]
 
+    probing = bool(diag.get("probing"))
     hwdec = diag.get("hwdec", {})
-    if hwdec.get("available"):
+    if probing and not hwdec:
+        lines.append("HW decode: measuring…")
+    elif hwdec.get("available"):
         lines.append(f"HW decode: {', '.join(hwdec['decoders'])}")
     else:
         lines.append("HW decode: not available (not required)")
 
     speed = diag.get("disk_speed_mbps", 0)
-    lines.append(f"Disk speed: {speed:.0f} MB/s")
+    if probing and not speed:
+        lines.append("Disk speed: measuring…")
+    else:
+        lines.append(f"Disk speed: {speed:.0f} MB/s")
 
     # A plugin that fails to import looks exactly like one that was never
     # installed — its formats just do not appear. Naming the failure here is the

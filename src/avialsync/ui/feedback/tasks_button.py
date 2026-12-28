@@ -8,6 +8,8 @@ same jobs, as a popover that closes when the user clicks elsewhere.
 
 from __future__ import annotations
 
+from PySide6.QtCore import QPoint
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QWidget, QWidgetAction
 
 from avialsync.ui.feedback.jobs_panel import JobsPanel
@@ -38,4 +40,15 @@ class TasksButton(MenuGlyphButton):
 
     def show_popover(self) -> None:
         """Open the popover above the status bar without blocking (no ``exec``)."""
-        self.popover.popup(self.mapToGlobal(self.rect().topLeft()))
+        anchor = self.mapToGlobal(self.rect().topLeft())
+        hint = self.popover.sizeHint()
+        pop_h = max(hint.height(), self.panel.minimumHeight())
+        pop_w = max(hint.width(), self.panel.minimumWidth())
+        target = QPoint(anchor.x(), anchor.y() - pop_h)
+        screen = self.screen() or QGuiApplication.primaryScreen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            x = min(max(target.x(), avail.left()), max(avail.left(), avail.right() - pop_w))
+            y = min(max(target.y(), avail.top()), max(avail.top(), avail.bottom() - pop_h))
+            target = QPoint(x, y)
+        self.popover.popup(target)

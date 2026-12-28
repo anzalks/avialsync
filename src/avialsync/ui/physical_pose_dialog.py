@@ -22,12 +22,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from avialsync.core.commands import SetPhysicalPoseMappingCommand
 from avialsync.ui.accessibility import apply_accessibility
 from avialsync.ui.i18n import tr
 from avialsync.ui.physical_pose_export_ui import (
+    PHYSICAL_POSE_DERIVED_PREFIX,
     PhysicalPoseSelection,
     available_calibration_choices,
     available_pose_sources,
+    cleanup_physical_pose_channels,
     physical_pose_state,
     plot_physical_pose_channels,
     show_physical_form_live,
@@ -201,9 +204,11 @@ class PhysicalPoseDialog(QDialog):
     def _build_action_buttons(self, root: QVBoxLayout) -> None:
         live_row = QHBoxLayout()
         self.plot_btn = QPushButton(tr("Plot Physical Form && Kinematics"), self)
+        self.remove_plots_btn = QPushButton(tr("Remove Plotted Traces"), self)
         self.show_3d_btn = QPushButton(tr("Show Physical Animal Form in 3D && Video"), self)
         for btn, desc in (
             (self.plot_btn, tr("Build decimation-pyramid traces and load rows in PlotPane.")),
+            (self.remove_plots_btn, tr("Remove plotted physical form and kinematic traces.")),
             (self.show_3d_btn, tr("Render physical animal skeleton, body ellipse, and heading.")),
         ):
             btn.setAccessibleName(btn.text().replace("&&", "&"))
@@ -226,6 +231,7 @@ class PhysicalPoseDialog(QDialog):
         root.addLayout(footer)
 
         self.plot_btn.clicked.connect(self.trigger_plot)
+        self.remove_plots_btn.clicked.connect(self.remove_plotted_traces)
         self.show_3d_btn.clicked.connect(self.trigger_show_3d)
         self.save_cfg_btn.clicked.connect(self._on_apply_clicked)
         self.close_btn.clicked.connect(self.reject if self._modal_mode else self.close)
@@ -327,7 +333,7 @@ class PhysicalPoseDialog(QDialog):
             if self.parts_list.item(i).checkState() == Qt.CheckState.Checked
         )
         ck = self.calib_combo.currentData()
-        physical_pose_state(self._window).selections[sid] = PhysicalPoseSelection(
+        new_sel = PhysicalPoseSelection(
             calib_key=ck if isinstance(ck, tuple) else None,
             selected_parts=parts,
             form_spec=self.current_form_spec(),
@@ -336,8 +342,26 @@ class PhysicalPoseDialog(QDialog):
             include_zones=self.zones_check.isChecked(),
             explicitly_configured=True,
         )
-        self._window._refresh_action_availability()
+        st = physical_pose_state(self._window)
+        prev = st.selections.get(sid)
+        before_dict = prev.to_dict() if prev is not None else None
+        after_dict = new_sel.to_dict()
+        if after_dict != before_dict and not self._window._recording_suspended:
+            self._window.document.execute(
+                SetPhysicalPoseMappingCommand(source_id=sid, before=before_dict, after=after_dict),
+                self._window._mutations,
+            )
+        else:
+            st.selections[sid] = new_sel
+            self._window._refresh_action_availability()
         return sid
+
+    def remove_plotted_traces(self) -> None:
+        meta = self.current_source_meta()
+        sid = meta[0] if meta is not None else None
+        cleanup_physical_pose_channels(self._window, sid)
+        self.status_label.setText(tr("Removed plotted physical form & kinematic traces."))
+        self._sync_buttons(ready=bool(self.calib_combo.count()))
 
     def trigger_plot(self) -> bool:
         if not (sid := self.commit_selection()):
@@ -367,6 +391,14 @@ class PhysicalPoseDialog(QDialog):
     def _sync_buttons(self, *, ready: bool) -> None:
         for btn in (self.plot_btn, self.show_3d_btn, self.save_cfg_btn):
             btn.setEnabled(ready)
+        meta = self.current_source_meta()
+        sid = meta[0] if meta is not None else ""
+        pref = f"{PHYSICAL_POSE_DERIVED_PREFIX}{sid}" if sid else PHYSICAL_POSE_DERIVED_PREFIX
+        has_plotted = any(
+            row.reader.source_id == pref or (not sid and row.reader.source_id.startswith(pref))
+            for row in self._window.plot_pane.channels
+        )
+        self.remove_plots_btn.setEnabled(has_plotted)
         if not ready:
             self.status_label.setText(
                 tr("Apply an ROI Physical Calibration or save an Arena prop first.")

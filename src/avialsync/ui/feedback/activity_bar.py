@@ -45,14 +45,14 @@ _ETA_MIN_ELAPSED_S = 1.5
 def _format_duration(seconds: float) -> str:
     """Render a short, honest duration."""
     if seconds < 1:
-        return "under a second"
+        return tr("under a second")
     if seconds < 60:
-        return f"{int(round(seconds))} s"
+        return tr("{seconds} s").format(seconds=int(round(seconds)))
     minutes, secs = divmod(int(round(seconds)), 60)
     if minutes < 60:
-        return f"{minutes} min {secs:02d} s"
+        return tr("{minutes} min {secs:02d} s").format(minutes=minutes, secs=secs)
     hours, minutes = divmod(minutes, 60)
-    return f"{hours} h {minutes:02d} min"
+    return tr("{hours} h {minutes:02d} min").format(hours=hours, minutes=minutes)
 
 
 class ActivityBar(QWidget):

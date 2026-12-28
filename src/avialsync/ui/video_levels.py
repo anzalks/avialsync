@@ -127,7 +127,10 @@ def show_focused(window: MainWindow) -> None:
     """Point the inspector panel at the focused camera: its depth and its levels."""
     path = window._focused_video_path()
     pane = window._pane_for(path) if path is not None else None
-    window.levels_panel.set_source_format(getattr(pane, "source_format", None))
+    cam_name = Path(path).name if path else ""
+    window.levels_panel.set_source_format(
+        getattr(pane, "source_format", None), camera_name=cam_name
+    )
     window.levels_panel.set_levels(current(window, path) if path is not None else DisplayLevels())
 
 

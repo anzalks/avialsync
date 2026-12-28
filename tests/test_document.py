@@ -16,6 +16,7 @@ from avialsync.core.commands import (
     AcceptSyncCommand,
     AddMarkerCommand,
     AddSourceCommand,
+    BatchCommand,
     MoveMarkerCommand,
     RelabelMarkerCommand,
     RemoveMarkerCommand,
@@ -24,11 +25,14 @@ from avialsync.core.commands import (
     ResetSessionCommand,
     SetCameraROIsCommand,
     SetChannelVisibleCommand,
+    SetEthogramSlotsCommand,
     SetIdentityGroupCommand,
     SetIdentitySwapCommand,
     SetImagingViewCommand,
     SetOriginalTrackerVisibleCommand,
     SetOverlayVisibleCommand,
+    SetPhysicalPoseMappingCommand,
+    SetPlotViewStateCommand,
     SetPropTrackingSelectionCommand,
     SetReprojectionMarkersCommand,
     SetROICalibrationCommand,
@@ -80,6 +84,10 @@ class FakeTarget:
         self.stimulus_blinkers: tuple[tuple[str, str], ...] = ()
         self.camera_rois: dict[str, tuple[Any, ...]] = {}
         self.roi_calibrations: dict[str, Any] = {}
+        self.physical_pose_mappings: dict[str, dict[str, Any]] = {}
+        self.plot_view_mode: str = "stacked"
+        self.plot_view_pins: tuple[tuple[str, str], ...] = ()
+        self.ethogram_slots: tuple[dict[str, Any], ...] = ()
         self.cleared = 0
         self.captures = 0
 
@@ -227,6 +235,19 @@ class FakeTarget:
         else:
             self.roi_calibrations[camera_id] = calibration
 
+    def set_physical_pose_mapping(self, source_id: str, mapping: dict[str, Any] | None) -> None:
+        if mapping is None:
+            self.physical_pose_mappings.pop(source_id, None)
+        else:
+            self.physical_pose_mappings[source_id] = dict(mapping)
+
+    def set_plot_view_state(self, mode: str, pins: tuple[tuple[str, str], ...]) -> None:
+        self.plot_view_mode = str(mode)
+        self.plot_view_pins = tuple(pins)
+
+    def set_ethogram_slots(self, slots: tuple[dict[str, Any], ...]) -> None:
+        self.ethogram_slots = tuple(dict(slot) for slot in slots)
+
     def apply_sync(
         self, source_id: str, offset: float, drift_ms_per_hour: float, evidence: Any
     ) -> None:
@@ -247,6 +268,10 @@ class FakeTarget:
             "stimulus_blinkers": self.stimulus_blinkers,
             "camera_rois": dict(self.camera_rois),
             "roi_calibrations": dict(self.roi_calibrations),
+            "physical_pose_mappings": {k: dict(v) for k, v in self.physical_pose_mappings.items()},
+            "plot_view_mode": self.plot_view_mode,
+            "plot_view_pins": self.plot_view_pins,
+            "ethogram_slots": tuple(dict(s) for s in self.ethogram_slots),
         }
 
     def restore_workspace(self, snapshot: Any) -> None:
@@ -261,6 +286,12 @@ class FakeTarget:
         self.stimulus_blinkers = tuple(snapshot.get("stimulus_blinkers", ()))
         self.camera_rois = dict(snapshot.get("camera_rois", {}))
         self.roi_calibrations = dict(snapshot.get("roi_calibrations", {}))
+        self.physical_pose_mappings = {
+            k: dict(v) for k, v in snapshot.get("physical_pose_mappings", {}).items()
+        }
+        self.plot_view_mode = str(snapshot.get("plot_view_mode", "stacked"))
+        self.plot_view_pins = tuple(snapshot.get("plot_view_pins", ()))
+        self.ethogram_slots = tuple(dict(s) for s in snapshot.get("ethogram_slots", ()))
 
     def clear_workspace(self) -> None:
         self.cleared += 1
@@ -275,6 +306,10 @@ class FakeTarget:
         self.stimulus_blinkers = ()
         self.camera_rois.clear()
         self.roi_calibrations.clear()
+        self.physical_pose_mappings.clear()
+        self.plot_view_mode = "stacked"
+        self.plot_view_pins = ()
+        self.ethogram_slots = ()
 
 
 @pytest.fixture()
@@ -288,6 +323,34 @@ def _marker(t: float = 1.0, label: str = "spike", index: int = 0) -> MarkerRecor
 
 def _source(source_id: str = "cam1") -> SourceRecord:
     return SourceRecord(source_id=source_id, path=f"/data/{source_id}.mp4", kind="video")
+
+
+def _ux_commands() -> list[Any]:
+    """Instances of Wave 1 UX and batch commands for the round-trip sweep."""
+    return [
+        SetPhysicalPoseMappingCommand(
+            "pose.csv",
+            before=None,
+            after={"authority": "roi", "units": "mm"},
+        ),
+        SetPlotViewStateCommand(
+            before_mode="stacked",
+            after_mode="overlay",
+            before_pins=(),
+            after_pins=(("daq.csv", "ch0"),),
+        ),
+        SetEthogramSlotsCommand(
+            before=(),
+            after=({"key": 1, "label": "Freeze", "kind": "range"},),
+        ),
+        BatchCommand(
+            commands=(
+                AddMarkerCommand(_marker(t=7.5, label="batched")),
+                SetSourceMappingCommand("cam1", before=(0.0, 0.0), after=(1.5, 0.0)),
+            ),
+            label="Batch marker and offset",
+        ),
+    ]
 
 
 def _all_commands() -> list[Any]:
@@ -318,6 +381,7 @@ def _all_commands() -> list[Any]:
             before=None,
             after={"mode": "scale_2pt", "units": "mm"},
         ),
+        *_ux_commands(),
         SetSourceVisibleCommand("cam1", visible=False),
         SetChannelVisibleCommand("ephys", "ch3", visible=False),
         SetOverlayVisibleCommand("tracking.legend", visible=False),

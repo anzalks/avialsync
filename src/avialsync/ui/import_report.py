@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
+from PySide6.QtCore import QTimer
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
     QHBoxLayout,
     QPushButton,
-    QScrollArea,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -36,8 +38,9 @@ class ImportReportDialog(QDialog):
         # The source's own properties first (resolution, depth, codec, rates),
         # then what the import found: one dialog answers "what is this file".
         self._properties = properties
-        name = inspection.path.split("/")[-1] if inspection is not None else ""
-        self.setWindowTitle(title or f"Import Report — {name}")
+        name = Path(inspection.path.replace("\\", "/")).name if inspection is not None else ""
+        window_title = title or tr("Import Report — {name}").format(name=name)
+        self.setWindowTitle(window_title)
         self.resize(520, 380)
 
         layout = QVBoxLayout(self)
@@ -45,27 +48,33 @@ class ImportReportDialog(QDialog):
 
         self._text = QTextEdit()
         self._text.setReadOnly(True)
+        self._text.setAccessibleName(window_title)
         mono_font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont).family()
         set_font_family(self._text, mono_font)
         self._text.setPlainText(self.as_plain_text())
-
-        scroll = QScrollArea()
-        scroll.setWidget(self._text)
-        scroll.setWidgetResizable(True)
-        layout.addWidget(scroll)
+        layout.addWidget(self._text)
 
         btn_row = QHBoxLayout()
-        copy_btn = QPushButton(tr("Copy as text"))
-        copy_btn.clicked.connect(self._copy)
+        self._copy_btn = QPushButton(tr("Copy as text"))
+        self._copy_btn.setAccessibleName(tr("Copy import report to the clipboard"))
+        self._copy_btn.clicked.connect(self._copy)
         close_btn = QPushButton(tr("Close"))
+        close_btn.setAccessibleName(tr("Close import report"))
         close_btn.clicked.connect(self.accept)
-        btn_row.addWidget(copy_btn)
+        btn_row.addWidget(self._copy_btn)
         btn_row.addStretch()
         btn_row.addWidget(close_btn)
         layout.addLayout(btn_row)
 
     def _copy(self) -> None:
-        QApplication.clipboard().setText(self.as_plain_text())
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(self.as_plain_text())
+            self._copy_btn.setText(tr("Copied!"))
+            QTimer.singleShot(1500, self, self._restore_copy_label)
+
+    def _restore_copy_label(self) -> None:
+        self._copy_btn.setText(tr("Copy as text"))
 
     def as_plain_text(self) -> str:
         report = self._report_text() if self._inspection is not None else ""

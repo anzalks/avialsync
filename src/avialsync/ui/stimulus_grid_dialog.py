@@ -183,6 +183,18 @@ class StimulusGridDialog(QDialog):
         )
         layout.addWidget(self.event_table, 1)
 
+        event_batch_row = QHBoxLayout()
+        self.select_all_events_button = QPushButton(tr("Select All"), self)
+        self.select_all_events_button.setAccessibleName(tr("Select all events up to limit"))
+        self.select_all_events_button.clicked.connect(self.select_all_events)
+        self.clear_all_events_button = QPushButton(tr("Clear All"), self)
+        self.clear_all_events_button.setAccessibleName(tr("Clear all selected events"))
+        self.clear_all_events_button.clicked.connect(self.clear_selected_events)
+        event_batch_row.addWidget(self.select_all_events_button)
+        event_batch_row.addWidget(self.clear_all_events_button)
+        event_batch_row.addStretch(1)
+        layout.addLayout(event_batch_row)
+
         self.event_details = QLabel(tr("Scan the channel to see the first event and its window."))
         self.event_details.setWordWrap(True)
         self.event_details.setAccessibleName(tr("First selected event details"))
@@ -504,9 +516,44 @@ class StimulusGridDialog(QDialog):
         finally:
             self.event_table.setUpdatesEnabled(True)
             self._updating_events = False
+        self.scan_status.setText("")
         self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
         self.event_details.setText(tr("Scan the channel to see the first event and its window."))
         self._refresh_timeline()
+
+    @Slot()
+    def select_all_events(self) -> None:
+        """Tick displayed events up to the current export mode's event limit."""
+        limit = self._max_selectable_events()
+        count = min(self.event_table.rowCount(), limit)
+        self._selected_indices = set(range(count))
+        self._updating_events = True
+        try:
+            for row in range(self.event_table.rowCount()):
+                item = self.event_table.item(row, 0)
+                if item is not None:
+                    item.setCheckState(
+                        Qt.CheckState.Checked
+                        if row in self._selected_indices
+                        else Qt.CheckState.Unchecked
+                    )
+        finally:
+            self._updating_events = False
+        self._event_selection_changed()
+
+    @Slot()
+    def clear_selected_events(self) -> None:
+        """Untick every displayed event row."""
+        self._selected_indices.clear()
+        self._updating_events = True
+        try:
+            for row in range(self.event_table.rowCount()):
+                item = self.event_table.item(row, 0)
+                if item is not None:
+                    item.setCheckState(Qt.CheckState.Unchecked)
+        finally:
+            self._updating_events = False
+        self._event_selection_changed()
 
     @Slot(int)
     def _channel_changed(self, index: int) -> None:
@@ -532,6 +579,8 @@ class StimulusGridDialog(QDialog):
         self.output_detail_combo.setEnabled(grid_mode or frames_mode)
         self.before_spin.setEnabled(not frames_mode)
         self.after_spin.setEnabled(not frames_mode)
+        if self.rows_panel is not None:
+            self.rows_panel.set_bands_enabled(grid_mode)
         limit = self._max_selectable_events()
         self.event_table.setAccessibleDescription(
             tr("Select up to {count} events to export").format(count=limit)

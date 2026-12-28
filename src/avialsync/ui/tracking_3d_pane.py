@@ -15,6 +15,7 @@ from PySide6.QtGui import (
     QAccessible,
     QAction,
     QColor,
+    QContextMenuEvent,
     QMouseEvent,
     QPainter,
     QPaintEvent,
@@ -25,6 +26,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QGridLayout,
+    QMenu,
     QScrollArea,
     QSizePolicy,
     QVBoxLayout,
@@ -372,6 +374,7 @@ class Tracking3DCanvas(QWidget):
         self._names: tuple[str, ...] = ()
         self._positions = np.empty((0, 3), dtype=np.float64)
         self._valid = np.empty(0, dtype=bool)
+        self._hidden_bodyparts: frozenset[str] = frozenset()
         self._time = 0.0
         #: Hand-placed 3D markers: where to ask, and what it said at ``_time``.
         self._custom_source: CustomPointSource | None = None
@@ -427,6 +430,7 @@ class Tracking3DCanvas(QWidget):
         #: the zoom, which is how the video panes behave.
         self._pan = QPointF()
         self._pan_origin: QPoint | None = None
+        self._pan_button: Qt.MouseButton | None = None
 
         # The same zoom strip as the video and imaging panes, with this view's
         # own zoom: buttons zoom about the scene centre, like the wheel here.
@@ -768,6 +772,10 @@ class Tracking3DCanvas(QWidget):
                 self._positions[position_index] = values
                 position_index += 1
         self._valid = np.all(np.isfinite(self._positions), axis=1)
+        if self._hidden_bodyparts and self._names:
+            for idx, pt_name in enumerate(self._names):
+                if pt_name in self._hidden_bodyparts:
+                    self._valid[idx] = False
         self._custom_points = []
         if self._custom_source is not None:
             self._custom_points = [
@@ -1314,16 +1322,76 @@ class Tracking3DCanvas(QWidget):
             f"{self._zoom:.2f}×{centre}"
         )
 
-    def mousePressEvent(self, event: QMouseEvent) -> None:
-        """Begin orbiting on a primary-button drag, or panning on the wheel click."""
+    def set_hidden_bodyparts(self, hidden: set[str] | frozenset[str]) -> None:
+        """Hide filtered body parts in the 3D pose view."""
+        frozen = frozenset(hidden)
+        if frozen == self._hidden_bodyparts:
+            return
+        self._hidden_bodyparts = frozen
+        self.set_cursor(self._time)
+
+    def set_orthographic_preset(self, preset: str) -> None:
+        """Snap camera orbit to ``'top'``, ``'side'``, or ``'front'`` orthographic view."""
+        key = preset.strip().lower()
+        if key == "top":
+            self._azimuth = 0.0
+            self._elevation = 1.48
+        elif key == "side":
+            self._azimuth = math.radians(90.0)
+            self._elevation = 0.0
+        elif key == "front":
+            self._azimuth = 0.0
+            self._elevation = 0.0
+        else:
+            return
+        self._pan = QPointF()
+        self.update()
+
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:
+        """Offer standard orthographic views and Fit View on right-click."""
+        menu = QMenu(self)
+        act_top = menu.addAction(tr("Top View"))
+        act_side = menu.addAction(tr("Side View"))
+        act_front = menu.addAction(tr("Front View"))
+        menu.addSeparator()
+        act_fit = menu.addAction(tr("Fit View"))
+        act_fit.setEnabled(self.scene_available)
+        chosen = menu.exec(event.globalPos())
+        if chosen == act_top:
+            self.set_orthographic_preset("top")
+        elif chosen == act_side:
+            self.set_orthographic_preset("side")
+        elif chosen == act_front:
+            self.set_orthographic_preset("front")
+        elif chosen == act_fit:
+            self.reset_view()
+
+    def _starts_pan(self, event: QMouseEvent) -> bool:
+        if event.button() == Qt.MouseButton.MiddleButton:
+            return True
         if event.button() == Qt.MouseButton.LeftButton:
-            self._drag_origin = event.position().toPoint()
+            mods = event.modifiers()
+            return bool(
+                mods
+                & (
+                    Qt.KeyboardModifier.ControlModifier
+                    | Qt.KeyboardModifier.MetaModifier
+                    | Qt.KeyboardModifier.ShiftModifier
+                )
+            )
+        return False
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        """Begin orbiting on primary-button drag, or panning on middle / Ctrl / Shift drag."""
+        if self._starts_pan(event):
+            self._pan_origin = event.position().toPoint()
+            self._pan_button = event.button()
+            self._drag_origin = None
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
             event.accept()
             return
-        if event.button() == Qt.MouseButton.MiddleButton:
-            # The same gesture the video panes use, so one habit works on every
-            # view in the window rather than one per pane.
-            self._pan_origin = event.position().toPoint()
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag_origin = event.position().toPoint()
             event.accept()
             return
         super().mousePressEvent(event)
@@ -1339,8 +1407,12 @@ class Tracking3DCanvas(QWidget):
         self.update()
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
-        """Orbit on a held left button, or pan on a held middle one."""
-        if self._pan_origin is not None and event.buttons() & Qt.MouseButton.MiddleButton:
+        """Orbit on a held left button, or pan while the active pan button is held."""
+        if (
+            self._pan_origin is not None
+            and self._pan_button is not None
+            and bool(event.buttons() & self._pan_button)
+        ):
             position = event.position().toPoint()
             self.pan_by(QPointF(position - self._pan_origin))
             self._pan_origin = position
@@ -1361,12 +1433,14 @@ class Tracking3DCanvas(QWidget):
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         """Finish an orbit or a pan gesture."""
-        if event.button() == Qt.MouseButton.LeftButton:
-            self._drag_origin = None
+        if self._pan_origin is not None and event.button() == self._pan_button:
+            self._pan_origin = None
+            self._pan_button = None
+            self.unsetCursor()
             event.accept()
             return
-        if event.button() == Qt.MouseButton.MiddleButton and self._pan_origin is not None:
-            self._pan_origin = None
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag_origin = None
             event.accept()
             return
         super().mouseReleaseEvent(event)
@@ -1499,11 +1573,17 @@ class Tracking3DPane(QWidget):
         self.display_button = header.display_button
         self.display_popup = header.display_popup
         self.point_labels_checkbox = header.point_labels_checkbox
+        self.top_view_button = header.top_view_button
+        self.side_view_button = header.side_view_button
+        self.front_view_button = header.front_view_button
         self.fit_button = header.fit_button
         self.reprojection_button = header.reprojection_button
         self.up_axis_combo.activated.connect(self._on_up_axis_selected)
         self.bone_combo.activated.connect(self._on_bone_mode_selected)
         self.bone_thickness.valueChanged.connect(self._on_bone_thickness_changed)
+        self.top_view_button.clicked.connect(lambda: self.set_orthographic_preset("top"))
+        self.side_view_button.clicked.connect(lambda: self.set_orthographic_preset("side"))
+        self.front_view_button.clicked.connect(lambda: self.set_orthographic_preset("front"))
         self.fit_button.clicked.connect(self._fit_view)
 
         # On a narrow display the view controls cannot dictate the width of
@@ -1708,3 +1788,11 @@ class Tracking3DPane(QWidget):
 
     def _fit_view(self) -> None:
         self.canvas.reset_view()
+
+    def set_orthographic_preset(self, preset: str) -> None:
+        """Snap the 3D view to ``'top'``, ``'side'``, or ``'front'``."""
+        self.canvas.set_orthographic_preset(preset)
+
+    def set_hidden_bodyparts(self, hidden: set[str] | frozenset[str]) -> None:
+        """Filter out named body parts in the 3D canvas."""
+        self.canvas.set_hidden_bodyparts(hidden)

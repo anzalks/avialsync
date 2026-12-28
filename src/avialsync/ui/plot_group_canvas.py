@@ -131,6 +131,8 @@ def populate_heatmap_item(
     labels: tuple[str, ...] | list[str],
     window_duration: float,
     heatmap_lut: np.ndarray,
+    *,
+    percentile_clip: bool = True,
 ) -> pg.ImageItem:
     """Render *channels* as a row-normalized 2D Viridis carpet on *plot_item*."""
     n_rows = len(channels)
@@ -155,7 +157,10 @@ def populate_heatmap_item(
 
     if np.any(valid_row_mask):
         active = sampled_rows[valid_row_mask]
-        lo, hi = np.nanpercentile(active, (2.0, 98.0), axis=1)
+        if percentile_clip:
+            lo, hi = np.nanpercentile(active, (2.0, 98.0), axis=1)
+        else:
+            lo, hi = np.nanmin(active, axis=1), np.nanmax(active, axis=1)
         denom = np.where(hi > lo + 1e-12, hi - lo, 1.0)
         normed = np.clip((active - lo[:, None]) / denom[:, None], 0.0, 1.0)
         dest_cols = (n_rows - 1) - np.flatnonzero(valid_row_mask)
@@ -197,6 +202,7 @@ def render_group_band(
     *,
     reveal: bool,
     phase: float,
+    percentile_clip: bool = True,
 ) -> tuple[list[SweepCurveItem], pg.ImageItem | None, pg.LegendItem | None]:
     """Populate *plot_item* for one *band* as overlaid traces or a dense raster."""
     curves: list[SweepCurveItem] = []
@@ -211,7 +217,12 @@ def render_group_band(
         gutter = f"{html.escape(band.title)}<br/>({html.escape(meta)})"
         plot_item.getAxis("left").setLabel(gutter)
         img = populate_heatmap_item(
-            plot_item, band.channels, band.leaves, window_duration, heatmap_lut
+            plot_item,
+            band.channels,
+            band.leaves,
+            window_duration,
+            heatmap_lut,
+            percentile_clip=percentile_clip,
         )
         return curves, img, None
 

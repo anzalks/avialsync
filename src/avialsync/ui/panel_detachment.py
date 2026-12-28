@@ -355,10 +355,17 @@ class PanelDetachment:
             if dock.isFloating():
                 dock.setFloating(False)
             dock.show()
+        roi_tool = getattr(win, "roi_tool", None)
+        analyzer_host = getattr(win, "analyzer_host", None)
         for dialog in (
             getattr(win._help_controller, "_preferences_dialog", None),
             getattr(win, "_sync_wizard", None),
             getattr(win, "_identity_window", None),
+            getattr(roi_tool, "dialog", None),
+            getattr(roi_tool, "calib_dialog", None),
+            getattr(roi_tool, "physical_pose_dialog", None),
+            getattr(analyzer_host, "dialog", None),
+            getattr(analyzer_host, "proposal_dialog", None),
         ):
             if dialog is not None and isValid(dialog) and dialog.isVisible():
                 bring_onto_screen(win, dialog)

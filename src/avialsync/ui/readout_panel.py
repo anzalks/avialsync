@@ -486,7 +486,22 @@ class ReadoutPanel(QWidget):
                 continue
             lines.append(format_channel_summary(label, unit, sample))
         lines.extend(row.summary_line() for row in self._cam_rows)
-        if not self._rows and not self._cam_rows:
+        if self._stats_rows:
+            lines.append("")
+            lines.append(tr("Region Stats:"))
+            for ch, s_row in self._stats_rows.items():
+                lines.append(f"  {ch}: {s_row._stats_lbl.text()}")
+        has_delta = bool(self._delta_rows) or not self._delta_t_lbl.isHidden()
+        if has_delta:
+            lines.append("")
+            lines.append(f"{tr('Δ Measurement')}: {self._delta_t_lbl.text()}")
+            for key, d_row in self._delta_rows.items():
+                d_lbl = self._labels.get(key, key.channel_id)
+                lines.append(f"  Δ {d_lbl}: {d_row._val_text}")
+            for extra in self._delta_extra_widgets:
+                if isinstance(extra, QLabel) and extra.text():
+                    lines.append(extra.text())
+        if not (self._rows or self._cam_rows or self._stats_rows or has_delta):
             lines.append(tr("No channel values or camera frames are available."))
         return "\n".join(lines)
 
@@ -506,10 +521,16 @@ class ReadoutPanel(QWidget):
         self.empty_note.set_action(action)
 
     def _refresh_empty(self) -> None:
-        has_values = bool(self._rows or self._cam_rows or self._delta_rows or self._stats_rows)
+        has_values = bool(
+            self._rows
+            or self._cam_rows
+            or self._delta_rows
+            or self._stats_rows
+            or not self._delta_t_lbl.isHidden()
+        )
         self.empty_note.setVisible(not has_values)
         self._scroll.setVisible(has_values)
-        self._toolbar.setVisible(bool(self._rows or self._cam_rows))
+        self._toolbar.setVisible(has_values)
 
     def set_camera_states(self, states: list[tuple[str, float, float]]) -> None:
         """Update per-camera frame display.  states = [(label, time_pos, fps), ...]"""

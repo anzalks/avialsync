@@ -95,6 +95,8 @@ class SyncWizard(QDialog):
     _fit_details: StepPanel
     _review_controls: QWidget
     _check_button: QPushButton
+    _live_preview_toggle: QPushButton | None
+    _live_preview_snapshot: object | None
     _session_generation: int | None
     _event_fields: QWidget
     _status: QLabel
@@ -121,6 +123,8 @@ class SyncWizard(QDialog):
         self._references = list(references)
         self._targets = list(targets)
         self._proposal: SyncProposal | None = None
+        self._live_preview_toggle = None
+        self._live_preview_snapshot = None
         self._thread: QThread | None = None
         self._worker: SyncWorker | None = None
         self._local_jobs: JobManager | None = None
@@ -368,7 +372,7 @@ class SyncWizard(QDialog):
         ):
             return
         if not isinstance(proposal, SyncProposal):
-            self._on_error("Synchronization worker returned an invalid proposal.")
+            self._on_error(tr("Synchronization worker returned an invalid proposal."))
             return
         if self._context and self._context != sync_review.context_signature(self):
             self.invalidate_sources()
@@ -405,7 +409,9 @@ class SyncWizard(QDialog):
             # user has to guess at. The next move is to change the
             # evidence, and this says which part of it -- so the reason opens
             # where it is written, in Fit details.
-            summary = f"{summary}\n\nCannot accept: {refusal}"
+            summary = tr("{summary}\n\nCannot accept: {refusal}").format(
+                summary=summary, refusal=refusal
+            )
             self._fit_details.more_toggle.setChecked(True)
         self._summary.setText(summary)
         self._buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(proposal.applicable)
@@ -440,6 +446,9 @@ class SyncWizard(QDialog):
         )
 
     def _discard_preview(self, reason: str) -> None:
+        from avialsync.ui import sync_live_preview
+
+        sync_live_preview.restore_live_preview(self)
         # Only a result that existed can be out of date. Every setting change,
         # including the dialog restoring its own selection, comes through
         # here, and a fresh dialog used to open saying "the previous result
@@ -473,6 +482,9 @@ class SyncWizard(QDialog):
 
     def accept(self) -> None:
         """Only accept a current proposal for sources that remain loaded."""
+        from avialsync.ui import sync_live_preview
+
+        sync_live_preview.restore_live_preview(self)
         if self._proposal is None or not self._proposal.applicable:
             return
         if not sync_review.sources_available(self) or (
@@ -502,6 +514,7 @@ class SyncWizard(QDialog):
     def invalidate_sources(self) -> None:
         """Reject a preview made before a source's timing or availability changed."""
         self._discard_preview(tr("Recording timing changed. Preview again before accepting."))
+        self._refresh_sources()
 
     def _refresh_sources(self) -> None:
         from avialsync.ui.sync_lifecycle import as_window
@@ -510,21 +523,55 @@ class SyncWizard(QDialog):
         if parent is None:
             return
         from avialsync.ui.sync_acceptance import collect_sync_evidence
+        from avialsync.ui.sync_landmarks import visual_evidence
 
-        references, targets = collect_sync_evidence(parent)
-        if self._mode_combo.currentData() != "events":
-            from avialsync.ui.sync_landmarks import visual_evidence
+        event_refs, targets = collect_sync_evidence(parent)
+        vis_refs = visual_evidence(parent) or list(event_refs)
+        self._event_references = list(event_refs)
+        self._visual_references = list(vis_refs)
+        references = event_refs if self._mode_combo.currentData() == "events" else vis_refs
 
-            references = visual_evidence(parent)
-        current_refs = {_evidence_identity(spec): spec for spec in references}
-        self._references = [
-            current_refs.get(_evidence_identity(spec), spec) for spec in self._references
-        ]
-        current_targets = {_evidence_identity(spec): spec for spec in targets}
-        self._targets = [
-            current_targets.get(_evidence_identity(spec), spec) for spec in self._targets
-        ]
+        prev_ref_id = (
+            _evidence_identity(self._references[self._reference_combo.currentIndex()])
+            if self._references
+            and 0 <= self._reference_combo.currentIndex() < len(self._references)
+            else None
+        )
+        prev_tgt_id = (
+            _evidence_identity(self._targets[self._target_combo.currentIndex()])
+            if self._targets and 0 <= self._target_combo.currentIndex() < len(self._targets)
+            else None
+        )
+        self._references = list(references)
+        self._targets = list(targets)
+        self._rebuild_combo_items(self._reference_combo, self._references, prev_ref_id)
+        self._rebuild_combo_items(self._target_combo, self._targets, prev_tgt_id)
         sync_choices.refresh_labels(self)
+        if hasattr(parent, "_source_coverage"):
+            self.set_coverage(parent._source_coverage())
+        sync_form.update_fields(self)
+
+    @staticmethod
+    def _rebuild_combo_items(
+        combo: QComboBox,
+        specs: list[EvidenceSpec],
+        previous_id: tuple[str, str, str, str, str] | None,
+    ) -> None:
+        blocked = combo.blockSignals(True)
+        try:
+            combo.clear()
+            for spec in specs:
+                combo.addItem(spec.display_name or spec.source_id)
+            if not specs:
+                combo.setCurrentIndex(-1)
+                return
+            match_idx = next(
+                (i for i, spec in enumerate(specs) if _evidence_identity(spec) == previous_id),
+                0,
+            )
+            combo.setCurrentIndex(match_idx)
+        finally:
+            combo.blockSignals(blocked)
 
     def _restriction_changed(self, _window: object) -> None:
         self._discard_preview(tr("Fit window changed. Preview again before accepting."))
@@ -619,11 +666,18 @@ class SyncWizard(QDialog):
                 pass
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        from avialsync.ui import sync_live_preview
+
+        sync_live_preview.restore_live_preview(self)
         self._disconnect_app_focus()
         super().closeEvent(event)
 
     def done(self, result: int) -> None:
         """Cancel a preview still running when the wizard closes: nothing reads it."""
+        if result != int(QDialog.DialogCode.Accepted):
+            from avialsync.ui import sync_live_preview
+
+            sync_live_preview.restore_live_preview(self)
         self._disconnect_app_focus()
         sync_preferences.save(self)
         self._closed = True

@@ -66,17 +66,31 @@ def _file_open(window: MainWindow, file_menu: QMenu, _reg: Register) -> None:
 
     _file_dandi(window, file_menu, _reg)
     _file_imaging(window, file_menu, _reg)
+
+    from avialsync.ui.session_extras import open_folder_prompt
+
+    open_folder = file_menu.addAction(tr("Open Folder…"))
+    open_folder.setShortcut(QKeySequence("Ctrl+Shift+O"))
+    open_folder.setToolTip(
+        tr("Scan and open a recording or session folder on the master timeline (Ctrl+Shift+O)")
+    )
+    open_folder.triggered.connect(lambda: open_folder_prompt(window))
+    _reg(open_folder, "File")
+    window.__dict__["_act_open_folder"] = open_folder
+
     file_menu.addSeparator()
     _file_session(window, file_menu, _reg)
 
 
 def _file_session(window: MainWindow, file_menu: QMenu, _reg: Register) -> None:
     """Save, open, or recover session snapshots."""
+    from avialsync.ui.session_extras import save_session_as
+
     window._act_save_session = file_menu.addAction(tr("Save Session…"))
     act = window._act_save_session
     act.setShortcut(QKeySequence(QKeySequence.StandardKey.Save))
     act.setToolTip(
-        tr("Save loaded sources, alignment, overlays, and annotations to a .avv session file")
+        tr("Save loaded sources, alignment, overlays, and annotations to the current .avv file")
     )
     act.triggered.connect(window._save_session)
     _reg(act, "File")
@@ -86,22 +100,43 @@ def _file_session(window: MainWindow, file_menu: QMenu, _reg: Register) -> None:
         tr("Open a recording first — an empty workspace has nothing to save."),
     )
 
-    act = file_menu.addAction(tr("Open Session…"))
-    act.setShortcut(QKeySequence(QKeySequence.StandardKey.Open))
-    act.setToolTip(tr("Open a saved AvialSync session (.avv) file"))
-    act.triggered.connect(window._open_session)
-    _reg(act, "File")
-    window.sidebar.install_open_session_action(act)
-
-    act = file_menu.addAction(tr("Recover Unsaved Work…"))
-    act.setToolTip(tr("Restore the automatic recovery snapshot from the previous session"))
-    act.triggered.connect(window._recover_unsaved_work)
-    _reg(act, "File")
+    save_as = file_menu.addAction(tr("Save Session As…"))
+    seen_save_as: list[QKeySequence] = []
+    for seq in (
+        QKeySequence(QKeySequence.StandardKey.SaveAs),
+        QKeySequence("Ctrl+Shift+S"),
+    ):
+        if not seq.isEmpty() and all(seq.toString() != s.toString() for s in seen_save_as):
+            seen_save_as.append(seq)
+    save_as.setShortcuts(seen_save_as)
+    save_as.setToolTip(tr("Save the current session to a new .avv file (Ctrl+Shift+S)"))
+    save_as.triggered.connect(lambda: save_session_as(window))
+    _reg(save_as, "File")
     window._require(
-        act,
+        save_as,
+        window._anything_loaded,
+        tr("Open a recording first — an empty workspace has nothing to save."),
+    )
+    window.__dict__["_act_save_session_as"] = save_as
+
+    open_sess = file_menu.addAction(tr("Open Session…"))
+    open_sess.setShortcut(QKeySequence(QKeySequence.StandardKey.Open))
+    open_sess.setToolTip(tr("Open a saved AvialSync session (.avv) file"))
+    open_sess.triggered.connect(window._open_session)
+    _reg(open_sess, "File")
+    window.sidebar.install_open_session_action(open_sess)
+    window.__dict__["_act_open_session"] = open_sess
+
+    recover_act = file_menu.addAction(tr("Recover Unsaved Work…"))
+    recover_act.setToolTip(tr("Restore the automatic recovery snapshot from the previous session"))
+    recover_act.triggered.connect(window._recover_unsaved_work)
+    _reg(recover_act, "File")
+    window._require(
+        recover_act,
         lambda: window.session_runtime.pending_recovery is not None,
         tr("No unsaved work from a previous run was found to recover."),
     )
+    window.__dict__["_act_recover_unsaved"] = recover_act
 
 
 def _file_imaging(window: MainWindow, file_menu: QMenu, reg: Register) -> None:
@@ -351,8 +386,20 @@ def _file_application(window: MainWindow, file_menu: QMenu, _reg: Register) -> N
     # when the window was built.
     from avialsync.ui.controllers.plugin_controller import fill_plugin_menu
 
+    def _refresh_plugins_menu(target_menu: QMenu) -> None:
+        fill_plugin_menu(window, target_menu)
+        window._all_actions[:] = [
+            item for item in window._all_actions if not item.property("av_plugin_dynamic")
+        ]
+        for plugin_act in target_menu.actions():
+            if plugin_act.isSeparator() or not plugin_act.text():
+                continue
+            plugin_act.setProperty("av_plugin_dynamic", True)
+            _reg(plugin_act, "File")
+
     plugins_menu = _attach_menu(window, file_menu, QMenu(tr("Plugins"), file_menu))
-    plugins_menu.aboutToShow.connect(lambda: fill_plugin_menu(window, plugins_menu))
+    _refresh_plugins_menu(plugins_menu)
+    plugins_menu.aboutToShow.connect(lambda: _refresh_plugins_menu(plugins_menu))
 
     file_menu.addSeparator()
 

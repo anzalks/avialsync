@@ -194,6 +194,21 @@ def _accessibility(wizard: SyncWizard) -> None:
             tr("Manual clock drift"),
             tr("Clock drift of the source relative to master time, in milliseconds per hour."),
         ),
+        (
+            wizard._preview_button,
+            tr("Preview alignment"),
+            tr("Calculate and inspect the proposed alignment without changing the session."),
+        ),
+        (
+            wizard._buttons.button(QDialogButtonBox.StandardButton.Ok),
+            tr("Apply alignment"),
+            tr("Accept the previewed alignment and record it on the session undo history."),
+        ),
+        (
+            wizard._buttons.button(QDialogButtonBox.StandardButton.Cancel),
+            tr("Cancel alignment"),
+            tr("Close the alignment dialog without changing recording timing."),
+        ),
     ):
         describe(widget, name, explanation)
     for control in wizard.findChildren(QWidget):

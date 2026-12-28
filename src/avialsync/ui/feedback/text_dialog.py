@@ -20,6 +20,7 @@ ad-hoc dialect has nowhere else to be added.
 
 from __future__ import annotations
 
+from PySide6.QtCore import QTimer
 from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtWidgets import (
     QApplication,
@@ -92,6 +93,11 @@ class TextDialog(QDialog):
         clipboard = QApplication.clipboard()
         if clipboard is not None:
             clipboard.setText(self._text)
+            self.copy_button.setText(tr("Copied!"))
+            QTimer.singleShot(1500, self, self._restore_copy_label)
+
+    def _restore_copy_label(self) -> None:
+        self.copy_button.setText(tr("Copy"))
 
 
 def show_text(

@@ -16,6 +16,7 @@ from avialsync.core.commands import ClearCameraOverlayOverridesCommand
 from avialsync.ui.controllers import custom_marker_controller
 from avialsync.ui.i18n import tr
 from avialsync.ui.overlay_registry import all_layers
+from avialsync.ui.point_edit_actions import add_pose_proofreading_actions
 
 if TYPE_CHECKING:
     from avialsync.ui.main_window import MainWindow
@@ -26,16 +27,18 @@ def show_pane_menu(window: MainWindow, path: str, pos: Any) -> None:
     menu = QMenu(window)
     menu.setToolTipsVisible(True)
 
-    # Delete a hand-placed 3D marker under the pointer. Only outside Fix
-    # Tracker, which owns the gesture on points, and only for markers the
-    # user placed: a model's prediction is not theirs to delete.
+    # Delete a hand-placed 3D marker under the pointer, whether or not Fix
+    # Tracker is active: only hand-placed markers are candidates.
     act_delete_marker = None
-    marker_hit = None
-    if not window.video_grid.point_edit_mode:
-        marker_hit = window.video_grid.custom_marker_at(path, pos)
+    custom_at = getattr(window.video_grid, "custom_marker_at", None)
+    marker_hit = custom_at(path, pos) if callable(custom_at) else None
     if marker_hit is not None:
-        act_delete_marker = menu.addAction(tr("Delete 3D marker {name}").format(name=marker_hit[0]))
+        act_delete_marker = menu.addAction(
+            tr("Delete 3D marker {name}").format(name=str(marker_hit[0]).replace("&", "&&"))
+        )
         menu.addSeparator()
+
+    handle_pose_choice = add_pose_proofreading_actions(window, menu, path, pos)
 
     act_fs = menu.addAction(tr("Fullscreen this camera"))
     act_fs.setToolTip(tr("Expand this camera across the video grid, or return to all cameras"))
@@ -53,6 +56,8 @@ def show_pane_menu(window: MainWindow, path: str, pos: Any) -> None:
     chosen = menu.exec(pos)
     if act_delete_marker is not None and chosen == act_delete_marker and marker_hit:
         custom_marker_controller.delete(window, marker_hit[0], marker_hit[1])
+        return
+    if handle_pose_choice(chosen):
         return
     if _handle_layout_choice(window, path, chosen, layout_actions):
         return
@@ -103,9 +108,12 @@ def _add_layout_actions(window: MainWindow, menu: QMenu, path: str) -> dict[str,
     paths = pane_paths_fn() if callable(pane_paths_fn) else []
     if path in paths and len(paths) >= 2 and not detached:
         idx = paths.index(path)
-        act_left = menu.addAction(tr("Move Camera Left"))
+        is_grid = bool(getattr(window.video_grid, "grid_mode", False))
+        prev_label = tr("Move Camera Earlier") if is_grid else tr("Move Camera Left")
+        next_label = tr("Move Camera Later") if is_grid else tr("Move Camera Right")
+        act_left = menu.addAction(prev_label)
         act_left.setEnabled(idx > 0)
-        act_right = menu.addAction(tr("Move Camera Right"))
+        act_right = menu.addAction(next_label)
         act_right.setEnabled(idx < len(paths) - 1)
         actions["left"] = act_left
         actions["right"] = act_right
@@ -146,7 +154,7 @@ def _add_camera_overlays(
     for layer in all_layers():
         if layer.locked or not layer.per_camera:
             continue
-        act = overlays_menu.addAction(tr(layer.label))
+        act = overlays_menu.addAction(tr(layer.label).replace("&", "&&"))
         act.setCheckable(True)
         act.setChecked(window.overlay_state.is_visible(layer.overlay_id, path))
         act.setToolTip(tr(layer.description))

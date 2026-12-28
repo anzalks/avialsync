@@ -34,10 +34,13 @@ ContextAction = Literal[
     "fit_y",
     "auto_y",
     "hold_y",
+    "set_y_range",
     "pin",
     "toggle_blinker",
     "export",
     "hide",
+    "scale_percentile",
+    "scale_minmax",
 ]
 
 
@@ -178,6 +181,7 @@ def show_context_menu(
     fit_y = menu.addAction(tr("Fit {name} Y (hold)").format(name=channel.name))
     auto_y = menu.addAction(tr("Auto-scale {name} Y").format(name=channel.name))
     hold_y = menu.addAction(tr("Hold {name} Y scale").format(name=channel.name))
+    set_y_range = menu.addAction(tr("Set {name} Y Range…").format(name=channel.name))
     menu.addSeparator()
     pin_label = (
         tr("Unpin {name} from top").format(name=channel.name)
@@ -212,6 +216,7 @@ def show_context_menu(
         fit_y: "fit_y",
         auto_y: "auto_y",
         hold_y: "hold_y",
+        set_y_range: "set_y_range",
         pin: "pin",
         blinker: "toggle_blinker",
         export: "export",
@@ -223,15 +228,60 @@ def show_context_menu(
     return ContextChoice(action, time, channel.name, channel.reader.key)
 
 
+def _populate_mode_scale_actions(
+    menu: QMenu,
+    actions: dict[QAction, ContextAction],
+    *,
+    is_heatmap_band: bool,
+    percentile_clip: bool,
+) -> None:
+    if is_heatmap_band:
+        act_pct = menu.addAction(tr("Color Scale: 2–98% Percentile (Viridis)"))
+        act_pct.setCheckable(True)
+        act_pct.setChecked(percentile_clip)
+        act_mm = menu.addAction(tr("Color Scale: Full Min–Max (Viridis)"))
+        act_mm.setCheckable(True)
+        act_mm.setChecked(not percentile_clip)
+        actions[act_pct] = "scale_percentile"
+        actions[act_mm] = "scale_minmax"
+    else:
+        actions[menu.addAction(tr("Fit Y (hold)"))] = "fit_y"
+        actions[menu.addAction(tr("Set Y Range…"))] = "set_y_range"
+
+
+def _populate_mode_channel_actions(
+    menu: QMenu,
+    actions: dict[QAction, ContextAction],
+    channel: ChannelPlot,
+    *,
+    is_blinker_selected: bool,
+) -> None:
+    menu.addSeparator()
+    pin_label = (
+        tr("Unpin {name} from top").format(name=channel.name)
+        if channel.pinned
+        else tr("Pin {name} to top").format(name=channel.name)
+    )
+    actions[menu.addAction(pin_label)] = "pin"
+    blinker = menu.addAction(tr("Show Stimulus Blinker on Video"))
+    blinker.setCheckable(True)
+    blinker.setChecked(is_blinker_selected)
+    actions[blinker] = "toggle_blinker"
+
+
 def show_mode_context_menu(
     event: Any,
     plot_item: pg.PlotItem,
     master_at: Callable[[float], float],
     extra_actions: Iterable[QAction],
+    *,
+    channel: ChannelPlot | None = None,
+    is_heatmap_band: bool = False,
+    percentile_clip: bool = True,
+    is_blinker_selected: bool = False,
 ) -> ContextChoice | None:
-    """Show shared time-axis actions for Overlaid / Heatmap mode canvas."""
-    scene_pos = event.scenePos()
-    view_pos = plot_item.vb.mapSceneToView(scene_pos)
+    """Show shared time-axis and channel actions for Grouped / Overlaid / Heatmap canvas."""
+    view_pos = plot_item.vb.mapSceneToView(event.scenePos())
     time = master_at(float(view_pos.x()))
     menu = QMenu()
     annotate = menu.addAction(tr("Add marker here  ({time} s)").format(time=f"{time:.3f}"))
@@ -239,27 +289,46 @@ def show_mode_context_menu(
     measure_a = menu.addAction(tr("Set Measure A  ({time} s)").format(time=f"{time:.3f}"))
     measure_b = menu.addAction(tr("Set Measure B  ({time} s)").format(time=f"{time:.3f}"))
     clear_measure = menu.addAction(tr("Clear Measure"))
-    extras = tuple(extra_actions)
-    if extras:
-        menu.addSeparator()
-        for extra in extras:
-            menu.addAction(extra)
-    chosen = menu.exec(event.screenPos().toPoint())
     actions: dict[QAction, ContextAction] = {
         annotate: "annotate",
         measure_a: "measure_a",
         measure_b: "measure_b",
         clear_measure: "clear_measure",
     }
-    action = actions.get(chosen)
-    return ContextChoice(action, time, "") if action is not None else None
+    menu.addSeparator()
+    _populate_mode_scale_actions(
+        menu, actions, is_heatmap_band=is_heatmap_band, percentile_clip=percentile_clip
+    )
+    if channel is not None:
+        _populate_mode_channel_actions(
+            menu, actions, channel, is_blinker_selected=is_blinker_selected
+        )
+    extras = tuple(extra_actions)
+    if extras:
+        menu.addSeparator()
+        for extra in extras:
+            menu.addAction(extra)
+    menu.addSeparator()
+    actions[menu.addAction(tr("Export Plot…"))] = "export"
+    if channel is not None:
+        menu.addSeparator()
+        actions[menu.addAction(tr("Hide {name}").format(name=channel.name))] = "hide"
+    action = actions.get(menu.exec(event.screenPos().toPoint()))
+    if action is None:
+        return None
+    return (
+        ContextChoice(action, time, channel.name, channel.reader.key)
+        if channel is not None
+        else ContextChoice(action, time, "")
+    )
 
 
 def _sync_pin_lines(
     active: list[Any],
     x: float | None,
-    pen: object,
+    pen: Any,
     old_lines: list[pg.InfiniteLine],
+    on_moved: Callable[[float], None] | None = None,
 ) -> list[pg.InfiniteLine]:
     """Update or attach vertical pin lines on *active* non-culled plots, removing stale ones."""
     by_owner: dict[int, pg.InfiniteLine] = {}
@@ -277,18 +346,32 @@ def _sync_pin_lines(
                 logger.debug("Plot item was already deleted", exc_info=True)
     if x is None:
         return []
+    movable = on_moved is not None
+    hover_pen = pg.mkPen(pen.color(), width=3) if (movable and pen is not None) else None
     synced: list[pg.InfiniteLine] = []
     for ch in active:
         pid = id(ch.plot_item)
         line = by_owner.get(pid)
         if line is None:
-            line = pg.InfiniteLine(pos=x, angle=90, movable=False, pen=pen)
+            line = pg.InfiniteLine(
+                pos=x,
+                angle=90,
+                movable=movable,
+                pen=pen,
+                hoverPen=hover_pen,
+            )
             line.setZValue(5)
             line._owner_plot_item = ch.plot_item  # type: ignore[attr-defined]
+            if on_moved is not None:
+                line.sigPositionChangeFinished.connect(
+                    lambda item=line, cb=on_moved: cb(float(item.value()))
+                )
             ch.plot_item.addItem(line, ignoreBounds=True)
         else:
             line.setPen(pen)
+            blocked = line.blockSignals(True)
             line.setValue(x)
+            line.blockSignals(blocked)
         synced.append(line)
     return synced
 
@@ -301,6 +384,9 @@ def redraw_measure_lines(
     old_a: list[pg.InfiniteLine],
     old_b: list[pg.InfiniteLine],
     palette: QPalette,
+    *,
+    on_move_a: Callable[[float], None] | None = None,
+    on_move_b: Callable[[float], None] | None = None,
 ) -> tuple[list[pg.InfiniteLine], list[pg.InfiniteLine]]:
     """Sync A/B measurement pins across visible, non-culled plot rows and mode bands."""
     if measure_a is None and measure_b is None and not old_a and not old_b:
@@ -319,8 +405,8 @@ def redraw_measure_lines(
     pen_a = measure_pen(palette, "in") if xa is not None else None
     pen_b = measure_pen(palette, "out") if xb is not None else None
     return (
-        _sync_pin_lines(active, xa, pen_a, old_a),
-        _sync_pin_lines(active, xb, pen_b, old_b),
+        _sync_pin_lines(active, xa, pen_a, old_a, on_move_a),
+        _sync_pin_lines(active, xb, pen_b, old_b, on_move_b),
     )
 
 

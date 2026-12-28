@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -37,6 +38,7 @@ __all__ = [
     "PHYSICAL_POSE_DERIVED_PREFIX",
     "PhysicalPoseRuntimeState",
     "PhysicalPoseSelection",
+    "apply_physical_pose_mapping_dict",
     "available_calibration_choices",
     "available_pose_sources",
     "build_physical_pose_job",
@@ -51,6 +53,8 @@ __all__ = [
     "physical_pose_state",
     "physical_pose_target_path",
     "plot_physical_pose_channels",
+    "restore_physical_pose_mappings",
+    "serialize_physical_pose_mappings",
     "show_physical_form_live",
 ]
 
@@ -66,6 +70,70 @@ class PhysicalPoseSelection:
     include_form: bool = True
     include_zones: bool = True
     explicitly_configured: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize this selection to a JSON-safe ``SessionState`` mapping dict."""
+        out: dict[str, Any] = {
+            "include_speeds": bool(self.include_speeds),
+            "include_form": bool(self.include_form),
+            "include_zones": bool(self.include_zones),
+            "explicitly_configured": bool(self.explicitly_configured),
+        }
+        if self.calib_key is not None:
+            out["calib_key"] = [self.calib_key[0], self.calib_key[1]]
+        if self.selected_parts is not None:
+            out["selected_parts"] = list(self.selected_parts)
+        if self.form_spec is not None:
+            out["form_spec"] = {
+                "spine_chain": list(self.form_spec.spine_chain),
+                "head_pair": list(self.form_spec.head_pair) if self.form_spec.head_pair else None,
+                "width_pair": (
+                    list(self.form_spec.width_pair) if self.form_spec.width_pair else None
+                ),
+                "limb_pairs": [list(p) for p in self.form_spec.limb_pairs],
+            }
+        return out
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, Any]) -> PhysicalPoseSelection:
+        """Reconstruct a :class:`PhysicalPoseSelection` from a persisted dict."""
+        from avialsync.core.physical_animal_form import PhysicalBodyFormSpec
+
+        ck_raw = raw.get("calib_key")
+        calib_key = (
+            (str(ck_raw[0]), str(ck_raw[1]))
+            if isinstance(ck_raw, (list, tuple)) and len(ck_raw) == 2
+            else None
+        )
+        sp_raw = raw.get("selected_parts")
+        selected_parts = (
+            tuple(str(p) for p in sp_raw) if isinstance(sp_raw, (list, tuple)) else None
+        )
+        spec: Any = None
+        if isinstance(fs_raw := raw.get("form_spec"), Mapping):
+            hp, wp = fs_raw.get("head_pair"), fs_raw.get("width_pair")
+            lps = fs_raw.get("limb_pairs") or ()
+
+            def _pair(v: Any) -> tuple[str, str] | None:
+                if isinstance(v, (list, tuple)) and len(v) >= 2:
+                    return (str(v[0]), str(v[1]))
+                return None
+
+            spec = PhysicalBodyFormSpec(
+                spine_chain=tuple(str(s) for s in (fs_raw.get("spine_chain") or ())),
+                head_pair=_pair(hp),
+                width_pair=_pair(wp),
+                limb_pairs=tuple(p for item in lps if (p := _pair(item)) is not None),
+            )
+        return cls(
+            calib_key=calib_key,
+            selected_parts=selected_parts,
+            form_spec=spec,
+            include_speeds=bool(raw.get("include_speeds", True)),
+            include_form=bool(raw.get("include_form", True)),
+            include_zones=bool(raw.get("include_zones", True)),
+            explicitly_configured=bool(raw.get("explicitly_configured", True)),
+        )
 
 
 @dataclass
@@ -373,3 +441,52 @@ def open_physical_pose_dialog_modal(window: MainWindow, parent: Any = None) -> b
     return (
         PhysicalPoseDialog(window, parent=parent, modal=True).exec() == QDialog.DialogCode.Accepted
     )
+
+
+def apply_physical_pose_mapping_dict(
+    window: MainWindow, source_id: str, mapping: Mapping[str, Any] | None
+) -> None:
+    """Apply or clear one pose source's physical mapping dict and refresh UI."""
+    from avialsync.ui.physical_pose_live import schedule_physical_pose_refresh
+
+    st = physical_pose_state(window)
+    if mapping is None:
+        st.selections.pop(source_id, None)
+    else:
+        st.selections[source_id] = PhysicalPoseSelection.from_dict(mapping)
+    dlg = getattr(window.roi_tool, "physical_pose_dialog", None)
+    if dlg is not None:
+        dlg.refresh()
+    window._refresh_action_availability()
+    schedule_physical_pose_refresh(window, source_id)
+
+
+def serialize_physical_pose_mappings(window: MainWindow) -> dict[str, dict[str, Any]]:
+    """Serialize all configured physical pose mappings for ``SessionState``."""
+    return {
+        sid: sel.to_dict() for sid, sel in physical_pose_state(window).selections.items() if sid
+    }
+
+
+def restore_physical_pose_mappings(
+    window: MainWindow,
+    raw: Mapping[str, Any] | None,
+    relink_map: Mapping[str, str] | None = None,
+) -> None:
+    """Restore ``SessionState.physical_pose_mappings`` with optional source relinking."""
+    st = physical_pose_state(window)
+    st.selections.clear()
+    if not isinstance(raw, Mapping):
+        return
+    relink = relink_map or {}
+    for sid, entry in raw.items():
+        if not isinstance(entry, Mapping):
+            continue
+        mapped_sid = str(relink.get(str(sid), str(sid)))
+        sel = PhysicalPoseSelection.from_dict(entry)
+        if sel.calib_key is not None and sel.calib_key[0] == "roi":
+            sel.calib_key = ("roi", str(relink.get(sel.calib_key[1], sel.calib_key[1])))
+        st.selections[mapped_sid] = sel
+    dlg = getattr(window.roi_tool, "physical_pose_dialog", None)
+    if dlg is not None:
+        dlg.refresh()

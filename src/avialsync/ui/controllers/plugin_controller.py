@@ -115,7 +115,10 @@ def fill_plugin_menu(window: MainWindow, menu: QMenu) -> None:
     for kind, cls, origin in registry.plugins():
         key = plugin_key(cls)
         name = cls.display_name() if hasattr(cls, "display_name") else cls.__name__
-        entry = menu.addAction(f"{name} ({tr(kind)}, {origin})")
+        safe_name = str(name).replace("&", "&&")
+        entry = menu.addAction(
+            tr("{name} ({kind}, {origin})").format(name=safe_name, kind=tr(kind), origin=origin)
+        )
         entry.setCheckable(True)
         entry.setChecked(registry.is_enabled(cls))
         entry.setToolTip(key)

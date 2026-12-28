@@ -18,6 +18,7 @@ from shiboken6 import isValid
 from avialsync.core.channel_reader import ChannelKey, MappedChannelReader
 from avialsync.core.timeline import TimeMap
 from avialsync.core.trials import TimeWarp
+from avialsync.core.ux_commands import SetPlotViewStateCommand
 from avialsync.engine.plot_page_worker import PlotPage, PlotPageWorker, PlotRowRequest
 from avialsync.ui.accessible_views import register_painted
 from avialsync.ui.annotations import AnnotationStore
@@ -28,7 +29,9 @@ from avialsync.ui.job_manager import JobManager
 from avialsync.ui.plot_canvas_nav import PlotCanvasNavigator
 from avialsync.ui.plot_header import PlotControlStrip, PlotHeader
 from avialsync.ui.plot_interactions import PlotInteractionController
+from avialsync.ui.plot_mode_helpers import prompt_manual_y_range
 from avialsync.ui.plot_modes import (
+    PLOT_MODE_GROUPED,
     PLOT_MODE_STACKED,
     PlotModeCanvas,
     rebuild_rows_across_stacks,
@@ -169,8 +172,9 @@ class PlotPane(QWidget):
         self._plot_header = PlotHeader(self)
         self._plot_header.presentation_changed.connect(self._on_presentation_changed)
         self._plot_header.fit_all_requested.connect(self.fit_all_y)
+        self._plot_header.center_follow_toggled.connect(self.set_center_playhead)
         self._plot_header.row_height_changed.connect(self._set_row_height)
-        self._plot_header.view_mode_changed.connect(self.set_view_mode)
+        self._plot_header.view_mode_changed.connect(self._on_user_view_mode_changed)
         self.reset_action = QAction(tr("Reset Plots"), self)
         self.reset_action.setToolTip(tr("Reset the shared time span and fit every visible plot"))
         self.reset_action.triggered.connect(self.reset_zoom)
@@ -178,6 +182,7 @@ class PlotPane(QWidget):
         self.presentation_combo = self._plot_header.presentation_combo
         self.page_label = self._plot_header.page_label
         self.fit_all_button = self._plot_header.fit_all_button
+        self.center_follow_button = self._plot_header.center_follow_button
         self.row_height_combo = self._plot_header.row_height_combo
         self.view_mode_combo = self._plot_header.view_mode_combo
         self.reset_button = self._plot_header.reset_button
@@ -1280,6 +1285,63 @@ class PlotPane(QWidget):
         """Current multi-channel presentation: ``'stacked'``, ``'overlay'``, or ``'heatmap'``."""
         return self._view_mode
 
+    def _on_user_view_mode_changed(self, mode: str) -> None:
+        before_mode = self._view_mode
+        before_pins = self.pinned_channel_keys()
+        self.set_view_mode(mode)
+        if self._view_mode != before_mode:
+            self._record_plot_view_state(
+                before_mode,
+                before_pins,
+                tr("Switch plot view to {mode}").format(mode=self._view_mode),
+            )
+
+    def _record_plot_view_state(
+        self,
+        before_mode: str,
+        before_pins: tuple[tuple[str, str], ...],
+        label: str,
+    ) -> None:
+        record_fn = getattr(self.window(), "_record", None)
+        if callable(record_fn):
+            record_fn(
+                SetPlotViewStateCommand(
+                    before_mode=before_mode,
+                    after_mode=self._view_mode,
+                    before_pins=before_pins,
+                    after_pins=self.pinned_channel_keys(),
+                    label=label,
+                )
+            )
+
+    def pinned_channel_keys(self) -> tuple[tuple[str, str], ...]:
+        """Return ``(source_id, channel_name)`` for every currently pinned row."""
+        return tuple((ch.reader.source_id, ch.name) for ch in self.channels if ch.pinned)
+
+    def apply_plot_view_state(self, mode: str, pins: Sequence[tuple[str, str]]) -> None:
+        """Apply *mode* and *pins* atomically (used by Undo/Redo command replay)."""
+        wanted = {(str(src), str(name)) for src, name in pins}
+        pins_changed = False
+        for ch in self.channels:
+            should_pin = (ch.reader.source_id, ch.name) in wanted or ("", ch.name) in wanted
+            if ch.pinned != should_pin:
+                ch.pinned = should_pin
+                pins_changed = True
+        if pins_changed:
+            rebuild_rows_across_stacks(self)
+        self.set_view_mode(mode)
+        self._sync_header_for_mode()
+
+    def _sync_header_for_mode(self) -> None:
+        has_pinned = any(ch.pinned_in_layout and ch.visible for ch in self.channels)
+        uses_density = self._view_mode in (PLOT_MODE_STACKED, PLOT_MODE_GROUPED) or has_pinned
+        self.row_height_combo.setEnabled(uses_density)
+        self.row_height_combo.setToolTip(
+            tr("Shared visible channel row height")
+            if uses_density
+            else tr("Row density applies to Stacked, Grouped, and pinned rows")
+        )
+
     def set_view_mode(self, mode: str) -> None:
         """Switch between stacked rows, grouped signal bands, overlaid traces, and heatmap."""
         if mode not in ("stacked", "grouped", "overlay", "heatmap") or mode == self._view_mode:
@@ -1293,9 +1355,11 @@ class PlotPane(QWidget):
         stacked = mode == PLOT_MODE_STACKED
         self._plot_scroll.setVisible(stacked)
         has_pinned = any(ch.pinned_in_layout and ch.visible for ch in self.channels)
-        self._pinned_layout.setVisible(stacked and has_pinned)
+        self._pinned_layout.setVisible(has_pinned)
         self._mode_view.setVisible(not stacked)
+        self._sync_header_for_mode()
         if not stacked:
+            self._mode_view.set_row_height(int(self.row_height_combo.currentData()))
             self._mode_view.set_mode(mode)
             self._refresh_mode_view()
             self._interactions.redraw_page_overlays()
@@ -1317,6 +1381,8 @@ class PlotPane(QWidget):
                 changed = True
         if changed:
             rebuild_rows_across_stacks(self)
+            self._sync_header_for_mode()
+            self._refresh_mode_view()
 
     def clear_pending_pins(self) -> None:
         """Forget deferred session-restore channel pins."""
@@ -1353,6 +1419,8 @@ class PlotPane(QWidget):
                     changed = True
         if changed:
             rebuild_rows_across_stacks(self)
+            self._sync_header_for_mode()
+            self._refresh_mode_view()
 
     def scroll_to_channel(self, channel: ChannelKey | str) -> bool:
         """Scroll the channel stack to bring *channel* into view; returns True if found."""
@@ -1491,11 +1559,26 @@ class PlotPane(QWidget):
         self._redraw_sweep_overlays()
         self._emit_visible_sources()
 
+    def set_center_playhead(self, enabled: bool) -> None:
+        """Toggle continuous playhead-centered windowing for review and scrubbing."""
+        flag = bool(enabled)
+        if self.center_follow_button.isChecked() != flag:
+            self.center_follow_button.blockSignals(True)
+            self.center_follow_button.setChecked(flag)
+            self.center_follow_button.blockSignals(False)
+        self._sweep_control.set_center_playhead(flag)
+        self._apply_presentation()
+        if self.sweep_start is not None or self.channels:
+            self._set_sweep_for_time(
+                self._warp.to_master(self._sweep_control.last_master_time), force=True
+            )
+
     def reset_zoom(self) -> None:
         """Set the shared sweep window to the full master-timeline duration."""
         for ch in self.channels:
             ch.y_mode = Y_FIT_ONCE
             ch.y_range = None
+        self._mode_view.clear_held_y_ranges()
         self._sweep_control.reset_window()
 
     def fit_all_y(self) -> None:
@@ -1508,6 +1591,39 @@ class PlotPane(QWidget):
             fit_channel_y(ch)
             if ch.y_range is not None:
                 ch.y_mode = Y_MANUAL
+        if self._view_mode != PLOT_MODE_STACKED:
+            self._mode_view.fit_and_hold_y_ranges()
+            self._refresh_mode_view()
+
+    def scale_channel_y(self, channel: ChannelPlot, factor: float, anchor_y: float) -> None:
+        """Scale *channel*'s Y range around *anchor_y* and hold it in manual Y mode."""
+        y_lo, y_hi = channel.y_range or tuple(channel.plot_item.vb.viewRange()[1])
+        new_lo = anchor_y + (float(y_lo) - anchor_y) * factor
+        new_hi = anchor_y + (float(y_hi) - anchor_y) * factor
+        if new_hi - new_lo <= 1e-12:
+            return
+        self.set_channel_manual_y_range(channel.reader.key, new_lo, new_hi)
+
+    def set_channel_manual_y_range(
+        self, channel_id: ChannelKey | str, y_min: float, y_max: float
+    ) -> None:
+        """Pin *channel_id* to an explicit ``(y_min, y_max)`` range."""
+        lo, hi = (float(y_min), float(y_max))
+        if lo > hi:
+            lo, hi = hi, lo
+        if math.isclose(lo, hi, abs_tol=1e-12):
+            hi = lo + 1.0
+        for ch in self._matching(channel_id):
+            ch.y_mode = Y_MANUAL
+            ch.y_range = (lo, hi)
+            ch.plot_item.setYRange(lo, hi, padding=0)
+
+    def prompt_channel_y_range(self, channel: ChannelPlot) -> None:
+        """Open a dialog to set an explicit ``[y_min, y_max]`` range for *channel*."""
+        current = channel.y_range or tuple(channel.plot_item.vb.viewRange()[1])
+        result = prompt_manual_y_range(self, channel.name, (float(current[0]), float(current[1])))
+        if result is not None:
+            self.set_channel_manual_y_range(channel.reader.key, result[0], result[1])
 
     def set_channel_y_mode(self, channel_id: ChannelKey | str, mode: str) -> None:
         """Set one row's explicit Fit/Auto/Manual amplitude behaviour."""
@@ -1551,7 +1667,7 @@ class PlotPane(QWidget):
     @property
     def presentation(self) -> PlotPresentation:
         """Return the effective presentation after playback/scrub state is applied."""
-        if not self._playing or self._scrubbing:
+        if not self._playing or self._scrubbing or self._sweep_control.center_playhead:
             return PlotPresentation.REVIEW
         return self._live_presentation
 
@@ -1834,10 +1950,10 @@ class PlotPane(QWidget):
                 + p_bottom
             )
             self._pinned_layout.setFixedHeight(math.ceil(p_wanted))
-            if self._view_mode == PLOT_MODE_STACKED:
-                self._pinned_layout.show()
+            self._pinned_layout.show()
         else:
             self._pinned_layout.hide()
+        self._sync_header_for_mode()
 
     def _update_axis_visibility(self) -> None:
         """Use one shared bottom X axis while keeping all rows X-linked."""
@@ -1861,6 +1977,9 @@ class PlotPane(QWidget):
             channel.row_height = height
             apply_channel_visibility(channel)
         self._apply_stack_height()
+        self._mode_view.set_row_height(height)
+        if self._view_mode == PLOT_MODE_GROUPED:
+            self._refresh_mode_view()
 
     def _on_presentation_changed(self, _index: int) -> None:
         data = self.presentation_combo.currentData()

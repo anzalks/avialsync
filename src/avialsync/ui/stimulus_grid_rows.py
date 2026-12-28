@@ -241,6 +241,40 @@ class GridRowsPanel(QWidget):
             if item.data(0, _ROLE) == key:
                 item.setCheckState(0, Qt.CheckState.Checked)
 
+    def set_bands_enabled(self, enabled: bool) -> None:
+        """Enable or grey out sensor band rows (applicable only in comparison-grid mode)."""
+        disabled_tip = (
+            "" if enabled else tr("Sensor bands are rendered only in Comparison grid (.mp4) mode.")
+        )
+        self.tree.blockSignals(True)
+        try:
+            for item in self._top_items():
+                key = str(item.data(0, _ROLE))
+                if key not in self._groups:
+                    continue
+                flags = item.flags()
+                item.setFlags(
+                    (flags | Qt.ItemFlag.ItemIsEnabled)
+                    if enabled
+                    else (flags & ~Qt.ItemFlag.ItemIsEnabled)
+                )
+                item.setToolTip(0, disabled_tip)
+                for idx in range(item.childCount()):
+                    child = item.child(idx)
+                    if child is not None:
+                        cflags = child.flags()
+                        child.setFlags(
+                            (cflags | Qt.ItemFlag.ItemIsEnabled)
+                            if enabled
+                            else (cflags & ~Qt.ItemFlag.ItemIsEnabled)
+                        )
+                        child.setToolTip(0, disabled_tip)
+                box = self._layout_boxes.get(key)
+                if box is not None:
+                    box.setEnabled(enabled)
+        finally:
+            self.tree.blockSignals(False)
+
     def picture_rows(self) -> list[GridRow]:
         """The ticked picture rows, in order."""
         return [

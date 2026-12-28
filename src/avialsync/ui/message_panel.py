@@ -21,10 +21,13 @@ from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QGroupBox,
+    QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
+    QPushButton,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -32,9 +35,10 @@ from PySide6.QtWidgets import (
 
 from avialsync.core.messages import Message
 from avialsync.core.timeline import TimeMap
-from avialsync.ui.design_tokens import spacing
+from avialsync.ui.design_tokens import ControlRole, apply_role, spacing
 from avialsync.ui.empty_note import EmptyNote
 from avialsync.ui.i18n import tr
+from avialsync.ui.source_card import copy_to_clipboard
 from avialsync.ui.tables import ThemedTable
 from avialsync.ui.time_format import TimeDisplayMode, format_time
 
@@ -229,17 +233,31 @@ class MessagePanel(QGroupBox):
         self._names: dict[str, str] = {}
         self._time_mode = TimeDisplayMode.RELATIVE
         self._t_epoch = 0.0
+        self._just_selected_row: int | None = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(spacing("s"), spacing("s"), spacing("s"), spacing("s"))
 
+        top_row = QHBoxLayout()
+        top_row.setContentsMargins(0, 0, 0, 0)
+        top_row.setSpacing(spacing("xs"))
         self._search = QLineEdit(self)
         self._search.setPlaceholderText(tr("Filter log…"))
         self._search.setClearButtonEnabled(True)
         self._search.setAccessibleName(tr("Filter recorded log"))
         self._search.setToolTip(tr("Filter recorded log entries by text, source, or channel"))
         self._search.textChanged.connect(self._on_filter_changed)
-        layout.addWidget(self._search)
+        self.copy_button = QPushButton(tr("Copy Log"), self)
+        apply_role(self.copy_button, ControlRole.SECONDARY)
+        self.copy_button.setAccessibleName(tr("Copy visible log entries"))
+        self.copy_button.setAccessibleDescription(
+            tr("Copy visible recorded log entries and untimed source notes to the clipboard.")
+        )
+        self.copy_button.setToolTip(tr("Copy visible log entries to the clipboard"))
+        self.copy_button.clicked.connect(self.copy_visible_log)
+        top_row.addWidget(self._search, 1)
+        top_row.addWidget(self.copy_button)
+        layout.addLayout(top_row)
 
         # Untimed records are a separate block above the table, not rows in it.
         # The file gave them no time, and a "—" in a sorted time column reads as
@@ -270,6 +288,7 @@ class MessagePanel(QGroupBox):
         self._table.setAccessibleName(tr("Recorded log"))
         self._table.setToolTip(tr("Click a recorded log entry to seek the master timeline to it"))
         self._table.itemSelectionChanged.connect(self._on_row_activated)
+        self._table.cellClicked.connect(self._on_cell_clicked)
         layout.addWidget(self._table)
 
         self._empty = EmptyNote(_NO_MESSAGES, self)
@@ -365,6 +384,7 @@ class MessagePanel(QGroupBox):
             self._table.setUpdatesEnabled(was_enabled)
 
         has_any = bool(notes or shown)
+        self.copy_button.setEnabled(has_any)
         self._table.setVisible(bool(shown))
         self._empty.setVisible(not has_any)
         self._empty.setText(
@@ -377,12 +397,44 @@ class MessagePanel(QGroupBox):
         """Offer the command that brings messages in."""
         self._empty.set_action(action)
 
+    def copy_visible_log(self) -> str:
+        """Format and copy visible untimed notes and timed log rows to the clipboard."""
+        lines: list[str] = []
+        if self._notes.isVisible() and self._notes.text():
+            lines.append(self._notes.text())
+        for row_idx in range(self._table.rowCount()):
+            if self._table.isRowHidden(row_idx):
+                continue
+            cols: list[str] = []
+            for col_idx in (self._TIME_COLUMN, self._SOURCE_COLUMN, self._TEXT_COLUMN):
+                cell = self._table.item(row_idx, col_idx)
+                cols.append(cell.text() if cell is not None else "")
+            lines.append("\t".join(cols))
+        payload = "\n".join(lines)
+        if payload:
+            copy_to_clipboard(payload)
+        return payload
+
     def _on_row_activated(self) -> None:
         rows = {index.row() for index in self._table.selectedIndexes()}
         if len(rows) != 1:
             return
         row = rows.pop()
         if 0 <= row < len(self._rows):
+            if QApplication.mouseButtons() != Qt.MouseButton.NoButton:
+                self._just_selected_row = row
+            else:
+                self._just_selected_row = None
+            time = self._rows[row].time
+            if time is not None:
+                self.seek_requested.emit(float(time))
+
+    def _on_cell_clicked(self, row: int, _col: int) -> None:
+        if self._just_selected_row == row:
+            self._just_selected_row = None
+            return
+        self._just_selected_row = None
+        if 0 <= row < len(self._rows) and not self._table.isRowHidden(row):
             time = self._rows[row].time
             if time is not None:
                 self.seek_requested.emit(float(time))

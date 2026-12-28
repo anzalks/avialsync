@@ -31,6 +31,35 @@ if TYPE_CHECKING:
 _OVERVIEW_EVENT_LIMIT = 800
 
 
+def _all_channel_entries(
+    window: MainWindow,
+) -> list[tuple[str, Path, str, TimeMap]]:
+    """Yield ``(source_id, cache_dir, channel_id, time_map)`` including unplotted pending rows."""
+    seen: set[tuple[Path, str]] = set()
+    entries: list[tuple[str, Path, str, TimeMap]] = []
+    for channel in window.plot_pane.channels:
+        reader = getattr(channel, "reader", None)
+        cache_dir = getattr(reader, "cache_dir", None)
+        channel_id = getattr(reader, "channel_id", None)
+        time_map = getattr(reader, "time_map", None)
+        if not isinstance(cache_dir, Path) or not isinstance(channel_id, str) or time_map is None:
+            continue
+        key = (cache_dir, channel_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        entries.append((str(getattr(reader, "source_id", "")), cache_dir, channel_id, time_map))
+    for cache_dir, ch_name, time_map, source_id, _vis in getattr(
+        window.plot_pane, "_pending_rows", ()
+    ):
+        key = (cache_dir, ch_name)
+        if key in seen:
+            continue
+        seen.add(key)
+        entries.append((source_id, cache_dir, ch_name, time_map))
+    return entries
+
+
 def collect_sync_evidence(
     window: MainWindow,
 ) -> tuple[list[EvidenceSpec], list[EvidenceSpec]]:
@@ -44,22 +73,19 @@ def collect_sync_evidence(
     """
     from avialsync.engine.sync_worker import EventEvidenceSpec, SignalEvidenceSpec
 
-    channels = window.plot_pane.channels
+    channel_entries = _all_channel_entries(window)
     placeable = _placeable(window)
     panes = window.video_grid.pane_paths()
     references: list[EvidenceSpec] = [
         SignalEvidenceSpec(
-            source_id=(
-                f"{Path(channel.reader.source_id).name or channel.reader.cache_dir.name} : "
-                f"{channel.reader.channel_id}"
-            ),
-            cache_dir=channel.reader.cache_dir,
-            channel_id=channel.reader.channel_id,
-            clock_id=channel.reader.source_id or str(channel.reader.cache_dir),
-            accepted_mapping=channel.reader.time_map.copy(),
-            **_declared_trigger(window, channel.reader.source_id, channel.reader.channel_id, panes),
+            source_id=(f"{Path(source_id).name or cache_dir.name} : {channel_id}"),
+            cache_dir=cache_dir,
+            channel_id=channel_id,
+            clock_id=source_id or str(cache_dir),
+            accepted_mapping=time_map.copy(),
+            **_declared_trigger(window, source_id, channel_id, panes),
         )
-        for channel in channels
+        for source_id, cache_dir, channel_id, time_map in channel_entries
     ]
     targets: list[EvidenceSpec] = [
         EventEvidenceSpec(path, frame_times, clock_id=path, is_video_time_axis=True)
@@ -78,17 +104,17 @@ def collect_sync_evidence(
     ]
     targets += [
         SignalEvidenceSpec(
-            source_id=channel.reader.source_id,
-            cache_dir=channel.reader.cache_dir,
-            channel_id=channel.reader.channel_id,
-            clock_id=channel.reader.source_id,
-            display_name=f"{Path(channel.reader.source_id).name} : {channel.reader.channel_id}",
+            source_id=source_id,
+            cache_dir=cache_dir,
+            channel_id=channel_id,
+            clock_id=source_id,
+            display_name=f"{Path(source_id).name} : {channel_id}",
             # Its own midpoint unless the wizard is told otherwise: a target's
             # levels need not be the reference's.
             threshold=None,
         )
-        for channel in channels
-        if channel.reader.source_id in placeable
+        for source_id, cache_dir, channel_id, _time_map in channel_entries
+        if source_id in placeable
     ]
     for file_path, trains in window._trigger_trains.items():
         for train in trains:
@@ -129,7 +155,12 @@ def has_alignment_evidence(window: MainWindow) -> bool:
     The menu's precondition and the wizard's offer read the same rule, so the
     command is never enabled for evidence the wizard would not offer.
     """
-    references = {channel.reader.source_id for channel in window.plot_pane.channels}
+    references = {
+        str(getattr(getattr(ch, "reader", None), "source_id", ""))
+        for ch in window.plot_pane.channels
+        if getattr(getattr(ch, "reader", None), "source_id", "")
+    }
+    references.update(source_id for source_id, *_rest in _all_channel_entries(window) if source_id)
     references.update(window._trigger_trains)
     targets = _placeable(window)
     return len(targets) > 1 or any(
@@ -146,9 +177,9 @@ def _placeable(window: MainWindow) -> set[str]:
         if len(frame_times) >= 3 and path in panes
     }
     placeable.update(
-        channel.reader.source_id
-        for channel in window.plot_pane.channels
-        if channel.reader.source_id in window._sensor_cache_dirs
+        source_id
+        for source_id, *_rest in _all_channel_entries(window)
+        if source_id in window._sensor_cache_dirs
     )
     placeable.update(window._trigger_trains)
     placeable.update(

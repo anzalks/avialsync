@@ -32,7 +32,6 @@ from avialsync.core.session import ImagingEntry
 from avialsync.core.source import ImagingMetadata, ImagingSource
 from avialsync.core.timeline import TimeMap
 from avialsync.core.video_timing import frame_index_at
-from avialsync.engine.imaging_reader import ImagingReadWorker
 from avialsync.ui.accessible_views import register_painted
 from avialsync.ui.design_tokens import spacing
 from avialsync.ui.elided_label import ElidedLabel
@@ -40,6 +39,12 @@ from avialsync.ui.i18n import tr
 from avialsync.ui.imaging_card import describe_picture, frame_rate
 from avialsync.ui.imaging_controls import ImagingControls
 from avialsync.ui.imaging_frame_view import ImagingFrameView
+from avialsync.ui.imaging_projection import (
+    PROJECTION_MAX,
+    PROJECTION_MEAN,
+    PROJECTION_STD,
+    ProjectingImagingReadWorker,
+)
 from avialsync.ui.time_format import format_rate
 from avialsync.ui.video_timing import format_clock
 
@@ -98,13 +103,15 @@ class ImagingPane(QWidget):
         self.setAccessibleName(tr("Imaging viewer"))
         self.setAccessibleDescription(tr("Shows the imaging frame at the master timeline position"))
         self._sources: dict[str, _Stack] = {}
+        self._projections: dict[str, str] = {}
         self._thread: QThread | None = None
-        self._worker: ImagingReadWorker | None = None
+        self._worker: ProjectingImagingReadWorker | None = None
         self._last_index: int | None = None
         self._last_time = 0.0
         self._image: QImage | None = None
         self._current_planes: tuple[np.ndarray, ...] = ()
         self._highlighted_roi: str | None = None
+        self._show_all_rois = False
         self._out_of_range = False
         self._reported_frame_failure = False
 
@@ -134,6 +141,8 @@ class ImagingPane(QWidget):
         # Controls sit under the picture they adjust.
         self.controls = ImagingControls(self)
         self.controls.view_edited.connect(self._on_view_edited)
+        self.controls.projection_changed.connect(self._on_projection_changed)
+        self.controls.all_rois_toggled.connect(self._on_all_rois_toggled)
         status_row = QHBoxLayout()
         status_row.setSpacing(gap)
         self.status_label = ElidedLabel("", self, mode=Qt.TextElideMode.ElideRight)
@@ -278,6 +287,7 @@ class ImagingPane(QWidget):
         if index == self.source_choice.currentIndex():
             self._stop_worker()
         del self._sources[path]
+        self._projections.pop(path, None)
         self.source_choice.removeItem(index)
         if not self._sources:
             self.clear_sources()
@@ -286,12 +296,16 @@ class ImagingPane(QWidget):
         """Discard the current session's imaging sources."""
         self._stop_worker()
         self._sources.clear()
+        self._projections.clear()
         self.source_choice.clear()
+        self.controls.set_has_rois(False)
+        self.controls.set_projection_mode(PROJECTION_MEAN)
         self.controls.set_view(ImagingView())
         self._show_message(tr("No imaging source"))
         self.status_label.clear()
         self.pixel_label.clear()
         self._current_planes = ()
+        self.frame_label.set_all_rois(())
         self.frame_label.set_roi_highlight(None)
         self.layout_row.setVisible(False)
 
@@ -341,6 +355,24 @@ class ImagingPane(QWidget):
         before, stack.view = stack.view, view
         self._rerender()
         self.view_changed.emit(path, before.to_dict(), view.to_dict(), aspect)
+
+    @Slot(str)
+    def _on_projection_changed(self, mode: str) -> None:
+        path = self.source_choice.currentData()
+        if path not in self._sources:
+            return
+        self._projections[path] = mode
+        self._rerender()
+
+    @Slot(bool)
+    def _on_all_rois_toggled(self, checked: bool) -> None:
+        self._show_all_rois = bool(checked)
+        self.frame_label.set_show_all_rois(self._show_all_rois)
+
+    @Slot(str, float, float)
+    def _on_range_measured(self, path: str, low: float, high: float) -> None:
+        if path == self.source_choice.currentData():
+            self.controls.set_measured_range((low, high))
 
     @Slot(str, int, float, float)
     def _on_window_measured(self, path: str, channel: int, low: float, high: float) -> None:
@@ -408,7 +440,12 @@ class ImagingPane(QWidget):
         if index == self._last_index or self._worker is None:
             return
         self._last_index = index
-        self._worker.request(index, stack.view)
+        proj = self._projections.get(self.source_choice.currentData(), PROJECTION_MEAN)
+        req_proj = getattr(self._worker, "request_projected", None)
+        if callable(req_proj):
+            req_proj(index, stack.view, proj)
+        else:
+            self._worker.request(index, stack.view)
         self.decode_requested.emit()
 
     def _rerender(self) -> None:
@@ -453,8 +490,17 @@ class ImagingPane(QWidget):
         self.controls.set_value_range(
             (float(np.iinfo(kind).min), float(np.iinfo(kind).max)) if kind.kind in "ui" else None
         )
+        self.controls.set_has_rois(bool(stack.info.roi_boxes))
+        self.controls.set_projection_mode(self._projections.get(path, PROJECTION_MEAN))
         self.controls.set_view(stack.view)
-        worker = ImagingReadWorker(Path(path), stack.loader, stack.config, stack.info.frame_count)
+        um_px = stack.config.get("pixel_size_um")
+        self.frame_label.set_pixel_size_um(
+            float(um_px) if isinstance(um_px, (int, float)) else None
+        )
+        self.frame_label.set_show_all_rois(self._show_all_rois)
+        worker = ProjectingImagingReadWorker(
+            Path(path), stack.loader, stack.config, stack.info.frame_count
+        )
         thread = QThread(self)
         thread.setObjectName(f"avialsync-imaging:{Path(path).name}")
         worker.moveToThread(thread)
@@ -467,6 +513,7 @@ class ImagingPane(QWidget):
         worker.frame_failed.connect(self._on_frame_failed)
         worker.failed.connect(self._on_worker_failed)
         worker.window_measured.connect(self._on_window_measured)
+        worker.range_measured.connect(self._on_range_measured)
         thread.started.connect(worker.open)
         thread.finished.connect(worker.close)
         # Never `thread.finished.connect(worker.deleteLater)`: that runs
@@ -545,7 +592,12 @@ class ImagingPane(QWidget):
         rate = frame_rate(info)
         if rate > 0:
             status += " · " + tr("{rate} fps").format(rate=format_rate(rate))
-        if average > 1:
+        proj = self._projections.get(path, PROJECTION_MEAN)
+        if proj == PROJECTION_MAX:
+            status += " · " + tr("max projection")
+        elif proj == PROJECTION_STD:
+            status += " · " + tr("std projection")
+        elif average > 1:
             status += " · " + tr("mean of {count}").format(count=average)
         self.status_label.setText(status)
 
@@ -563,7 +615,21 @@ class ImagingPane(QWidget):
     def _show_image(self) -> None:
         if self._image is not None:
             self.frame_label.set_image(self._image)
+            self._sync_all_rois()
             self._apply_roi_highlight()
+
+    def _sync_all_rois(self) -> None:
+        stack = self._sources.get(self.source_choice.currentData())
+        if stack is None or self._image is None or not stack.info.roi_boxes:
+            self.frame_label.set_all_rois(())
+            return
+        sx = self._image.width() / max(1, stack.info.width)
+        sy = self._image.height() / max(1, stack.info.height)
+        scaled = [
+            (rid, left * sx, top * sy, width * sx, height * sy)
+            for rid, (left, top, width, height) in stack.info.roi_boxes.items()
+        ]
+        self.frame_label.set_all_rois(scaled)
 
     def _roi_spatial_index(
         self, roi_boxes: dict[str, tuple[int, int, int, int]]

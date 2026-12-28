@@ -12,21 +12,26 @@ from pathlib import Path
 import numpy as np
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QCheckBox,
     QDoubleSpinBox,
     QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QPushButton,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
+from avialsync.core.inspection import SourceInspection
 from avialsync.core.source import ImagingMetadata
 from avialsync.ui.design_tokens import spacing
 from avialsync.ui.drift_spin import DriftSpinBox
 from avialsync.ui.elided_label import ElidedLabel
 from avialsync.ui.i18n import tr
+from avialsync.ui.icons import set_status_icon
+from avialsync.ui.quality_badge import findings_for, worst_severity
 from avialsync.ui.source_card import (
     TimingDisclosure,
     commit_on_edit,
@@ -96,6 +101,7 @@ class ImagingInfoWidget(QFrame):
     remove_requested = Signal(str)
     mapping_changed = Signal(str, float, float)  # path, offset_s, drift_ms_per_hour
     properties_requested = Signal(str)
+    visibility_changed = Signal(str, bool)
 
     def __init__(
         self, path: str, info: ImagingMetadata, parent: QWidget | None = None, label: str = ""
@@ -107,14 +113,35 @@ class ImagingInfoWidget(QFrame):
         # The session's name for the stack when it gave one: a joined experiment
         # and its dendrite ROIs are otherwise "experiment_2" and "thin_mask.mat".
         name = label or Path(path).name
+        self._display_name = name
+        self._inspection: SourceInspection | None = None
+        self._alignment_summary = ""
+        self._has_accepted_alignment = True
         layout = QVBoxLayout(self)
         margin = spacing("s", self)
         layout.setContentsMargins(margin, margin, margin, margin)
 
         header = QHBoxLayout()
+        self.visibility_cb = QCheckBox(self)
+        self.visibility_cb.setChecked(True)
+        self.visibility_cb.setAccessibleName(tr("Show {name}").format(name=name))
+        self.visibility_cb.setAccessibleDescription(
+            tr("Show or hide this imaging stack in the imaging view.")
+        )
+        self.visibility_cb.setToolTip(tr("Show or hide this imaging stack"))
+        self.visibility_cb.toggled.connect(
+            lambda checked: self.visibility_changed.emit(self.path, checked)
+        )
         name_label = ElidedLabel(name)
         name_label.setToolTip(path)
         set_bold(name_label)
+        self._badge_btn = QPushButton(self)
+        self._badge_btn.setFlat(True)
+        self._badge_btn.setVisible(False)
+        self._badge_btn.setAccessibleName(
+            tr("Quality and alignment status for {name}").format(name=name)
+        )
+        self._badge_btn.clicked.connect(lambda: self.properties_requested.emit(self.path))
         self.more_button = overflow_button(
             self,
             tr("More actions for {name}").format(name=name),
@@ -124,8 +151,10 @@ class ImagingInfoWidget(QFrame):
                 (tr("Remove imaging source"), lambda: self.remove_requested.emit(self.path), True),
             ],
         )
+        header.addWidget(self.visibility_cb)
         header.addWidget(kind_glyph("imaging", tr("Imaging source"), self))
         header.addWidget(name_label, stretch=1)
+        header.addWidget(self._badge_btn)
         header.addWidget(self.more_button)
         layout.addLayout(header)
 
@@ -133,7 +162,9 @@ class ImagingInfoWidget(QFrame):
         self.summary_label.setWordWrap(True)
         layout.addWidget(self.summary_label)
         self.set_info(info)
+        self._build_timing_controls(layout, name, info)
 
+    def _build_timing_controls(self, layout: QVBoxLayout, name: str, info: ImagingMetadata) -> None:
         form = QFormLayout()
         form.setContentsMargins(0, 0, 0, 0)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
@@ -197,6 +228,39 @@ class ImagingInfoWidget(QFrame):
     def properties_text(self) -> str:
         """The card's properties as plain text."""
         return properties_text(self.path, self.info)
+
+    def set_visible(self, visible: bool) -> None:
+        """Update the visibility checkbox without re-emitting ``visibility_changed``."""
+        blocked = self.visibility_cb.blockSignals(True)
+        self.visibility_cb.setChecked(visible)
+        self.visibility_cb.blockSignals(blocked)
+
+    def set_inspection(self, inspection: SourceInspection) -> None:
+        """Update quality findings on this imaging card's status badge."""
+        self._inspection = inspection
+        self._refresh_badge()
+
+    def set_alignment(self, summary: str, *, accepted: bool) -> None:
+        """Update alignment status on this imaging card's status badge."""
+        self._alignment_summary = summary
+        self._has_accepted_alignment = accepted
+        self._refresh_badge()
+
+    def _refresh_badge(self) -> None:
+        findings = findings_for(
+            self._inspection, has_accepted_alignment=self._has_accepted_alignment
+        )
+        if not findings:
+            self._badge_btn.setVisible(False)
+            return
+        severity = worst_severity(findings)
+        lines = [f"{f.summary} \u2014 {f.detail}" for f in findings]
+        if self._alignment_summary:
+            lines.append(self._alignment_summary)
+        self._badge_btn.setToolTip("\n\n".join(lines))
+        self._badge_btn.setAccessibleDescription(" ".join(f.summary for f in findings))
+        set_status_icon(self._badge_btn, severity)
+        self._badge_btn.setVisible(True)
 
     def _emit_mapping(self, _value: float) -> None:
         self.mapping_changed.emit(self.path, *self.mapping())

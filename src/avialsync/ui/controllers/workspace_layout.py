@@ -6,8 +6,11 @@ playback and document mutations stay with their existing owners.
 
 from __future__ import annotations
 
+import json
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
@@ -29,7 +32,27 @@ from avialsync.ui.workspace_scroll import scroll_when_short
 
 _RESIZE_COALESCE_MS = 16
 _EMPTY_PLACEHOLDER_SHARE = 0.001
+_PROPORTIONS_V2_KEY = "splitter/proportions_v2"
 EmptyLayout = dict[QSplitter, tuple[float, ...] | None]
+
+
+def parse_proportions_v2(raw: object) -> dict[str, tuple[float, ...]]:
+    """Decode validated finite pane fraction vectors persisted under v2."""
+    try:
+        loaded = json.loads(raw) if isinstance(raw, str) and raw.strip() else None
+    except ValueError:
+        loaded = None
+    if not isinstance(loaded, dict):
+        return {}
+    parsed: dict[str, tuple[float, ...]] = {}
+    for key, val in loaded.items():
+        if not isinstance(key, str) or not isinstance(val, list) or len(val) < 2:
+            continue
+        if all(isinstance(x, (int, float)) and math.isfinite(float(x)) for x in val):
+            vec = tuple(max(0.0, float(x)) for x in val)
+            if (total := sum(vec)) > 0.0:
+                parsed[key] = tuple(x / total for x in vec)
+    return parsed
 
 
 @dataclass(frozen=True)
@@ -95,7 +118,7 @@ class WorkspaceLayout:
         owner.resizeDocks([dock], [default_dock_width(nav)], Qt.Orientation.Horizontal)
         defaults = (
             (self.content, (620, 160)),
-            (self.vertical, (380, 240)),
+            (self.vertical, (420, 200)),
             (self.media, (750, 250)),
             (self.imaging, (300, 300)),
         )
@@ -121,6 +144,44 @@ class WorkspaceLayout:
             return None
         self.proportions.reapply()
         return saved
+
+    def restore_states_v2(
+        self, settings: Any, restore_imaging: Callable[[], None]
+    ) -> dict[str, tuple[float, ...]]:
+        """Decode persisted v2 fractions without QSplitter.restoreState pixel clamping."""
+        saved_v2 = parse_proportions_v2(settings.value(_PROPORTIONS_V2_KEY))
+        if "imaging" in saved_v2:
+            restore_imaging()
+        return saved_v2
+
+    def apply_proportions_v2(
+        self, saved_v2: dict[str, tuple[float, ...]], *, visible: bool
+    ) -> None:
+        """Install saved v2 fractions after collapsed-pane repair; reapply only if visible."""
+        mapping = {
+            "vertical": self.vertical,
+            "media": self.media,
+            "imaging": self.imaging,
+            "content": self.content,
+        }
+        for key, splitter in mapping.items():
+            if key in saved_v2:
+                self.proportions.set_fractions(splitter, saved_v2[key])
+        if visible:
+            self.proportions.reapply()
+
+    def save_proportions_v2(self, settings: Any, *, empty_active: bool) -> None:
+        """Persist explicit splitter fractions without adopting empty-state placeholders."""
+        prev = parse_proportions_v2(settings.value(_PROPORTIONS_V2_KEY))
+        payload = {k: list(v) for k, v in prev.items()}
+        pairs = [("media", self.media), ("imaging", self.imaging)]
+        if not empty_active:
+            pairs += [("vertical", self.vertical), ("content", self.content)]
+        for name, splitter in pairs:
+            if (fracs := self.proportions.fractions(splitter)) and sum(fracs) > 0.0:
+                payload[name] = [round(float(x), 6) for x in fracs]
+        if payload:
+            settings.setValue(_PROPORTIONS_V2_KEY, json.dumps(payload, separators=(",", ":")))
 
 
 def _media_column(parts: WorkspaceParts) -> tuple[QWidget, QSplitter]:

@@ -32,6 +32,8 @@ if TYPE_CHECKING:
 
 def install_review(wizard: SyncWizard) -> None:
     """Offer direct verification points without hiding the recording window."""
+    from avialsync.ui import sync_live_preview
+
     wizard._review_controls = QWidget(wizard._results)
     row = QHBoxLayout(wizard._review_controls)
     row.setContentsMargins(0, 0, 0, 0)
@@ -49,10 +51,33 @@ def install_review(wizard: SyncWizard) -> None:
         (tr("End"), 1.0),
     ):
         action = menu.addAction(text)
-        action.setToolTip(tr("Seek to an observed event to compare the recordings."))
+        action.setToolTip(
+            tr("Temporarily preview this alignment on the timeline and seek to an observed event.")
+        )
         action.triggered.connect(lambda _checked=False, part=fraction: seek_check(wizard, part))
         actions.append(action)
     row.addWidget(wizard._check_button)
+
+    live_btn = QPushButton(tr("Preview on timeline"), wizard._review_controls)
+    live_btn.setCheckable(True)
+    live_btn.setAccessibleName(tr("Preview on timeline"))
+    live_btn.setAccessibleDescription(
+        tr(
+            "Temporarily show the proposed alignment on video panes and plots; "
+            "automatically reverts if cancelled."
+        )
+    )
+    live_btn.setToolTip(live_btn.accessibleDescription())
+    live_btn.toggled.connect(
+        lambda checked: (
+            sync_live_preview.apply_live_preview(wizard)
+            if checked
+            else sync_live_preview.restore_live_preview(wizard)
+        )
+    )
+    wizard._live_preview_toggle = live_btn
+    row.addWidget(live_btn)
+
     row.addStretch(1)
     overflow = MenuGlyphButton("more", tr("Alignment result options"), wizard._review_controls)
     overflow.setAccessibleDescription(tr("Export the proposed alignment and its evidence."))
@@ -73,6 +98,9 @@ def install_review(wizard: SyncWizard) -> None:
 def set_review_enabled(wizard: SyncWizard, enabled: bool) -> None:
     wizard._review_controls.setVisible(enabled)
     wizard._check_button.setEnabled(enabled and bool(wizard.proposal and wizard.proposal.matches))
+    live_btn = wizard._live_preview_toggle
+    if live_btn is not None:
+        live_btn.setEnabled(enabled and bool(wizard.proposal and wizard.proposal.applicable))
     for index, button in enumerate(wizard._review_buttons):
         if button is not None:
             button.setEnabled(
@@ -259,9 +287,12 @@ def quality_line(proposal: SyncProposal) -> str:
 
 
 def seek_check(wizard: SyncWizard, fraction: float) -> None:
-    """Seek to actual matched evidence rather than inventing verification points."""
+    """Temporarily preview the proposed fit on the timeline and seek to matched evidence."""
+    from avialsync.ui import sync_live_preview
+
     proposal = wizard.proposal
     if proposal is not None and proposal.matches:
+        sync_live_preview.apply_live_preview(wizard)
         index = round(fraction * (len(proposal.matches) - 1))
         wizard.seek_requested.emit(proposal.matches[index].reference_time)
 
@@ -316,28 +347,35 @@ def export_report(window: MainWindow | None, wizard: SyncWizard | None = None) -
     if window is None or not hasattr(window, "_run_job"):
         return
     from avialsync.engine.sync_report import SyncReportWorker
+    from avialsync.ui.controllers.artifact_write_controller import show_exported
+    from avialsync.ui.export_destinations import default_recording_folder
     from avialsync.ui.sync_lifecycle import source_mapping
 
     proposal = wizard.proposal if wizard else None
     if wizard is not None and proposal is None:
         return
+    default_target = default_recording_folder(window) / "alignment.json"
     chosen, _ = QFileDialog.getSaveFileName(
-        window, tr("Export Alignment Report"), "alignment.json", tr("JSON reports (*.json)")
+        window,
+        tr("Export Alignment Report"),
+        str(default_target),
+        tr("JSON reports (*.json)"),
     )
     if not chosen:
         return
+    target_path = Path(chosen)
     records = window.accepted_alignment_records() if wizard is None else ()
     mappings = {}
     for record in records:
         mapping = source_mapping(window, record.target_id)
         if mapping is not None:
             mappings[record.target_id] = mapping.copy()
-    worker = SyncReportWorker(Path(chosen), proposal, records, mappings)
+    worker = SyncReportWorker(target_path, proposal, records, mappings)
 
     def configure(_thread: QThread) -> None:
         worker.finished.connect(
             on_ui_thread(
-                lambda _path: window.notifications.show_success(tr("Alignment report saved.")),
+                lambda _path: show_exported(window, tr("Alignment report saved."), target_path),
                 window,
             )
         )

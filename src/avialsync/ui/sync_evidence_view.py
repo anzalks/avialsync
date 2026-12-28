@@ -149,7 +149,7 @@ class SyncEvidenceView(QWidget):
         # four to one, and a whole-period lag error is a line of correct slope
         # sitting in the wrong place. Neither is visible in a residual at all.
         self._pairing = pg.PlotWidget(viewBox=NavigableViewBox())
-        self._pairing.setLabel("left", "Target time (s)")
+        self._pairing.setLabel("left", tr("Target time (s)"))
         self._pairing.showGrid(x=True, y=True, alpha=0.2)
         self._pairing.setMinimumHeight(180)
         self._pairing.setMenuEnabled(False)
@@ -163,7 +163,7 @@ class SyncEvidenceView(QWidget):
         # recording nine hours into its own time base turns the axis into
         # "34.5 ks" -- a quantity nobody reasons in. The domain goes in the
         # label instead, and `show_proposal` states the origin it is relative to.
-        self._plot.setLabel("left", "Residual (ms)")
+        self._plot.setLabel("left", tr("Residual (ms)"))
         self._plot.showGrid(x=True, y=True, alpha=0.2)
         self._plot.setMinimumHeight(180)
         # A managed menu replaces pyqtgraph's own, which offers Downsample and
@@ -656,11 +656,13 @@ class SyncEvidenceView(QWidget):
             # trend inside its own spread.
             if drift_across > scatter and drift_across > _TREND_FLOOR_MS:
                 notes.append(
-                    f"Residuals trend by {drift_across:.3f} ms across the recording, "
-                    "so some timing difference the fit did not absorb remains."
+                    tr(
+                        "Residuals trend by {drift_ms:.3f} ms across the recording, "
+                        "so some timing difference the fit did not absorb remains."
+                    ).format(drift_ms=drift_across)
                 )
             else:
-                notes.append("Residuals are scattered evenly, with no remaining trend.")
+                notes.append(tr("Residuals are scattered evenly, with no remaining trend."))
 
         # From the counts, not the presented list: that is capped at a few
         # hundred evidence points and understated a large rejection.
@@ -669,17 +671,26 @@ class SyncEvidenceView(QWidget):
         rejected = max(0, total - fit.matched_count)
         if rejected:
             notes.append(
-                f"{rejected} of {total} reference events found no partner "
-                f"({100.0 * rejected / max(total, 1):.0f}%)."
+                tr("{rejected} of {total} reference events found no partner ({rate:.0f}%).").format(
+                    rejected=rejected,
+                    total=total,
+                    rate=100.0 * rejected / max(total, 1),
+                )
             )
         outside = fit.reference_count - total if fit.overlap_reference_count else 0
         if outside > 0:
-            notes.append(f"{outside} more fall outside this recording and were not expected to.")
+            notes.append(
+                tr("{outside} more fall outside this recording and were not expected to.").format(
+                    outside=outside
+                )
+            )
 
         if proposal.fit.matched_count < 10:
             notes.append(
-                "Few matches: an offset fitted from this many events is easily "
-                "moved by one bad one."
+                tr(
+                    "Few matches: an offset fitted from this many events is easily "
+                    "moved by one bad one."
+                )
             )
 
         return " ".join(notes)

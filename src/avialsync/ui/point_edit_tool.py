@@ -20,7 +20,15 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 from PySide6.QtCore import QEvent, Qt, Signal
-from PySide6.QtGui import QColor, QContextMenuEvent, QMouseEvent, QPainter, QPen, QWheelEvent
+from PySide6.QtGui import (
+    QColor,
+    QContextMenuEvent,
+    QKeyEvent,
+    QMouseEvent,
+    QPainter,
+    QPen,
+    QWheelEvent,
+)
 from PySide6.QtWidgets import QApplication, QWidget
 
 from avialsync.core.point_edits import PointEditStore, PointKey, PointMove
@@ -214,6 +222,24 @@ class PointEditMixin(QWidget):
         if self._drag is None:
             return None
         return self._drag.name, self._drag.position
+
+    def cancel_active_drag(self) -> bool:
+        """Abort an in-progress point drag and restore the pre-drag coordinate."""
+        if self._drag is None:
+            return False
+        self._drag = None
+        self._loupe_video_xy = None
+        self.setCursor(Qt.CursorShape.OpenHandCursor if self._hover else Qt.CursorShape.CrossCursor)
+        self.update()
+        self.drag_preview_changed.emit()
+        return True
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        """Cancel an active drag when Escape is pressed directly on the overlay."""
+        if event.key() == Qt.Key.Key_Escape and self.cancel_active_drag():
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     # ── what the drag draws ──────────────────────────────────────────
 

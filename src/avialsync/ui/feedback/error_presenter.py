@@ -41,6 +41,7 @@ from avialsync.core.errors import (
     SyncEvidenceError,
     WheelFitError,
 )
+from avialsync.ui.i18n import tr
 
 __all__ = ["Recovery", "PresentedError", "present", "presentation_for"]
 
@@ -57,12 +58,17 @@ class Recovery:
 #: The standard actions. A presenter names them; the caller wires the ones it
 #: can perform and drops the rest, rather than offering a button that does
 #: nothing.
-LOCATE = Recovery("locate", "Locate file…")
-RETRY = Recovery("retry", "Retry")
-OPEN_LOG = Recovery("open_log", "Open log")
-COPY_DIAGNOSTICS = Recovery("copy_diagnostics", "Copy diagnostics")
-CHOOSE_COLUMN = Recovery("choose_column", "Choose a column…")
-REIMPORT = Recovery("reimport", "Re-import with different settings…")
+LOCATE = Recovery("locate", tr("Locate file…"))
+RETRY = Recovery("retry", tr("Retry"))
+OPEN_LOG = Recovery("open_log", tr("Open log"))
+COPY_DIAGNOSTICS = Recovery("copy_diagnostics", tr("Copy diagnostics"))
+CHOOSE_COLUMN = Recovery("choose_column", tr("Choose a column…"))
+REIMPORT = Recovery("reimport", tr("Re-import with different settings…"))
+
+
+def _translate_recoveries(recoveries: tuple[Recovery, ...]) -> tuple[Recovery, ...]:
+    """Re-translate recovery labels dynamically against the active catalogue."""
+    return tuple(Recovery(item.action_id, tr(item.label)) for item in recoveries)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -104,12 +110,12 @@ def _register(
 @_register(SourceOpenError)
 def _source_open(error: BaseException) -> PresentedError:
     return PresentedError(
-        title="That file could not be opened",
-        cause=(
+        title=tr("That file could not be opened"),
+        cause=tr(
             "The file may have moved, be on a disconnected drive, or be in a format "
             "AvialSync has no loader for. Everything else in the session is unaffected."
         ),
-        recoveries=(LOCATE, RETRY, COPY_DIAGNOSTICS),
+        recoveries=_translate_recoveries((LOCATE, RETRY, COPY_DIAGNOSTICS)),
         details=str(error),
     )
 
@@ -117,12 +123,12 @@ def _source_open(error: BaseException) -> PresentedError:
 @_register(FileUnreadableError)
 def _unreadable(error: BaseException) -> PresentedError:
     return PresentedError(
-        title="That file could not be read",
-        cause=(
+        title=tr("That file could not be read"),
+        cause=tr(
             "The file was found but could not be parsed. It may be truncated, still "
             "being written by the acquisition system, or not the format it looks like."
         ),
-        recoveries=(LOCATE, RETRY, COPY_DIAGNOSTICS),
+        recoveries=_translate_recoveries((LOCATE, RETRY, COPY_DIAGNOSTICS)),
         details=str(error),
     )
 
@@ -130,13 +136,13 @@ def _unreadable(error: BaseException) -> PresentedError:
 @_register(CodecUnsupportedError)
 def _codec(error: BaseException) -> PresentedError:
     return PresentedError(
-        title="That video uses a codec AvialSync cannot decode",
-        cause=(
+        title=tr("That video uses a codec AvialSync cannot decode"),
+        cause=tr(
             "The container opened but its video stream is in an unsupported format. "
             "Generating a proxy converts it to something playable without touching "
             "the original recording."
         ),
-        recoveries=(COPY_DIAGNOSTICS,),
+        recoveries=_translate_recoveries((COPY_DIAGNOSTICS,)),
         details=str(error),
     )
 
@@ -145,11 +151,13 @@ def _codec(error: BaseException) -> PresentedError:
 def _missing_column(error: BaseException) -> PresentedError:
     available = getattr(error, "available", [])
     column = getattr(error, "column", "")
-    listed = ", ".join(available[:12]) or "none"
+    listed = ", ".join(available[:12]) or tr("none")
     return PresentedError(
-        title=f"No column named {column!r}",
-        cause=f"The file was read, but that column is not in it. It has: {listed}.",
-        recoveries=(CHOOSE_COLUMN, REIMPORT),
+        title=tr("No column named {column!r}").format(column=column),
+        cause=tr("The file was read, but that column is not in it. It has: {listed}.").format(
+            listed=listed
+        ),
+        recoveries=_translate_recoveries((CHOOSE_COLUMN, REIMPORT)),
         details=str(error),
     )
 
@@ -157,15 +165,22 @@ def _missing_column(error: BaseException) -> PresentedError:
 @_register(NonMonotonicTimeError)
 def _non_monotonic(error: BaseException) -> PresentedError:
     row = getattr(error, "row", None)
-    where = f" at row {row}" if row is not None else ""
-    return PresentedError(
-        title="Timestamps go backwards in that file",
-        cause=(
-            f"Time steps backwards{where}, so samples cannot be placed on the master "
+    if row is not None:
+        cause = tr(
+            "Time steps backwards at row {row}, so samples cannot be placed on the master "
             "clock in order. This usually means a wrapped counter, a concatenated "
             "recording, or the wrong column chosen as time."
-        ),
-        recoveries=(REIMPORT, COPY_DIAGNOSTICS),
+        ).format(row=row)
+    else:
+        cause = tr(
+            "Time steps backwards, so samples cannot be placed on the master "
+            "clock in order. This usually means a wrapped counter, a concatenated "
+            "recording, or the wrong column chosen as time."
+        )
+    return PresentedError(
+        title=tr("Timestamps go backwards in that file"),
+        cause=cause,
+        recoveries=_translate_recoveries((REIMPORT, COPY_DIAGNOSTICS)),
         details=str(error),
     )
 
@@ -173,13 +188,13 @@ def _non_monotonic(error: BaseException) -> PresentedError:
 @_register(CacheError)
 def _cache(error: BaseException) -> PresentedError:
     return PresentedError(
-        title="The import cache could not be used",
-        cause=(
+        title=tr("The import cache could not be used"),
+        cause=tr(
             "The parsed copy in AvialSync's cache folder could not be read or written. "
             "Your recording is untouched — cache writes are atomic, so the previous "
             "cache is still valid. Check free space and the cache folder's permissions."
         ),
-        recoveries=(RETRY, OPEN_LOG, COPY_DIAGNOSTICS),
+        recoveries=_translate_recoveries((RETRY, OPEN_LOG, COPY_DIAGNOSTICS)),
         details=str(error),
     )
 
@@ -187,13 +202,13 @@ def _cache(error: BaseException) -> PresentedError:
 @_register(LoaderContractError)
 def _loader_contract(error: BaseException) -> PresentedError:
     return PresentedError(
-        title="A format plugin returned data AvialSync cannot use",
-        cause=(
+        title=tr("A format plugin returned data AvialSync cannot use"),
+        cause=tr(
             "The file is readable; the plugin that read it returned chunks that do "
             "not line up. This is a defect in the plugin rather than in your data, "
             "so the diagnostics are worth sending to whoever maintains it."
         ),
-        recoveries=(COPY_DIAGNOSTICS, OPEN_LOG),
+        recoveries=_translate_recoveries((COPY_DIAGNOSTICS, OPEN_LOG)),
         details=str(error),
     )
 
@@ -201,13 +216,13 @@ def _loader_contract(error: BaseException) -> PresentedError:
 @_register(SyncAmbiguityError)
 def _sync_ambiguous(error: BaseException) -> PresentedError:
     return PresentedError(
-        title="The alignment evidence fits more than one answer",
-        cause=(
+        title=tr("The alignment evidence fits more than one answer"),
+        cause=tr(
             "Several offsets match the events equally well, so accepting one would "
             "be a guess. Nothing has been changed. Narrow the evidence — a longer "
             "span, or a channel with a less regular pattern — and try again."
         ),
-        recoveries=(RETRY,),
+        recoveries=_translate_recoveries((RETRY,)),
         details=str(error),
     )
 
@@ -215,13 +230,13 @@ def _sync_ambiguous(error: BaseException) -> PresentedError:
 @_register(SyncEvidenceError)
 def _sync_evidence(error: BaseException) -> PresentedError:
     return PresentedError(
-        title="There is not enough evidence to align these sources",
-        cause=(
+        title=tr("There is not enough evidence to align these sources"),
+        cause=tr(
             "Too few events matched to fit an offset worth trusting. Nothing has "
             "been changed. A manual offset is available if the recordings have no "
             "shared events to match."
         ),
-        recoveries=(RETRY,),
+        recoveries=_translate_recoveries((RETRY,)),
         details=str(error),
     )
 
@@ -229,13 +244,13 @@ def _sync_evidence(error: BaseException) -> PresentedError:
 @_register(ExportError)
 def _export(error: BaseException) -> PresentedError:
     return PresentedError(
-        title="That export was not written",
-        cause=(
+        title=tr("That export was not written"),
+        cause=tr(
             "The file you asked for could not be produced. Nothing in the open "
             "session changed, and no recording was touched — check free space, "
             "folder permissions, and that the destination is still reachable."
         ),
-        recoveries=(RETRY, OPEN_LOG, COPY_DIAGNOSTICS),
+        recoveries=_translate_recoveries((RETRY, OPEN_LOG, COPY_DIAGNOSTICS)),
         details=str(error),
     )
 
@@ -243,13 +258,13 @@ def _export(error: BaseException) -> PresentedError:
 @_register(CalibrationError)
 def _calibration(error: BaseException) -> PresentedError:
     return PresentedError(
-        title="The camera calibration could not be used",
-        cause=(
+        title=tr("The camera calibration could not be used"),
+        cause=tr(
             "Nothing places these cameras in one 3D frame, so points clicked in "
             "each view cannot be combined. Your recordings are unchanged. Point at "
             "the rig's calibration.toml, or fit one from this session's tracking."
         ),
-        recoveries=(RETRY, COPY_DIAGNOSTICS),
+        recoveries=_translate_recoveries((RETRY, COPY_DIAGNOSTICS)),
         details=str(error),
     )
 
@@ -257,13 +272,13 @@ def _calibration(error: BaseException) -> PresentedError:
 @_register(WheelFitError)
 def _wheel_fit(error: BaseException) -> PresentedError:
     return PresentedError(
-        title="The clicked bars do not determine a wheel",
-        cause=(
+        title=tr("The clicked bars do not determine a wheel"),
+        cause=tr(
             "No wheel was added and nothing was changed. Click both ends of two or "
             "three neighbouring bars, each in at least two cameras, and check the "
             "bar count."
         ),
-        recoveries=(RETRY,),
+        recoveries=_translate_recoveries((RETRY,)),
         details=str(error),
     )
 
@@ -271,12 +286,12 @@ def _wheel_fit(error: BaseException) -> PresentedError:
 @_register(AvialSyncError)
 def _generic(error: BaseException) -> PresentedError:
     return PresentedError(
-        title="That did not work",
-        cause=(
+        title=tr("That did not work"),
+        cause=tr(
             "The operation failed and was stopped. Your recordings and the open "
             "session are unchanged."
         ),
-        recoveries=(RETRY, COPY_DIAGNOSTICS),
+        recoveries=_translate_recoveries((RETRY, COPY_DIAGNOSTICS)),
         details=str(error),
     )
 
@@ -293,12 +308,12 @@ def presentation_for(error: BaseException) -> PresentedError:
         if builder is not None:
             return builder(error)
     return PresentedError(
-        title="Something went wrong",
-        cause=(
+        title=tr("Something went wrong"),
+        cause=tr(
             "An unexpected error stopped the operation. Your recordings and the "
             "open session are unchanged."
         ),
-        recoveries=(COPY_DIAGNOSTICS, OPEN_LOG),
+        recoveries=_translate_recoveries((COPY_DIAGNOSTICS, OPEN_LOG)),
         details=f"{type(error).__name__}: {error}",
     )
 

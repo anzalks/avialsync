@@ -150,6 +150,8 @@ class PropsPanel(QWidget):
     motion_apply_requested = Signal(str, str)
     prop_selected = Signal(str, str)
     remove_prop_requested = Signal(str, str)
+    new_prop_requested = Signal()
+    rename_prop_requested = Signal(str, str)
 
     def __init__(self, store: PropStore, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -162,6 +164,7 @@ class PropsPanel(QWidget):
         self._can_previous = False
         self._can_undo_click = False
         self._saving_available = False
+        self._draft_new_record = False
         self.setAccessibleName(tr("Physical props inspector"))
         root_layout = QVBoxLayout(self)
         self.kind = QComboBox(self)
@@ -189,7 +192,23 @@ class PropsPanel(QWidget):
         self.ladders = QComboBox(self)
         self.ladders.setAccessibleName(tr("Saved props of this kind"))
         self.ladders.setAccessibleDescription(tr("Select a saved prop of the selected kind."))
-        self.ladders.currentIndexChanged.connect(self._selection_changed)
+        self.ladders.currentIndexChanged.connect(self._on_saved_combo_changed)
+        self.new_prop_button = QPushButton(tr("New"), self)
+        self.new_prop_button.setAccessibleName(tr("Start a new prop draft"))
+        self.new_prop_button.setAccessibleDescription(
+            tr("Clear selection to enter a new prop without overwriting the saved one.")
+        )
+        self.new_prop_button.clicked.connect(self.new_prop_requested)
+        self.rename_prop_button = QPushButton(tr("Rename…"), self)
+        self.rename_prop_button.setAccessibleName(tr("Rename selected saved prop"))
+        self.rename_prop_button.setAccessibleDescription(
+            tr("Rename the currently selected physical prop (undoable).")
+        )
+        self.rename_prop_button.clicked.connect(
+            lambda: self.rename_prop_requested.emit(
+                str(self.kind.currentData()), self.current_prop()
+            )
+        )
         # Labelled, in the order they are used: what kind, which saved one,
         # or a name for a new one.
         self._header_form = header = QFormLayout()
@@ -202,6 +221,7 @@ class PropsPanel(QWidget):
         record_row = QFormLayout()
         record_row.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         record_row.addRow(self.records.save_button, self.records.remove_button)
+        record_row.addRow(self.new_prop_button, self.rename_prop_button)
         root_layout.addLayout(record_row)
         self.records.save_requested.connect(
             lambda: self.save_record_requested.emit(
@@ -1138,6 +1158,7 @@ class PropsPanel(QWidget):
         self.empty_note.setVisible(kind != "wheel" and not any(True for _ in self._store))
 
     def _kind_changed(self) -> None:
+        self._draft_new_record = False
         kind = str(self.kind.currentData() or "ladder")
         self.name.clear()
         self.name.setVisible(kind != "wheel")
@@ -1203,13 +1224,15 @@ class PropsPanel(QWidget):
             )
 
     def _show_step_tag(self, _row: int) -> None:
-        """Show the selected step's own tag so re-tagging starts from it."""
+        """Show the selected step's own label and tag so editing starts from it."""
         prop = self._store.get(self.current_prop())
         step_id = self._selected_step()
         if not isinstance(prop, Ladder) or not step_id:
             return
         step = next((item for item in prop.steps if item.step_id == step_id), None)
         if step is not None:
+            if not self._drafting:
+                self.step_label.setText(step.label)
             self.step_irregular.setCurrentIndex(
                 max(0, self.step_irregular.findData(step.irregular))
             )
@@ -1224,8 +1247,22 @@ class PropsPanel(QWidget):
         if self.current_prop() and self._selected_step():
             self.move_step_requested.emit(self.current_prop(), self._selected_step(), offset)
 
+    def begin_new_prop_draft(self) -> None:
+        """Unselect saved props so edits configure a brand-new prop record."""
+        self._draft_new_record = True
+        self.ladders.blockSignals(True)
+        self.ladders.setCurrentIndex(-1)
+        self.ladders.blockSignals(False)
+        self.name.clear()
+        if self.kind.currentData() != "wheel":
+            self.name.setFocus()
+        self._refresh_steps()
+        self._update_record_availability()
+        self._update_step_enablement()
+        self._update_motion_enablement()
+
     def refresh(self) -> None:
-        """Reflect the accepted store, preserving the current selection."""
+        """Reflect the accepted store, preserving the current selection or new-prop draft."""
         selected = self.current_prop()
         kind = str(self.kind.currentData() or "ladder")
         self.ladders.blockSignals(True)
@@ -1233,28 +1270,42 @@ class PropsPanel(QWidget):
         for prop in self._store:
             if prop_kind(prop) == kind:
                 self.ladders.addItem(prop.name, prop.name)
-        at = self.ladders.findData(selected)
-        self.ladders.setCurrentIndex(at if at >= 0 else 0)
+        if self._draft_new_record:
+            self.ladders.setCurrentIndex(-1)
+        else:
+            at = self.ladders.findData(selected)
+            self.ladders.setCurrentIndex(at if at >= 0 else (0 if self.ladders.count() else -1))
         self.ladders.blockSignals(False)
         self._refresh_empty_note()
         self._update_record_availability()
         self._refresh_steps()
         self._update_step_enablement()
-        self._selection_changed()
+        if not self._draft_new_record and not self._drafting:
+            self._selection_changed()
         self._update_motion_enablement()
 
     def select(self, name: str) -> None:
         """Select a saved prop in the current kind page."""
+        self._draft_new_record = False
         index = self.ladders.findData(name)
         if index >= 0:
-            self.ladders.setCurrentIndex(index)
+            if self.ladders.currentIndex() == index:
+                self._selection_changed()
+            else:
+                self.ladders.setCurrentIndex(index)
 
     def select_prop(self, name: str, kind: str) -> None:
         """Switch to and select one newly accepted prop."""
+        self._draft_new_record = False
         index = self.kind.findData(kind)
         if index >= 0 and index != self.kind.currentIndex():
             self.kind.setCurrentIndex(index)
         self.select(name)
+
+    def _on_saved_combo_changed(self, index: int) -> None:
+        if index >= 0:
+            self._draft_new_record = False
+        self._selection_changed()
 
     def _selection_changed(self) -> None:
         kind = str(self.kind.currentData() or "")
@@ -1329,6 +1380,13 @@ class PropsPanel(QWidget):
         kind = str(self.kind.currentData() or "ladder")
         selected = self._store.get(self.current_prop())
         exists = selected is not None and prop_kind(selected) == kind
+        self.rename_prop_button.setEnabled(exists)
+        self.rename_prop_button.setToolTip(
+            self.rename_prop_button.accessibleDescription()
+            if exists
+            else tr("Select a saved prop first.")
+        )
+        self.new_prop_button.setEnabled(self.ladders.count() > 0 and not self._draft_new_record)
         self.records.set_available(
             can_save=self._saving_available and (exists or kind in ("belt", "ball", "arena")),
             can_remove=exists,
@@ -1350,8 +1408,17 @@ class PropsPanel(QWidget):
         The ladder editor is on show before any ladder exists, and each of these
         used to accept the click and then do nothing, without saying why.
         """
-        has_ladder = isinstance(self._store.get(self.current_prop()), Ladder)
-        has_step = has_ladder and bool(self._selected_step())
+        prop_obj = self._store.get(self.current_prop())
+        has_ladder = isinstance(prop_obj, Ladder)
+        sel_step_id = self._selected_step()
+        cur_step = (
+            next((s for s in prop_obj.steps if s.step_id == sel_step_id), None)
+            if isinstance(prop_obj, Ladder) and sel_step_id
+            else None
+        )
+        has_step = cur_step is not None
+        typed_label = self.step_label.text().strip()
+        can_relabel = bool(cur_step is not None and typed_label and typed_label != cur_step.label)
         row = self.steps.currentRow()
         no_ladder = tr("Add a ladder first.")
         no_step = tr("Select a saved step first.")
@@ -1364,7 +1431,7 @@ class PropsPanel(QWidget):
             (self.remove_step, has_step, no_step),
             (
                 self.relabel_step,
-                has_step and bool(self.step_label.text().strip()),
+                can_relabel,
                 tr("Select a saved step and type its new label first."),
             ),
             (self.up, has_step and row > 0, no_step),

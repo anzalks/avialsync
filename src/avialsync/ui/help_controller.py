@@ -70,9 +70,17 @@ class HelpController(QObject):
     @Slot(str)
     def open_project_url(self, label: str) -> None:
         """Open a destination declared by the installed package."""
+        from avialsync import __version__
+
         url = project_urls().get(label)
         if url:
             QDesktopServices.openUrl(QUrl(url))
+            if label == "Changelog":
+                self._window.notifications.show_success(
+                    tr("Running AvialSync {version} — opened releases page to compare.").format(
+                        version=__version__
+                    )
+                )
         else:
             self._window.notifications.show_warning(
                 tr("No {label} link is declared for this build.").format(label=label)
@@ -82,14 +90,29 @@ class HelpController(QObject):
         """Open *page* of the published guide, built on ``[project.urls]``."""
         QDesktopServices.openUrl(QUrl(docs_url(page)))
 
+    def _full_diagnostics_report(self) -> str:
+        """Assemble machine, plugin, and stored preference diagnostics."""
+        from avialsync.ui.diagnostics import format_diagnostics
+        from avialsync.ui.preferences_dialog import settings_report
+
+        diagnostics = dict(getattr(self._window, "_diag", {}))
+        diagnostics["plugin_errors"] = self._window._registry.plugin_errors
+        return "\n\n".join(
+            (
+                format_diagnostics(diagnostics),
+                settings_report(self._window.registry.plugin_settings()),
+            )
+        )
+
     @Slot()
     def report_a_problem(self) -> None:
-        """Copy build details and open the issue tracker."""
+        """Copy build details, diagnostics, and preferences, then open the issue tracker."""
         clipboard = QApplication.clipboard()
         if clipboard is not None:
-            clipboard.setText(version_report())
+            payload = "\n\n".join((version_report(), self._full_diagnostics_report()))
+            clipboard.setText(payload)
             self._window.notifications.show_success(
-                tr("Version details copied — paste them into the report.")
+                tr("Version and diagnostics details copied — paste them into the report.")
             )
         self.open_project_url("Issues")
 
@@ -228,10 +251,5 @@ class HelpController(QObject):
 
     @Slot()
     def show_diagnostics(self) -> None:
-        """Show current machine and plugin diagnostics."""
-        from avialsync.ui.diagnostics import format_diagnostics
-
-        diagnostics = dict(getattr(self._window, "_diag", {}))
-        diagnostics["plugin_errors"] = self._window._registry.plugin_errors
-        text = format_diagnostics(diagnostics)
-        show_text(self._window, tr("Diagnostics"), text)
+        """Show current machine, plugin, and stored preference diagnostics."""
+        show_text(self._window, tr("Diagnostics"), self._full_diagnostics_report())

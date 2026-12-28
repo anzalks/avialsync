@@ -110,6 +110,7 @@ class SweepWindowControl(QWidget):
         self._last_master_t = 0.0
         self._sweep_start: float | None = None
         self._manual_start: float | None = None
+        self._center_playhead = False
         self._pending_window_seconds: float | None = None
         self._slider_drag_active = False
 
@@ -184,6 +185,21 @@ class SweepWindowControl(QWidget):
     def last_master_time(self) -> float:
         """Return the latest master-clock value supplied by the player."""
         return self._last_master_t
+
+    @property
+    def center_playhead(self) -> bool:
+        """Return True when the window follows the playhead centered continuously."""
+        return self._center_playhead
+
+    def set_center_playhead(self, enabled: bool) -> None:
+        """Enable or disable continuous playhead-centered windowing."""
+        flag = bool(enabled)
+        if self._center_playhead == flag:
+            return
+        self._center_playhead = flag
+        if flag:
+            self._manual_start = None
+        self._sweep_start = None
 
     def set_bounds(self, t0: float, t1: float) -> None:
         """Set master bounds and anchor all future sweeps to their start."""
@@ -274,6 +290,10 @@ class SweepWindowControl(QWidget):
         if self._manual_start is not None:
             sweep_start = self._manual_start
             phase = bounded_t - sweep_start
+        elif self._center_playhead:
+            desired = bounded_t - 0.5 * duration
+            sweep_start = min(max(desired, t0), max(t0, t1 - duration)) if t1 > t0 else desired
+            phase = bounded_t - sweep_start
         else:
             elapsed = max(0.0, bounded_t - t0)
             sweep_start = t0 + math.floor(elapsed / duration) * duration
@@ -352,9 +372,19 @@ class SweepWindowControl(QWidget):
         if not changed:
             self._sync_widgets()
             return
+        old_duration = self._window_seconds
         self._window_seconds = duration
         self._sweep_start = None
-        self._manual_start = None
+        if self._manual_start is not None:
+            t0, t1 = self._bounds
+            if t1 > t0 and duration >= (t1 - t0) - 1e-9:
+                self._manual_start = None
+            else:
+                center = self._manual_start + 0.5 * old_duration
+                desired = center - 0.5 * duration
+                self._manual_start = (
+                    min(max(desired, t0), max(t0, t1 - duration)) if t1 > t0 else desired
+                )
         self._sync_widgets()
         self.window_changed.emit(self._window_seconds)
 

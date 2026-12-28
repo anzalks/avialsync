@@ -92,9 +92,12 @@ class PlotCanvasNavigator(QObject):
         self, graphics: pg.GraphicsLayoutWidget, local_pos: QPointF
     ) -> pg.ViewBox | None:
         scene_pos = graphics.mapToScene(local_pos.toPoint())
-        if self._pane.view_mode != "stacked":
-            vb = self._pane._mode_view.plot_item.vb
-            return vb if vb.sceneBoundingRect().contains(scene_pos) else vb
+        if graphics is self._pane._mode_view.graphics_layout:
+            mode_view = self._pane._mode_view
+            for p_item in (mode_view.plot_item, *mode_view._extra_plots):
+                if p_item is not None and p_item.vb.sceneBoundingRect().contains(scene_pos):
+                    return p_item.vb
+            return mode_view.plot_item.vb if mode_view.plot_item is not None else None
         for ch in self._pane.channels:
             if ch.visible and ch.plot_item.scene() is graphics.scene():
                 vb = ch.plot_item.vb
@@ -110,6 +113,9 @@ class PlotCanvasNavigator(QObject):
         zoom_mod = bool(
             mods & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier)
         )
+        alt_mod = bool(mods & Qt.KeyboardModifier.AltModifier) and not zoom_mod
+        if alt_mod:
+            return self._handle_y_wheel(graphics, event)
         if not zoom_mod:
             return False
         if self._pane.sweep_start is None or self._pane.window_duration <= 0:
@@ -128,6 +134,34 @@ class PlotCanvasNavigator(QObject):
         steps = delta / 120.0
         new_dur = old_dur * (_ZOOM_FACTOR_PER_STEP**steps)
         self._pane.zoom_around_cursor(new_dur, anchor_view_t, frac)
+        event.accept()
+        return True
+
+    def _handle_y_wheel(self, graphics: pg.GraphicsLayoutWidget, event: QWheelEvent) -> bool:
+        delta = event.angleDelta().y() or event.pixelDelta().y()
+        if delta == 0:
+            return True
+        scene_pos = graphics.mapToScene(event.position().toPoint())
+        factor = _ZOOM_FACTOR_PER_STEP ** (delta / 120.0)
+        if graphics is self._pane._mode_view.graphics_layout:
+            if not self._pane._mode_view.zoom_y_at_scene_pos(scene_pos, factor):
+                return False
+            event.accept()
+            return True
+        target = next(
+            (
+                ch
+                for ch in self._pane.channels
+                if ch.visible
+                and ch.plot_item.scene() is graphics.scene()
+                and ch.plot_item.vb.sceneBoundingRect().contains(scene_pos)
+            ),
+            None,
+        )
+        if target is None:
+            return False
+        anchor_y = float(target.plot_item.vb.mapSceneToView(scene_pos).y())
+        self._pane.scale_channel_y(target, factor, anchor_y)
         event.accept()
         return True
 
@@ -173,6 +207,7 @@ class PlotCanvasNavigator(QObject):
         if event.button() not in (Qt.MouseButton.MiddleButton, Qt.MouseButton.LeftButton):
             return False
         self._pan = None
+        self.suppress_click = False
         viewport.unsetCursor()
         event.accept()
         return True

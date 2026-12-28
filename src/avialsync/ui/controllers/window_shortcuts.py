@@ -77,13 +77,13 @@ class KeyboardActions:
     def _playback(self) -> None:
         ctx = self.context
         self.add(
-            "Play / Pause",
+            tr("Play / Pause"),
             "Playback",
             lambda: ctx.transport.play_toggled.emit(not ctx.clock.state.playing),
             Qt.Key.Key_Space,
         )
         self.add(
-            "Step back 1 frame",
+            tr("Step back 1 frame"),
             "Playback",
             lambda: ctx.transport.frame_step_requested.emit(-1),
             Qt.Key.Key_Left,
@@ -91,7 +91,7 @@ class KeyboardActions:
             repeatable=True,
         )
         self.add(
-            "Step forward 1 frame",
+            tr("Step forward 1 frame"),
             "Playback",
             lambda: ctx.transport.frame_step_requested.emit(1),
             Qt.Key.Key_Right,
@@ -99,14 +99,14 @@ class KeyboardActions:
             repeatable=True,
         )
         self.add(
-            "Jump back 1 second",
+            tr("Jump back 1 second"),
             "Playback",
             lambda: ctx.transport.jump_requested.emit(-1.0),
             "Shift+Left",
             repeatable=True,
         )
         self.add(
-            "Jump forward 1 second",
+            tr("Jump forward 1 second"),
             "Playback",
             lambda: ctx.transport.jump_requested.emit(1.0),
             "Shift+Right",
@@ -115,17 +115,17 @@ class KeyboardActions:
 
     def _navigation(self) -> None:
         ctx = self.context
-        self.add("Shuttle reverse", "Playback", ctx.transport.shuttle_reverse, "J")
-        self.add("Pause", "Playback", ctx.transport.shuttle_pause, "K")
-        self.add("Shuttle forward", "Playback", ctx.transport.shuttle_forward, "L")
+        self.add(tr("Shuttle reverse"), "Playback", ctx.transport.shuttle_reverse, "J")
+        self.add(tr("Pause"), "Playback", ctx.transport.shuttle_pause, "K")
+        self.add(tr("Shuttle forward"), "Playback", ctx.transport.shuttle_forward, "L")
         self.add(
-            "Jump to start",
+            tr("Jump to start"),
             "Playback",
             lambda: ctx.player.seek(ctx.clock.state.bounds[0]),
             Qt.Key.Key_Home,
         )
         self.add(
-            "Jump to end",
+            tr("Jump to end"),
             "Playback",
             lambda: ctx.player.seek(ctx.clock.state.bounds[1]),
             Qt.Key.Key_End,
@@ -133,9 +133,13 @@ class KeyboardActions:
 
     def _marking(self) -> None:
         ctx = self.context
-        self.add("Set A/B in-point", "Marking", ctx.transport.ab_in, Qt.Key.Key_BracketLeft, "I")
-        self.add("Set A/B out-point", "Marking", ctx.transport.ab_out, Qt.Key.Key_BracketRight, "O")
-        act_flag = self.add("Add marker at playhead", "Marking", ctx.annotate, "M")
+        self.add(
+            tr("Set A/B in-point"), "Marking", ctx.transport.ab_in, Qt.Key.Key_BracketLeft, "I"
+        )
+        self.add(
+            tr("Set A/B out-point"), "Marking", ctx.transport.ab_out, Qt.Key.Key_BracketRight, "O"
+        )
+        act_flag = self.add(tr("Add marker at playhead"), "Marking", ctx.annotate, "M")
         act_flag.setToolTip(
             tr(
                 "Flag the current frame across all cameras (M). "
@@ -145,7 +149,7 @@ class KeyboardActions:
         if ctx.ethogram_trigger is not None:
             for digit in range(1, 10):
                 self.add(
-                    f"Ethogram behavior {digit}",
+                    tr("Ethogram behavior {digit}").format(digit=digit),
                     "Marking",
                     lambda d=digit: ctx.ethogram_trigger(d),  # type: ignore[misc]
                     str(digit),
@@ -153,10 +157,10 @@ class KeyboardActions:
 
     def _view(self) -> None:
         ctx = self.context
-        self.add("Cycle theme", "View", ctx.cycle_theme, "Ctrl+T")
-        self.add("Plot zoom in", "View", ctx.plots.zoom_in, "+", repeatable=True)
-        self.add("Plot zoom out", "View", ctx.plots.zoom_out, "-", repeatable=True)
-        self.add("Keyboard shortcuts (alias)", "View", ctx.show_shortcuts, "?")
+        self.add(tr("Cycle theme"), "View", ctx.cycle_theme, "Ctrl+T")
+        self.add(tr("Plot zoom in"), "View", ctx.plots.zoom_in, "+", repeatable=True)
+        self.add(tr("Plot zoom out"), "View", ctx.plots.zoom_out, "-", repeatable=True)
+        self.add(tr("Keyboard shortcuts (alias)"), "View", ctx.show_shortcuts, "?")
 
 
 def refresh_letter_shortcuts(actions: Sequence[QAction], letters: set[str]) -> None:

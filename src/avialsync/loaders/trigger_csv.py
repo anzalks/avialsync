@@ -17,18 +17,26 @@ weaker model for it.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import csv
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import polars as pl
 
-from avialsync.core.errors import FileUnreadableError
+from avialsync.core.errors import FileUnreadableError, SyncEvidenceError
 from avialsync.core.source import TriggerSource
-from avialsync.core.triggers import TriggerKind, extract_pulses
+from avialsync.core.triggers import TrainSpec, TriggerKind, extract_pulses
 
-__all__ = ["LEVEL", "TIMESTAMPS", "TriggerCSVSource", "describe_config"]
+__all__ = [
+    "LEVEL",
+    "TIMESTAMPS",
+    "TrainSpec",
+    "TriggerCSVSource",
+    "describe_config",
+    "preview_trigger_counts",
+]
 
 #: A column sampled alongside the data; the events are its transitions.
 LEVEL = "level"
@@ -36,23 +44,53 @@ LEVEL = "level"
 TIMESTAMPS = "timestamps"
 _CSV_BATCH_ROWS = 250_000
 
-#: Column names that are a time axis, in the spellings labs actually use.
-_TIME_NAMES = (
-    "time",
-    "t",
-    "timestamp",
-    "timestamps",
-    "time_s",
-    "time_ms",
-    "time_us",
-    "timestamp_ms",
-    "timestamp_us",
-    "seconds",
-    "sec",
-)
+_UNIT_SCALE: dict[str, float] = {"s": 1.0, "ms": 1e-3, "us": 1e-6, "ns": 1e-9}
 
-#: Column names that look like a logical line worth offering as a train.
+#: Column names that are a time axis, in the spellings labs actually use.
+_TIME_NAMES: frozenset[str] = frozenset(
+    {
+        "time",
+        "timestamp",
+        "timestamps",
+        "t",
+        "seconds",
+        "sec",
+        "time_s",
+        "time_ms",
+        "time_us",
+        "time_ns",
+        "timestamp_s",
+        "timestamp_ms",
+        "timestamp_us",
+        "timestamp_ns",
+        "sample_time",
+    }
+)
+_TIME_PREFIXES: tuple[str, ...] = ("time ", "time(", "timestamp ", "timestamp(")
+
+#: Column names that look like a logical line worth ranking first as a train.
 _TRIGGER_HINTS = ("ttl", "trigger", "strobe", "sync", "pulse", "exposure", "frame", "event")
+
+
+def _is_time_column(header_name: str) -> bool:
+    """Return whether *header_name* identifies a time or timestamp axis."""
+    lowered = header_name.strip().lower()
+    return lowered in _TIME_NAMES or lowered.startswith(_TIME_PREFIXES)
+
+
+def _has_trigger_hint(header_name: str) -> bool:
+    """Return whether *header_name* carries a known TTL/trigger substring."""
+    lowered = header_name.strip().lower()
+    return any(hint in lowered for hint in _TRIGGER_HINTS)
+
+
+def _infer_time_unit(time_column: str) -> str:
+    """Infer ``s``, ``ms``, ``us``, or ``ns`` from a header suffix when present."""
+    lowered = time_column.strip().lower()
+    for unit in ("ns", "us", "ms"):
+        if lowered.endswith((f"_{unit}", f"({unit})", f"[{unit}]", f" {unit}")):
+            return unit
+    return "s"
 
 
 def describe_config(config: dict[str, Any]) -> str:
@@ -119,12 +157,10 @@ class TriggerCSVSource(TriggerSource):
         if path.is_dir() or path.suffix.lower() not in (".csv", ".tsv", ".txt"):
             return 0.0
         header = _peek_header(path)
-        if not header:
+        if not header or not any(_is_time_column(name) for name in header):
             return 0.0
-        lowered = [name.strip().lower() for name in header]
-        if not any(name in _TIME_NAMES for name in lowered):
-            return 0.0
-        if any(hint in name for name in lowered for hint in _TRIGGER_HINTS):
+        non_time = [name for name in header if not _is_time_column(name)]
+        if any(_has_trigger_hint(name) for name in non_time):
             return 0.9
         return 0.2
 
@@ -132,41 +168,49 @@ class TriggerCSVSource(TriggerSource):
     def suggest_trains(cls, path: Path) -> list[dict[str, Any]]:
         """A starting configuration the user corrects, never one applied silently.
 
-        Every suggestion is `sync_train`: the weakest kind that is still useful.
-        Guessing `frame_strobe` would be guessing about wiring this file cannot
-        describe, and that guess decides whether an exact per-frame mapping is
-        allowed -- the one decision that must not be made for the user.
+        Includes all non-time columns in the header (hint-matching columns ranked
+        first) so DAQ exports naming lines ``cam0``, ``din0``, ``dio1``, ``gpio0``,
+        ``ch0``, or ``stim_time`` are never dropped. Every level suggestion starts
+        as ``sync_train`` so frame-strobe topology is never guessed silently.
         """
         header = _peek_header(path)
-        lowered = [name.strip().lower() for name in header]
-        time_column = next((header[i] for i, name in enumerate(lowered) if name in _TIME_NAMES), "")
-        trains = [
-            {
-                "id": header[index],
-                "column": header[index],
-                "kind": str(TriggerKind.SYNC_TRAIN),
-                "mode": LEVEL,
-                "threshold": 0.5,
-            }
-            for index, name in enumerate(lowered)
-            if name not in _TIME_NAMES and any(hint in name for hint in _TRIGGER_HINTS)
+        if not header:
+            return []
+        time_index = next((i for i, col in enumerate(header) if _is_time_column(col)), -1)
+        time_column = header[time_index] if time_index >= 0 else ""
+        non_time = [
+            col for idx, col in enumerate(header) if idx != time_index and not _is_time_column(col)
         ]
-        if not trains and time_column and len(header) == 1:
+        ordered = [
+            *[col for col in non_time if _has_trigger_hint(col)],
+            *[col for col in non_time if not _has_trigger_hint(col)],
+        ]
+        default_mode = LEVEL if time_column else TIMESTAMPS
+        default_kind = (
+            str(TriggerKind.SYNC_TRAIN) if time_column else str(TriggerKind.SPARSE_EVENTS)
+        )
+        trains: list[dict[str, Any]] = [
+            {
+                "id": col,
+                "column": col,
+                "kind": default_kind,
+                "mode": default_mode,
+                "threshold": 0.5,
+                "active_low": False,
+            }
+            for col in ordered
+        ]
+        if not trains and time_column:
             trains = [
                 {
                     "id": "events",
                     "column": time_column,
                     "kind": str(TriggerKind.SPARSE_EVENTS),
                     "mode": TIMESTAMPS,
+                    "active_low": False,
                 }
             ]
-        unit = (
-            "ms"
-            if time_column.lower().endswith("_ms")
-            else "us"
-            if time_column.lower().endswith("_us")
-            else "s"
-        )
+        unit = _infer_time_unit(time_column)
         return [{"time_column": time_column, "time_unit": unit, "trains": trains}] if trains else []
 
     # ── the contract ─────────────────────────────────────────────────
@@ -204,33 +248,38 @@ class TriggerCSVSource(TriggerSource):
         column = str(train["column"])
         self._require_column(column)
         unit = str(self._config.get("time_unit", "s"))
-        if unit not in {"s", "ms", "us"}:
+        if unit not in _UNIT_SCALE:
             raise FileUnreadableError(
-                "Choose seconds, milliseconds, or microseconds for trigger timestamps."
+                "Choose seconds, milliseconds, microseconds, or nanoseconds for trigger timestamps."
             )
-        scale = {"s": 1.0, "ms": 0.001, "us": 0.000001}[unit]
-        path = self._path
-
+        scale = _UNIT_SCALE[unit]
         if str(train.get("mode", LEVEL)) == TIMESTAMPS:
-            parts: list[np.ndarray] = []
-            try:
-                batches = iter(
-                    pl.scan_csv(path, separator=self._separator)
-                    .select(column)
-                    .collect_batches(chunk_size=_CSV_BATCH_ROWS)
-                )
-                for batch in batches:
-                    arr = batch.get_column(column).cast(pl.Float64).to_numpy() * scale
-                    parts.append(arr[np.isfinite(arr)])
-            except Exception as error:  # noqa: BLE001
-                raise FileUnreadableError(f"{self._name()} could not be read: {error}") from error
-            times = np.concatenate(parts) if parts else np.empty(0, dtype=np.float64)
-            if len(times) and np.any(np.diff(times) <= 0):
-                times = np.unique(times)
-            # A list of instants has no second edge, so no duration is known.
-            # Saying None is the honest answer; a zero would be a measurement.
-            return times, None
+            return self._read_timestamp_train(self._path, column, scale)
+        return self._read_level_train(self._path, train_id, train, column, scale)
 
+    def _read_timestamp_train(
+        self, path: Path, column: str, scale: float
+    ) -> tuple[np.ndarray, None]:
+        parts: list[np.ndarray] = []
+        try:
+            batches = iter(
+                pl.scan_csv(path, separator=self._separator)
+                .select(column)
+                .collect_batches(chunk_size=_CSV_BATCH_ROWS)
+            )
+            for batch in batches:
+                arr = batch.get_column(column).cast(pl.Float64).to_numpy() * scale
+                parts.append(arr[np.isfinite(arr)])
+        except Exception as error:  # noqa: BLE001
+            raise FileUnreadableError(f"{self._name()} could not be read: {error}") from error
+        times = np.concatenate(parts) if parts else np.empty(0, dtype=np.float64)
+        if len(times) and np.any(np.diff(times) <= 0):
+            times = np.unique(times)
+        return times, None
+
+    def _read_level_train(
+        self, path: Path, train_id: str, train: dict[str, Any], column: str, scale: float
+    ) -> tuple[np.ndarray, np.ndarray | None]:
         time_column = str(self._config.get("time_column", ""))
         self._require_column(time_column)
         max_interval = 0.0
@@ -261,25 +310,24 @@ class TriggerCSVSource(TriggerSource):
                 if len(t_chunk) == 0:
                     continue
                 if prev_last_time is not None:
-                    boundary_dt = float(t_chunk[0] - prev_last_time)
-                    if np.isfinite(boundary_dt) and boundary_dt > max_interval:
-                        max_interval = boundary_dt
+                    dt = float(t_chunk[0] - prev_last_time)
+                    max_interval = dt if np.isfinite(dt) and dt > max_interval else max_interval
                 if len(t_chunk) > 1:
                     diffs = np.diff(t_chunk)
-                    valid_diffs = diffs[np.isfinite(diffs) & (diffs > 0.0)]
-                    if len(valid_diffs):
-                        chunk_max = float(valid_diffs.max())
-                        if chunk_max > max_interval:
-                            max_interval = chunk_max
+                    valid = diffs[np.isfinite(diffs) & (diffs > 0.0)]
+                    if len(valid):
+                        max_interval = max(max_interval, float(valid.max()))
                 prev_last_time = float(t_chunk[-1])
                 yield t_chunk, v_chunk
 
+        active_low = bool(train.get("active_low", self._config.get("active_low", False)))
         pulses = extract_pulses(
             _iter_level_chunks(),
             source_id=f"{self._name()}:{train_id}",
             kind=TriggerKind(self.kind_of(train_id)),
             threshold=float(train.get("threshold", 0.5)),
             min_interval=float(train.get("min_interval", 0.0)),
+            active_low=active_low,
         )
         self._resolutions[train_id] = max_interval
         self._incomplete[train_id] = pulses.incomplete_count
@@ -352,6 +400,74 @@ class TriggerCSVSource(TriggerSource):
                 self._require_column(str(self._config.get("time_column", "")))
 
 
+def _rate_from_times(times: np.ndarray) -> tuple[int, float | None]:
+    """Compute ``(event_count, median_rate_hz)`` from extracted pulse timestamps."""
+    count = int(len(times))
+    if count < 2:
+        return count, None
+    median_dt = float(np.median(np.diff(times)))
+    return (count, float(1.0 / median_dt)) if median_dt > 0.0 else (count, None)
+
+
+def _preview_one_spec(
+    df: pl.DataFrame,
+    time_column: str,
+    scale: float,
+    spec: TrainSpec,
+) -> tuple[int, float | None]:
+    """Evaluate pulse count and median Hz for one :class:`TrainSpec` over *df*."""
+    if spec.column not in df.columns:
+        return 0, None
+    if spec.mode == TIMESTAMPS:
+        arr = df.get_column(spec.column).cast(pl.Float64, strict=False).to_numpy() * scale
+        times = arr[np.isfinite(arr)]
+        if len(times) > 1 and np.any(np.diff(times) <= 0):
+            times = np.unique(times)
+        return _rate_from_times(times)
+    if time_column not in df.columns:
+        return 0, None
+    t_raw = df.get_column(time_column).cast(pl.Float64, strict=False).to_numpy() * scale
+    v_raw = df.get_column(spec.column).cast(pl.Float64, strict=False).to_numpy()
+    valid_t = np.isfinite(t_raw)
+    try:
+        pulses = extract_pulses(
+            [(t_raw[valid_t], v_raw[valid_t])],
+            source_id=f"preview:{spec.column}",
+            kind=TriggerKind(str(spec.kind)),
+            threshold=float(spec.threshold),
+            min_interval=max(0.0, float(spec.min_interval)),
+            active_low=bool(spec.active_low),
+        )
+    except (SyncEvidenceError, ValueError):
+        return 0, None
+    return _rate_from_times(pulses.times)
+
+
+def preview_trigger_counts(
+    path: Path,
+    time_column: str,
+    time_unit: str,
+    specs: Sequence[TrainSpec],
+    max_rows: int = 50_000,
+) -> dict[str, tuple[int, float | None]]:
+    """Return ``{column: (event_count, median_rate_hz)}`` on a bounded CSV prefix."""
+    if not specs:
+        return {}
+    if time_unit not in _UNIT_SCALE:
+        raise FileUnreadableError(
+            "Choose seconds, milliseconds, microseconds, or nanoseconds for trigger timestamps."
+        )
+    if max_rows <= 0 or not path.is_file():
+        return {spec.column: (0, None) for spec in specs}
+    separator = "\t" if path.suffix.lower() == ".tsv" else ","
+    try:
+        df = pl.read_csv(path, separator=separator, n_rows=max_rows)
+    except Exception:  # noqa: BLE001 - preview never crashes on malformed prefix
+        return {spec.column: (0, None) for spec in specs}
+    scale = _UNIT_SCALE[time_unit]
+    return {spec.column: _preview_one_spec(df, time_column, scale, spec) for spec in specs}
+
+
 def _peek_header(path: Path) -> list[str]:
     """The first row's field names, without reading the file in."""
     try:
@@ -359,5 +475,9 @@ def _peek_header(path: Path) -> list[str]:
             first = handle.readline()
     except OSError:
         return []
+    stripped = first.rstrip("\r\n")
+    if not stripped:
+        return []
     separator = "\t" if path.suffix.lower() == ".tsv" else ","
-    return [field.strip() for field in first.rstrip("\r\n").split(separator) if field.strip()]
+    parsed = next(csv.reader([stripped], delimiter=separator), [])
+    return [field.strip() for field in parsed if field.strip()]

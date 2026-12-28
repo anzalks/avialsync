@@ -14,15 +14,30 @@ from collections.abc import Iterable
 import numpy as np
 
 
+def _marker_edges(markers: Iterable[tuple[float, float | None, str]]) -> Iterable[float]:
+    for start, end, _color in markers:
+        yield float(start)
+        if end is not None:
+            yield float(end)
+
+
+def _segment_edges(segments: Iterable[tuple[float, float, str]]) -> Iterable[float]:
+    for start, end, _name in segments:
+        yield float(start)
+        yield float(end)
+
+
 def lane_times(payload: object) -> np.ndarray:
     """Sorted instants a keyboard step can land on in one lane."""
     times: Iterable[float]
     if hasattr(payload, "events"):
-        times = (time for time, _ in payload.events)
+        accepted = (float(time) for time, _ in payload.events)
+        candidates = (float(time) for time, _ in getattr(payload, "candidates", ()))
+        times = (*accepted, *candidates)
     elif hasattr(payload, "markers"):
-        times = (start for start, _end, _ in payload.markers)
+        times = _marker_edges(payload.markers)
     elif hasattr(payload, "segments"):
-        times = (start for start, _end, _ in payload.segments)
+        times = _segment_edges(payload.segments)
     elif hasattr(payload, "start") and hasattr(payload, "end"):
         whole = ((payload.start, payload.end),)
         spans = getattr(payload, "spans", ()) or whole

@@ -7,6 +7,7 @@ from functools import lru_cache
 from typing import TYPE_CHECKING
 
 from avialsync.core.channel_reader import ChannelKey
+from avialsync.core.commands import SetChannelVisibleCommand
 from avialsync.ui.i18n import tr
 from avialsync.ui.plot_modes import PLOT_MODE_STACKED
 
@@ -49,11 +50,19 @@ def _on_roi_clicked(window: MainWindow, roi_id: str) -> None:
         return
     row = matched[0]
     if not row.visible:
-        window.sidebar.set_channel_visible(row.name, True, row.reader.source_id)
-        window.plot_pane.set_channel_visible(row.reader.key, True)
-    if window.plot_pane.view_mode != PLOT_MODE_STACKED:
-        window.plot_pane.set_view_mode(PLOT_MODE_STACKED)
-    window.plot_pane.scroll_to_channel(row.reader.key)
+        src_id = row.reader.source_id
+        if hasattr(window, "document") and hasattr(window, "_mutations"):
+            window.document.execute(
+                SetChannelVisibleCommand(source_id=src_id, channel=row.name, visible=True),
+                window._mutations,
+            )
+        else:
+            window.sidebar.set_channel_visible(row.name, True, src_id)
+            window.plot_pane.set_channel_visible(row.reader.key, True)
+    if window.plot_pane.view_mode == PLOT_MODE_STACKED:
+        window.plot_pane.scroll_to_channel(row.reader.key)
+    else:
+        window.plot_pane._refresh_mode_view()
     window.statusBar().showMessage(
         tr("Selected {roi} → plot trace {channel}").format(roi=roi_id, channel=row.name),
         2500,

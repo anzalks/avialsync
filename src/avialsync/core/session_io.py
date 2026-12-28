@@ -100,6 +100,7 @@ def parse_marker_entries(data: dict[str, Any], factory: Callable[..., _EntryT]) 
             t_end=float(m["t_end"]) if m.get("t_end") is not None else None,
             label=m.get("label", ""),
             video_frames=list(m.get("video_frames", [])),
+            comment=str(m.get("comment", "") or ""),
         )
         for m in data.get("markers", [])
     ]
@@ -166,14 +167,37 @@ def parse_sync_provenance(data: dict[str, Any], factory: Callable[..., _EntryT])
     ]
 
 
+def _normalize_trigger_config(raw: object) -> dict[str, Any]:
+    """Sanitise a stored trigger configuration dictionary and any ``active_low`` flags."""
+    if not isinstance(raw, dict):
+        return {}
+    cfg = dict(raw)
+    raw_trains = cfg.get("trains")
+    if isinstance(raw_trains, list):
+        cfg["trains"] = [
+            {
+                **train,
+                **(
+                    {"active_low": parse_session_bool(train["active_low"])}
+                    if "active_low" in train
+                    else {}
+                ),
+            }
+            for train in raw_trains
+            if isinstance(train, dict)
+        ]
+    return cfg
+
+
 def parse_trigger_entries(data: dict[str, Any], factory: Callable[..., _EntryT]) -> list[_EntryT]:
     """Deserialise ``triggers`` records from *data* using *factory*."""
     return [
         factory(
             path=str(item["path"]),
-            config=dict(item.get("config", {})),
+            config=_normalize_trigger_config(item.get("config", {})),
             offset=float(item.get("offset", 0.0)),
             drift_ms_per_hour=float(item.get("drift_ms_per_hour", 0.0)),
+            active_low=parse_session_bool(item.get("active_low", False)),
         )
         for item in data.get("triggers", [])
     ]
@@ -199,6 +223,43 @@ def parse_roi_calibrations(raw: object) -> dict[str, dict[str, Any]]:
         for camera, cal in raw.items()
         if camera and isinstance(cal, dict) and cal
     }
+
+
+def parse_physical_pose_mappings(raw: object) -> dict[str, dict[str, Any]]:
+    """Deserialise per-source physical pose mapping dictionaries from a session payload."""
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        str(source_id): dict(cfg)
+        for source_id, cfg in raw.items()
+        if source_id and isinstance(cfg, dict)
+    }
+
+
+def parse_ethogram_slots(raw: object) -> list[dict[str, Any]]:
+    """Deserialise ethogram hotkey slot dictionaries from a session payload."""
+    if not isinstance(raw, (list, tuple)):
+        return []
+    return [dict(item) for item in raw if isinstance(item, dict)]
+
+
+def parse_session_bool(raw: object, default: bool = False) -> bool:
+    """Return *raw* when it is a ``bool``, otherwise *default*."""
+    return raw if isinstance(raw, bool) else default
+
+
+def parse_nonnegative_int(raw: object, default: int = 0) -> int:
+    """Return *raw* as a non-negative ``int``, rejecting booleans and invalid values."""
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return default
+    if not np.isfinite(raw) or raw < 0:
+        return default
+    return int(raw)
+
+
+def parse_session_str(raw: object, default: str = "") -> str:
+    """Return *raw* when it is a ``str``, otherwise *default*."""
+    return raw if isinstance(raw, str) else default
 
 
 def exact_pair_filename(master: NDArray[np.float64], source: NDArray[np.float64]) -> str:

@@ -29,26 +29,29 @@ def build_help_menu(window: MainWindow, menu: QMenuBar, _reg: Register) -> QMenu
     window.__dict__.setdefault("_menus", []).append(help_menu)
 
     window._act_review_workflow = help_menu.addAction(tr("Review Workflow…"))
+    window._act_review_workflow.setProperty("av_id", "view_review_workflow")
     window._act_review_workflow.setToolTip(
         tr("Open a task guide for checking timing, alignment, and observations")
     )
     window._act_review_workflow.triggered.connect(window._help_controller.show_review_workflow)
-    _reg(window._act_review_workflow, "View")
+    _reg(window._act_review_workflow, "Help")
 
     # Shortcuts dialog: F1 primary (HelpContents); "?" alias added in _setup_shortcuts
     # Commands — searchable by name. The menus are deep enough now that
     # finding a command is the problem, not typing it.
     act = help_menu.addAction(tr("Commands…"))
+    act.setProperty("av_id", "view_commands")
     act.setShortcut(QKeySequence("Ctrl+Shift+P"))
     act.setToolTip(tr("Search every command by name"))
     act.triggered.connect(window._show_command_palette)
-    _reg(act, "View")
+    _reg(act, "Help")
 
     window._act_shortcuts = help_menu.addAction(tr("Keyboard Shortcuts…"))
+    window._act_shortcuts.setProperty("av_id", "view_keyboard_shortcuts")
     window._act_shortcuts.setShortcut(QKeySequence(QKeySequence.StandardKey.HelpContents))
     window._act_shortcuts.setToolTip(tr("View or customize keyboard shortcuts (F1 or ?)"))
     window._act_shortcuts.triggered.connect(window._show_shortcuts)
-    _reg(window._act_shortcuts, "View")
+    _reg(window._act_shortcuts, "Help")
 
     _add_first_session_tutorial(window, help_menu, _reg)
     _add_reference_and_about_actions(window, help_menu, _reg)
@@ -96,10 +99,11 @@ def _add_reference_and_about_actions(window: MainWindow, help_menu: QMenu, _reg:
 def _add_first_session_tutorial(window: MainWindow, help_menu: QMenu, _reg: Register) -> None:
     """The tutorial the docs already carry, one click from the app."""
     window._act_first_session = help_menu.addAction(tr("First Session Tutorial"))
+    window._act_first_session.setProperty("av_id", "view_first_session_tutorial")
     window._act_first_session.setToolTip(
         tr("Open the step-by-step tutorial for a first recording session")
     )
     window._act_first_session.triggered.connect(
         lambda _checked=False: window._help_controller.open_docs_page(FIRST_SESSION_PAGE)
     )
-    _reg(window._act_first_session, "View")
+    _reg(window._act_first_session, "Help")

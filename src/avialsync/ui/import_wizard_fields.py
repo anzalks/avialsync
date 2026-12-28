@@ -6,10 +6,21 @@ are the parts that read the whole form rather than one control.
 
 from __future__ import annotations
 
+import datetime
 from typing import TYPE_CHECKING, cast
+from zoneinfo import available_timezones
 
 from PySide6.QtCore import Qt, QTimeZone
-from PySide6.QtWidgets import QGroupBox, QHeaderView, QTableWidgetItem, QVBoxLayout
+from PySide6.QtWidgets import (
+    QComboBox,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLineEdit,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
 
 from avialsync.ui.i18n import tr
 from avialsync.ui.import_time_check import (
@@ -23,6 +34,109 @@ from avialsync.ui.tables import ThemedTable
 
 if TYPE_CHECKING:
     from avialsync.ui.import_wizard import ImportWizard
+
+_COMMON_TIMEZONES: tuple[tuple[str, str], ...] = (
+    ("UTC", "UTC"),
+    ("Local system time", "local"),
+    ("US/Eastern (ET)", "US/Eastern"),
+    ("US/Central (CT)", "US/Central"),
+    ("US/Mountain (MT)", "US/Mountain"),
+    ("America/Phoenix (MST)", "America/Phoenix"),
+    ("US/Pacific (PT)", "US/Pacific"),
+    ("Europe/London (GMT/BST)", "Europe/London"),
+    ("Europe/Berlin (CET/CEST)", "Europe/Berlin"),
+    ("Asia/Tokyo (JST)", "Asia/Tokyo"),
+    ("Asia/Kolkata (IST)", "Asia/Kolkata"),
+    ("Australia/Sydney (AEST)", "Australia/Sydney"),
+)
+
+
+def build_timezone_row(wizard: ImportWizard) -> QWidget:
+    """Build the full IANA timezone combo paired with an inline search filter."""
+    combo = QComboBox()
+    combo.setAccessibleName(tr("Timezone"))
+    combo.setMaxVisibleItems(18)
+    wizard._tz_combo = combo
+
+    search = QLineEdit()
+    search.setPlaceholderText(tr("Filter time zones…"))
+    search.setClearButtonEnabled(True)
+    search.setAccessibleName(tr("Filter time zones"))
+    wizard._tz_filter = search
+
+    common_ids = {val for _lbl, val in _COMMON_TIMEZONES}
+    all_iana = sorted(
+        z for z in available_timezones() if z not in common_ids and not z.startswith("Etc/")
+    )
+
+    def _populate(filter_text: str) -> None:
+        prev_data = str(combo.currentData() or "")
+        needle = filter_text.strip().lower()
+        blocked = combo.blockSignals(True)
+        try:
+            combo.clear()
+            combo.addItem(tr("Choose a time zone…"), "")
+            for label, val in _COMMON_TIMEZONES:
+                disp = tr(label)
+                if not needle or needle in disp.lower() or needle in val.lower():
+                    combo.addItem(disp, val)
+            matching_iana = [z for z in all_iana if not needle or needle in z.lower()]
+            if matching_iana and combo.count() > 1:
+                combo.insertSeparator(combo.count())
+            for zone_name in matching_iana:
+                combo.addItem(zone_name, zone_name)
+            idx = combo.findData(prev_data) if prev_data else -1
+            if idx >= 0:
+                combo.setCurrentIndex(idx)
+            elif needle and combo.count() == 2:
+                combo.setCurrentIndex(1)
+            else:
+                combo.setCurrentIndex(0)
+        finally:
+            combo.blockSignals(blocked)
+        wizard._refresh_validity()
+
+    _populate("")
+    search.textChanged.connect(_populate)
+    combo.currentIndexChanged.connect(lambda _i: wizard._refresh_validity())
+
+    container = QWidget()
+    row = QHBoxLayout(container)
+    row.setContentsMargins(0, 0, 0, 0)
+    row.addWidget(combo, 2)
+    row.addWidget(search, 1)
+    return container
+
+
+def blocking_reason(wizard: ImportWizard) -> str:
+    """Return a specific plain-language reason Import cannot proceed, or ``""``."""
+    if not wizard._headers:
+        return tr(
+            "No columns were detected in this file. Check separator, skip rows, and encoding."
+        )
+    if not wizard._time_col_combo.currentText():
+        return tr("Choose which column holds the timestamps.")
+    if wizard._fmt_combo.currentData() == "custom" and not wizard._custom_fmt.text().strip():
+        return tr("Enter a custom timestamp format (for example %Y-%m-%d %H:%M:%S.%f).")
+    if wizard._anchor_chk.isChecked():
+        raw_anchor = wizard._anchor_date.text().strip()
+        if not raw_anchor:
+            return tr("Enter the anchor date, or turn off “Use anchor date”.")
+        try:
+            datetime.date.fromisoformat(raw_anchor)
+        except ValueError:
+            return tr("Enter a valid anchor date in YYYY-MM-DD format.")
+    if wizard._timezone_needed() and not wizard._tz_combo.currentData():
+        return tr(
+            "Choose the time zone these clock times were written in: "
+            "the timestamps do not state one."
+        )
+    if wizard._time_values() and not wizard._time_parse_ok:
+        return tr(
+            "The time column does not parse with the selected format. "
+            "Choose a matching Format or Time column."
+        )
+    return ""
 
 
 def build_units_group(wizard: ImportWizard) -> QGroupBox:
@@ -96,6 +210,8 @@ def refresh_time_check(wizard: ImportWizard) -> None:
     )
     needed = wizard._timezone_needed()
     wizard._tz_combo.setEnabled(needed)
+    if hasattr(wizard, "_tz_filter"):
+        wizard._tz_filter.setEnabled(needed)
     wizard._tz_combo.setToolTip(
         tr("The zone these clock times were written in.")
         if needed
@@ -103,6 +219,7 @@ def refresh_time_check(wizard: ImportWizard) -> None:
     )
     values = wizard._time_values()
     if not values:
+        wizard._time_parse_ok = False
         wizard._time_check.setText("")
         return
     zone = str(wizard._tz_combo.currentData() or "") or "UTC"
@@ -122,10 +239,12 @@ def refresh_time_check(wizard: ImportWizard) -> None:
         fmt,
     )
     if summary is None:
+        wizard._time_parse_ok = False
         wizard._time_check.setText(
             tr("The time column does not parse with this format; check Format.")
         )
         return
+    wizard._time_parse_ok = True
     rate = 1.0 / summary.step_s if summary.step_s > 0 else 0.0
     text = tr("Reads as: starts {start} · {rows} rows span {span} s · step {step} ms").format(
         start=summary.start,

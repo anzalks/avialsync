@@ -15,6 +15,7 @@ from PySide6.QtGui import (
     QDragEnterEvent,
     QDropEvent,
     QResizeEvent,
+    QShowEvent,
 )
 from PySide6.QtWidgets import (
     QApplication,
@@ -451,7 +452,6 @@ class MainWindow(QMainWindow):
 
     def _init_media_panes(self) -> None:
         """The video grid, 3D and imaging panes, plots, transport, and view tools."""
-        # UI Components
         self.video_grid = VideoGrid(self)
         self.rig_paths = RigPathsContext(
             video_paths=lambda: list(self.video_grid.pane_paths()),
@@ -463,9 +463,6 @@ class MainWindow(QMainWindow):
             frame_index=lambda index, t: int(self.video_grid.panes[index].frame_record_at(t)[0]),
         )
         self.video_grid.set_point_edits(self.point_edits)
-        # What a marker is *drawing* once a flip is accepted. Installed
-        # here, beside the store it belongs with, so a pane created later gets
-        # both from the same place.
         self.video_grid.set_identity_resolver(
             lambda source_id, name, index: identity_controller.data_point_for(
                 self, source_id, name, index
@@ -507,6 +504,7 @@ class MainWindow(QMainWindow):
         self.data_streams = self.transport.detach_data_streams()
         self.view_toolbar = ViewToolbar(self)
         self.plot_pane.view_window_changed.connect(self.transport.set_plot_viewport)
+        self.transport.viewport_pan_requested.connect(self.plot_pane.set_manual_view_start)
         self.plot_pane.hover_time_changed.connect(self.transport.set_hover_time)
         self.plot_pane.seek_requested.connect(self._on_plot_seek_requested)
 
@@ -626,6 +624,7 @@ class MainWindow(QMainWindow):
         self._content_splitter = self._workspace.content
         self._pane_proportions = self._workspace.proportions
         self._pane_resize_timer = self._workspace.resize_timer
+        self.transport.overview.evidence_changed.connect(self._pane_resize_timer.start)
         self._enforce_splitter_policy()
         self._apply_default_splitter_sizes()
         self._workspace.mount()
@@ -828,8 +827,14 @@ class MainWindow(QMainWindow):
         nothing_loaded = not self._anything_loaded()
         empty_state.setVisible(nothing_loaded)
         self.video_grid.refresh_empty()
+        if hasattr(self, "readout_panel"):
+            self.readout_panel.empty_note.button.setVisible(not nothing_loaded)
+        if hasattr(self, "message_panel"):
+            self.message_panel._empty.button.setVisible(not nothing_loaded)
         if self._empty_layout_ready:
             self._apply_empty_layout(nothing_loaded)
+            if not nothing_loaded:
+                self._pane_resize_timer.start()
         # The grid's floor stays where `VideoGrid` set it, in every state. It
         # was raised to the empty state's own minimum here for one commit, so
         # five stacked controls would stop drawing as 2 px slivers; that made
@@ -840,6 +845,11 @@ class MainWindow(QMainWindow):
     def _apply_empty_layout(self, empty: bool) -> None:
         """Retain the existing window-owned saved layout for persistence."""
         self._empty_layout_saved = self._workspace.apply_empty(empty, self._empty_layout_saved)
+
+    @property
+    def workspace(self) -> workspace_layout.WorkspaceLayout:
+        """Public access to the workspace layout authority."""
+        return self._workspace
 
     def _launch_demo(self) -> None:
         """Generate and open the sample session.
@@ -1049,14 +1059,20 @@ class MainWindow(QMainWindow):
     # ── Measure delta ────────────────────────────────────────────────
 
     def _on_measure_changed(self, t_a: float, t_b: float) -> None:
-        """Forward measure pins to ReadoutPanel with live camera states."""
-        camera_states = []
-        for pane in self.video_grid.panes:
-            fps = getattr(pane, "_fps", 0.0) or 0.0
-            t_pos = getattr(pane, "_t_pos", t_a)  # best-effort; fallback to t_a
-            label = getattr(pane, "_label", "cam")
-            camera_states.append((label, t_pos, fps))
-        self.readout_panel.show_delta(t_a, t_b, camera_states or None)
+        """Forward measure pins to ReadoutPanel with camera labels and frame counts."""
+        dt = abs(t_b - t_a)
+        states: list[tuple[str, float, float]] = []
+        for path, pane in zip(self.video_grid.pane_paths(), self.video_grid.panes, strict=False):
+            label = getattr(pane, "_label_text", "") or Path(path).name
+            nom_fps = getattr(pane, "_nominal_fps", 0.0) or 0.0
+            fps = float(pane.displayed_frame_rate_now() or nom_fps)
+            ft = getattr(pane, "_frame_times", None)
+            if dt > 1e-9 and ft is not None and len(ft):
+                fa, _ = pane.frame_record_at(min(t_a, t_b))
+                fb, _ = pane.frame_record_at(max(t_a, t_b))
+                fps = abs(fb - fa) / dt
+            states.append((label, float(pane.time_pos), fps))
+        self.readout_panel.show_delta(t_a, t_b, states or None)
 
     # ── Time display mode and session placement (controllers/timebase.py) ──
 
@@ -1124,6 +1140,12 @@ class MainWindow(QMainWindow):
 
     # ── Geometry persistence ─────────────────────────────────────────
 
+    def showEvent(self, event: QShowEvent) -> None:
+        """Apply remembered pane ratios once the window takes its real geometry."""
+        super().showEvent(event)
+        if getattr(self, "_empty_layout_ready", False):
+            self._pane_proportions.reapply()
+
     def resizeEvent(self, event: QResizeEvent) -> None:
         """Rescale the panes with the window instead of letting one absorb it all.
 
@@ -1156,23 +1178,27 @@ class MainWindow(QMainWindow):
     def _open_session(self) -> None:
         session_controller.open_session(self)
 
-    def _reset_session(self) -> None:
-        """Clear the workspace, reversibly.
+    def _has_recoverable_work(self) -> bool:
+        return bool(
+            self._anything_loaded()
+            or self.annotation_store.markers
+            or self.message_store.messages()
+            or len(self.point_edits) > 0
+            or self.identity_swaps.source_ids()
+            or len(self.custom_markers) > 0
+            or list(self.props_app.store)
+            or self.roi_store.all_cameras()
+            or self.roi_store.all_calibrations()
+        )
 
-        Reset is one sidebar click that drops every pane, annotation, and
-        recorded message. It is the one command allowed a bulk snapshot,
-        because there is no compact way to describe "everything that was open"
-        -- so it is captured here, before the clear.
-        """
-        if not self._recording_suspended:
+    def _reset_session(self) -> None:
+        """Clear the workspace, reversibly."""
+        if not self._recording_suspended and self._has_recoverable_work():
             try:
                 command = ResetSessionCommand()
                 command.snapshot = self._mutations.capture_workspace()
             except Exception:
-                # Reset is the escape hatch: it is what a user reaches for when
-                # the workspace is already in a state they want gone, which is
-                # exactly when a snapshot is most likely to fail. Losing undo is
-                # an acceptable degradation; refusing to clear is not.
+                # Reset is the escape hatch: losing undo is acceptable; refusing to clear is not.
                 logger.exception("Could not capture the workspace; resetting without undo")
             else:
                 self._record(command)
@@ -1292,27 +1318,7 @@ class MainWindow(QMainWindow):
     # ── Window close ─────────────────────────────────────────────────
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        """Always close.
-
-        This used to ``event.ignore()`` while any background job was running, so
-        a wedged ffprobe on a network share left the user in an application they
-        could not quit. Jobs are asked to cancel and given a bounded moment;
-        whatever has not stopped is abandoned and named in the log. Cache
-        commits are atomic, so an abandoned job leaves the previous valid
-        sidecar rather than a half-written one.
-        """
-
-        # Ordering matters twice over.
-        #
-        # State is captured before anything is torn down: `_build_session_state`
-        # reads `video_grid.panes`, and `video_grid.shutdown()` clears them, so
-        # running the autosave afterwards wrote a session with zero videos and
-        # silently discarded the user's video list on every close.
-        #
-        # Decoder teardown goes last, and every step is isolated. Each pane owns
-        # an event thread that outlives its widget, so a step that raises must
-        # not skip the ones after it: that leaves those threads running and the
-        # process never exits, which is the "window won't close" the user sees.
+        """Always close: capture session state before tearing down decoders and workers."""
         self._close_step("releasing the application event filter", self._remove_app_event_filter)
         self._close_step(
             "re-attaching detached workspace panes",
@@ -1642,15 +1648,7 @@ class MainWindow(QMainWindow):
         identity_review.identity_model_failed(self, serial, message)
 
     def _on_identity_swaps_changed(self, _source_id: str | None) -> None:
-        """Refresh what reports accepted flips after one is accepted or undone.
-
-        The window observes the store rather than each widget, for the reason
-        the corrections observer states: a callback held by a pane outlives the
-        pane, and the window outlives them all.
-        """
-        # The routing every overlay asks about has just changed. Dropped here,
-        # in the one place that hears every add, remove and bulk load, so no
-        # caller has to remember a second rule about when it went stale.
+        """Refresh views and drop cached swap routing after a flip is accepted or undone."""
         self._suspect_cache = None
         identity_controller.forget_routes(self)
         self._refresh_action_availability()

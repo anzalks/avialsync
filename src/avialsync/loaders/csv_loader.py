@@ -81,12 +81,14 @@ class CSVLoader(TimeSeriesSource):
         euro_decimal = config.get("euro_decimal", False)
 
         has_headers = config.get("has_headers", True)
+        skip_rows = max(0, int(config.get("skip_rows", 0) or 0))
 
         try:
             sample = pl.read_csv(
                 path,
                 separator=separator,
                 n_rows=100,
+                skip_rows=skip_rows,
                 has_header=has_headers,
                 infer_schema_length=100,
                 schema_overrides={time_col: self._timestamp_dtype()},
@@ -370,6 +372,7 @@ class CSVLoader(TimeSeriesSource):
                 sentinel = None
 
         has_headers = self._config.get("has_headers", True)
+        skip_rows = max(0, int(self._config.get("skip_rows", 0) or 0))
 
         channel_names = [channel.name for channel in self._schema_channels]
         default_batch = max(1_000, min(50_000, 8_000_000 // max(1, len(channel_names))))
@@ -378,6 +381,7 @@ class CSVLoader(TimeSeriesSource):
             reader = pl.scan_csv(
                 self._path,
                 separator=separator,
+                skip_rows=skip_rows,
                 has_header=has_headers,
                 schema_overrides={time_col: self._timestamp_dtype()},
                 decimal_comma=euro_decimal or (separator == ";"),

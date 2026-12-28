@@ -25,8 +25,9 @@ from __future__ import annotations
 
 import dataclasses
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from enum import StrEnum
+from typing import Any
 
 import numpy as np
 
@@ -35,6 +36,7 @@ from avialsync.core.errors import SyncEvidenceError
 __all__ = [
     "DROP_INTERVAL_TOLERANCE",
     "Reconciliation",
+    "TrainSpec",
     "TriggerKind",
     "TriggerTrain",
     "extract_pulses",
@@ -168,6 +170,144 @@ class Reconciliation:
         )
 
 
+@dataclasses.dataclass(frozen=True)
+class TrainSpec:
+    """Declarative specification of one trigger train column."""
+
+    column: str
+    kind: TriggerKind | str = TriggerKind.SYNC_TRAIN
+    mode: str = "level"
+    threshold: float = 0.5
+    min_interval: float = 0.0
+    target: str = ""
+    train_id: str = ""
+    active_low: bool = False
+
+    @property
+    def effective_id(self) -> str:
+        """Return explicit ``train_id`` when provided, otherwise ``column``."""
+        return self.train_id or self.column
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialise this train specification to a provider configuration dictionary."""
+        return {
+            "id": self.effective_id,
+            "column": self.column,
+            "kind": str(TriggerKind(str(self.kind))),
+            "mode": self.mode,
+            "threshold": float(self.threshold),
+            "min_interval": float(self.min_interval),
+            "target": self.target,
+            "active_low": bool(self.active_low),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> TrainSpec:
+        """Deserialise a :class:`TrainSpec` from a provider configuration dictionary."""
+        column = str(data.get("column", ""))
+        return cls(
+            column=column,
+            kind=TriggerKind(str(data.get("kind", TriggerKind.SYNC_TRAIN))),
+            mode=str(data.get("mode", "level")),
+            threshold=float(data.get("threshold", 0.5)),
+            min_interval=float(data.get("min_interval", 0.0)),
+            target=str(data.get("target", "")),
+            train_id=str(data.get("id", column)),
+            active_low=bool(data.get("active_low", False)),
+        )
+
+
+def _unpack_trigger_chunk(
+    chunk: tuple[np.ndarray, np.ndarray] | tuple[np.ndarray, np.ndarray, np.ndarray],
+    previous_time: float | None,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, bool]:
+    """Validate one chronological trigger chunk and extract its arrays."""
+    times, values = chunk[:2]
+    times_arr = np.asarray(times, dtype=np.float64)
+    values_arr = np.asarray(values)
+    if times_arr.ndim != 1 or values_arr.ndim != 1 or len(times_arr) != len(values_arr):
+        raise SyncEvidenceError("Trigger chunks must be equally sized one-dimensional arrays.")
+    gaps_arr: np.ndarray | None
+    if len(chunk) == 3:
+        raw_gaps = np.asarray(chunk[2], dtype=bool)
+        if raw_gaps.shape != times_arr.shape:
+            raise SyncEvidenceError("Trigger gap masks must match their chunks.")
+        gaps_arr = raw_gaps
+        has_gaps = bool(np.any(raw_gaps))
+    else:
+        gaps_arr = None
+        has_gaps = False
+    n = len(times_arr)
+    if n == 0:
+        return times_arr, values_arr, gaps_arr, has_gaps
+    first_t = float(times_arr[0])
+    last_t = float(times_arr[-1])
+    if not (math.isfinite(first_t) and math.isfinite(last_t)) or (
+        n > 1 and not bool(np.all(times_arr[1:] > times_arr[:-1]))
+    ):
+        if not np.all(np.isfinite(times_arr)):
+            raise SyncEvidenceError("Trigger timestamps must be finite.")
+        raise SyncEvidenceError("Trigger timestamps must be strictly increasing.")
+    if previous_time is not None and first_t <= previous_time:
+        raise SyncEvidenceError("Trigger timestamps must be strictly increasing across chunks.")
+    return times_arr, values_arr, gaps_arr, has_gaps
+
+
+def _classify_trigger_samples(
+    values_arr: np.ndarray,
+    gaps_arr: np.ndarray | None,
+    has_gaps: bool,
+    *,
+    threshold: float,
+    active_low: bool,
+) -> tuple[np.ndarray, np.ndarray | None, bool, list[int]]:
+    """Classify logical active states and locate transition candidate indices."""
+    n = len(values_arr)
+    if np.issubdtype(values_arr.dtype, np.integer) or values_arr.dtype == np.bool_:
+        finite: np.ndarray | None = None
+        has_nonfinite = False
+    else:
+        finite = np.isfinite(values_arr)
+        has_nonfinite = not bool(np.all(finite))
+    with np.errstate(invalid="ignore"):
+        active_values = values_arr < threshold if active_low else values_arr >= threshold
+        highs = np.asarray(active_values, dtype=bool)
+    if not has_nonfinite and not has_gaps:
+        transitions = (np.flatnonzero(highs[1:] != highs[:-1]) + 1).tolist() if n > 1 else []
+        return highs, finite, has_nonfinite, [0, *transitions]
+    active = np.zeros(n, dtype=bool)
+    active[0] = True
+    if n > 1:
+        active[1:] |= highs[1:] != highs[:-1]
+    if has_nonfinite and finite is not None:
+        nonfinite = ~finite
+        active |= nonfinite
+        if n > 1:
+            active[1:] |= nonfinite[:-1]
+    if has_gaps and gaps_arr is not None:
+        active |= gaps_arr
+        if n > 1:
+            active[1:] |= gaps_arr[:-1]
+    return highs, finite, has_nonfinite, np.flatnonzero(active).tolist()
+
+
+def _finalize_pulse_train(
+    rising: list[float],
+    falling: list[float],
+    incomplete: int,
+    *,
+    source_id: str,
+    kind: TriggerKind,
+) -> TriggerTrain:
+    """Build :class:`TriggerTrain` and record any unclosed trailing active edge."""
+    train = _train_from_edges(rising, falling, source_id=source_id, kind=kind)
+    if len(rising) > len(falling):
+        return dataclasses.replace(
+            train, incomplete_count=incomplete + 1, incomplete_indices=(len(train.times) - 1,)
+        )
+    return dataclasses.replace(train, incomplete_count=incomplete, incomplete_indices=())
+
+
 def extract_pulses(
     chunks: Iterable[tuple[np.ndarray, np.ndarray] | tuple[np.ndarray, np.ndarray, np.ndarray]],
     *,
@@ -175,150 +315,56 @@ def extract_pulses(
     kind: TriggerKind,
     threshold: float = 0.5,
     min_interval: float = 0.0,
+    active_low: bool = False,
 ) -> TriggerTrain:
-    """Extract complete pulses -- both edges -- from chronological chunks.
-
-    Missing data is unknown, never low. A pulse with an edge inside a gap, a
-    non-finite (or loader-masked sentinel) run, or before the first sample is
-    left out and counted in ``incomplete_count``: treating the hole as low
-    would split one pulse into two. A final pulse still high when the
-    recording stops keeps its rise and is listed in ``incomplete_indices``.
-
-    Args:
-        chunks: One-dimensional ``(time, value[, gap_after])`` chunks in strict
-            time order. A true gap marks the interval after that sample unknown.
-        source_id: Stable identifier of the evidence source.
-        kind: What this train is evidence of.
-        threshold: Values at or above this level are logical high.
-        min_interval: Suppress bounce transitions closer together than this.
-
-    Raises:
-        SyncEvidenceError: If chunk shape or chronology makes the evidence unsafe.
-    """
+    """Extract complete pulses -- both edges -- from chronological chunks."""
     if not source_id:
         raise SyncEvidenceError("Trigger evidence needs a source identifier.")
     if min_interval < 0:
         raise SyncEvidenceError("min_interval must be non-negative.")
-
     rising: list[float] = []
     falling: list[float] = []
     previous_high: bool | None = None
     previous_time: float | None = None
-    gap_after_previous = False
-    # Before the first sample the line's state is unknown, exactly as after a
-    # gap: a recording that opens mid-pulse has lost that pulse's rise.
-    unknown = True
-    unknown_counted = False
-    last_rise = -np.inf
-    incomplete = 0
-
+    gap_after_previous, unknown, unknown_counted = False, True, False
+    last_rise, incomplete = -np.inf, 0
     for chunk in chunks:
-        times, values = chunk[:2]
-        times_arr = np.asarray(times, dtype=np.float64)
-        values_arr = np.asarray(values)
-        if times_arr.ndim != 1 or values_arr.ndim != 1 or len(times_arr) != len(values_arr):
-            raise SyncEvidenceError("Trigger chunks must be equally sized one-dimensional arrays.")
-        gaps_arr: np.ndarray | None
-        if len(chunk) == 3:
-            raw_gaps = np.asarray(chunk[2], dtype=bool)
-            if raw_gaps.shape != times_arr.shape:
-                raise SyncEvidenceError("Trigger gap masks must match their chunks.")
-            gaps_arr = raw_gaps
-            has_gaps = bool(np.any(raw_gaps))
-        else:
-            gaps_arr = None
-            has_gaps = False
-
-        n = len(times_arr)
-        if n == 0:
+        times_arr, values_arr, gaps_arr, has_gaps = _unpack_trigger_chunk(chunk, previous_time)
+        if len(times_arr) == 0:
             continue
-        first_t = float(times_arr[0])
-        last_t = float(times_arr[-1])
-        if not (math.isfinite(first_t) and math.isfinite(last_t)) or (
-            n > 1 and not bool(np.all(times_arr[1:] > times_arr[:-1]))
-        ):
-            if not np.all(np.isfinite(times_arr)):
-                raise SyncEvidenceError("Trigger timestamps must be finite.")
-            raise SyncEvidenceError("Trigger timestamps must be strictly increasing.")
-        if previous_time is not None and first_t <= previous_time:
-            raise SyncEvidenceError("Trigger timestamps must be strictly increasing across chunks.")
-
-        if np.issubdtype(values_arr.dtype, np.integer) or values_arr.dtype == np.bool_:
-            finite: np.ndarray | None = None
-            has_nonfinite = False
-        else:
-            finite = np.isfinite(values_arr)
-            has_nonfinite = not bool(np.all(finite))
-
-        with np.errstate(invalid="ignore"):
-            highs = np.asarray(values_arr >= threshold, dtype=bool)
-
-        if not has_nonfinite and not has_gaps:
-            transitions = (np.flatnonzero(highs[1:] != highs[:-1]) + 1).tolist() if n > 1 else []
-            candidate_indices = [0, *transitions]
-        else:
-            active = np.zeros(n, dtype=bool)
-            active[0] = True
-            if n > 1:
-                active[1:] |= highs[1:] != highs[:-1]
-            if has_nonfinite and finite is not None:
-                nonfinite = ~finite
-                active |= nonfinite
-                if n > 1:
-                    active[1:] |= nonfinite[:-1]
-            if has_gaps and gaps_arr is not None:
-                active |= gaps_arr
-                if n > 1:
-                    active[1:] |= gaps_arr[:-1]
-            candidate_indices = np.flatnonzero(active).tolist()
-
-        for idx in candidate_indices:
+        highs, finite, has_nonfinite, candidates = _classify_trigger_samples(
+            values_arr, gaps_arr, has_gaps, threshold=threshold, active_low=active_low
+        )
+        for idx in candidates:
             time = float(times_arr[idx])
             gap_after = bool(gaps_arr[idx]) if has_gaps and gaps_arr is not None else False
             is_finite = bool(finite[idx]) if has_nonfinite and finite is not None else True
             sample_unknown = (gap_after_previous and gap_after) or not is_finite
             if gap_after_previous or sample_unknown:
                 if previous_high:
-                    incomplete += 1
-                    unknown_counted = True
+                    incomplete, unknown_counted = incomplete + 1, True
                     if len(rising) > len(falling):
                         rising.pop()
-                previous_high = None
-                unknown = True
+                previous_high, unknown = None, True
             if sample_unknown:
                 if is_finite and bool(highs[idx]) and not unknown_counted:
-                    incomplete += 1
-                    unknown_counted = True
+                    incomplete, unknown_counted = incomplete + 1, True
                 gap_after_previous = gap_after
                 continue
             high = bool(highs[idx])
             if previous_high is None and high and unknown and not unknown_counted:
-                # A high after missing data may be the tail of an earlier
-                # pulse. Wait for a known low before accepting a new rise.
-                incomplete += 1
-                unknown_counted = True
+                incomplete, unknown_counted = incomplete + 1, True
             if not high:
-                unknown = False
-                unknown_counted = False
+                unknown, unknown_counted = False, False
             if previous_high is not None:
                 if not previous_high and high and time - last_rise >= min_interval:
-                    # A previous low already cleared the unknown state.
                     rising.append(time)
                     last_rise = time
                 elif previous_high and not high and len(rising) > len(falling):
                     falling.append(time)
-            previous_high = high
-            gap_after_previous = gap_after
-        previous_time = last_t
-
-    train = _train_from_edges(rising, falling, source_id=source_id, kind=kind)
-    incomplete_indices: tuple[int, ...] = ()
-    if len(rising) > len(falling):
-        incomplete += 1
-        incomplete_indices = (len(train.times) - 1,)
-    return dataclasses.replace(
-        train, incomplete_count=incomplete, incomplete_indices=incomplete_indices
-    )
+            previous_high, gap_after_previous = high, gap_after
+        previous_time = float(times_arr[-1])
+    return _finalize_pulse_train(rising, falling, incomplete, source_id=source_id, kind=kind)
 
 
 def _train_from_edges(

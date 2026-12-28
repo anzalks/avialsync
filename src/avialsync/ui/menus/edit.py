@@ -172,7 +172,8 @@ def _edit_props(window: MainWindow, edit_menu: QMenu, _reg: Register) -> None:
 
 def _edit_rois_and_analyzers(window: MainWindow, edit_menu: QMenu, _reg: Register) -> None:
     """Add ROI, physical space calibration, physical pose mapping, and analyzer commands."""
-    window._act_edit_rois = edit_menu.addAction(tr("Arena ROIs & Masks…"))
+    window._act_edit_rois = edit_menu.addAction(tr("Arena ROIs && Masks…"))
+    window._act_edit_rois.setProperty("av_id", "edit_arena_rois_masks")
     window._act_edit_rois.setToolTip(
         tr("Draw 2D arena boundaries, multi-well grids, operant regions, and exclusion masks")
     )

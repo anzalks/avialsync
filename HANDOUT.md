@@ -5,7 +5,7 @@ Desktop tool for scrubbing time-synchronized multi-camera video with dense time-
 **License:** AGPL-3.0-or-later, single licence — no dual licence, no CLA (D-076).  
 **Env:** `conda run -n <env> <cmd>` — every command without exception (`avialsync` on this macOS checkout, `avialview` on some Windows checkouts; verify per `AGENTS.md`)
 
-> **No phase is open.** Phases 0–9, Window Composition Stage A (`D-248`), and `0.1.14`–`D-259` are delivered. Completed and parked plans (`WINDOW_COMPOSITION_PLAN.md`, `TRANSLATIONS_PLAN.md`, `MIGRATION_PYAV.md`, etc.) live in `archive/plans/` as record only; do not work from them.
+> **No phase is open.** Phases 0–9, Window Composition Stage A (`D-248`), and `0.1.14`–`0.1.18` (`D-267`) are delivered. Completed and parked plans (`WINDOW_COMPOSITION_PLAN.md`, `TRANSLATIONS_PLAN.md`, `MIGRATION_PYAV.md`, etc.) live in `archive/plans/` as record only; do not work from them.
 
 ---
 
@@ -322,6 +322,10 @@ ignore`, or one added to land a change, is a rejected PR (`AGENTS.md`, coding st
 | `loaders/open_ephys_legacy.py` | The **original** `.continuous` format's `messages.events`, which neo filters out by name and never implements. Plain ASCII, no 1024-byte header. **Traps:** the rate comes from the `start time:` line, never the 1 MHz `Software time:` one; times are `stamp / rate` with no rebasing on the first sample, matching neo's `_segment_t_start` (D-085) | `is_legacy_recording()`, `read_messages()`, `MESSAGES_NAME` |
 | `loaders/open_ephys_session.py` | Lays out a record-node tree plus the cameras beside it on one acquisition clock (D-068) | `OpenEphysSessionSource`, `parse_filename_time()` |
 | `loaders/video_standard.py` | Standard PyAV video source: fast extension + stream probing, cached PTS table, and capture sidecar (`frame_number,timestamp` and AOL relative-time) exposure timing + dropped-frame accounting (D-072, D-075, D-202) | `VideoStandardLoader`, `RecordedFrames`, `read_frame_timestamps()`, `read_aol_relative_times()` |
+| `core/ux_commands.py` | Headless inverse-carrying commands for compound edits, configured ethogram slots, physical-space pose mappings, and plot view/pin state (D-267) | `BatchCommand`, `SetEthogramSlotsCommand`, `SetPhysicalPoseMappingCommand`, `SetPlotViewStateCommand` |
+| `ui/alignment_nudge.py`, `ui/sync_live_preview.py` | Sample-step alignment nudging when only a sensor is loaded, and reversible live timeline preview for unaccepted `SyncWizard` proposals without mutating `SessionDocument` or `SyncProvenance` (D-267) | `sensor_sample_step()`, `nudge_sole_sensor()`, `apply_live_preview()`, `restore_live_preview()`, `is_preview_active()` |
+| `ui/changes_panel_helpers.py`, `ui/ethogram_dialog.py`, `ui/prop_rename.py` | Inline `Edits` marker label/comment/span/3D-name editor and batched deletion, session-persisted `1`–`9` point/bout/mutual-exclusion ethogram configuration, and physical prop renaming across `_prop.toml` sidecars and selections (D-267) | `build_marker_editor()`, `apply_marker_editor()`, `delete_changes_batch()`, `EthogramConfigDialog`, `PropRenameDialog`, `rename_saved_prop()` |
+| `ui/point_edit_actions.py`, `ui/imaging_projection.py` | `Fix Tracker` context-menu actions (`NaN`, missing-point placement, revert, linear gap interpolation, `Visible body parts`); off-thread 2P `Mean`/`Max`/`Std` temporal projections, `float32` range probing, `All ROIs` contours, level window readouts, and `µm` scale bar (D-267) | `add_pose_proofreading_actions()`, `place_missing_point()`, `set_point_to_missing()`, `interpolate_point_edits()`, `ProjectingImagingReadWorker`, `PROJECTION_MODES`, `compute_scale_bar()` |
 
 ---
 
@@ -2094,9 +2098,9 @@ conda run -n <env> python tools/prepare_release.py <version> --dry-run
 | `.` | Step forward 1 frame (alias for `→`) |
 | `Shift+←` | Jump back 1 second |
 | `Shift+→` | Jump forward 1 second |
-| `J` | Shuttle reverse (starts reverse playback at `-1×` or steps rate up; D-250) |
+| `J` | Shuttle reverse across `0.25×`–`8×` (starts at `-1×` or steps rate; D-250, D-267) |
 | `K` | Pause and reset shuttle direction to forward (via `transport.play_toggled(False)`) |
-| `L` | Shuttle forward (starts at `1×` or steps rate up; D-250) |
+| `L` | Shuttle forward across `0.25×`–`8×` (starts at `1×` or steps rate; D-250, D-267) |
 | `Home` | Jump to start |
 | `End` | Jump to end |
 
@@ -2133,8 +2137,10 @@ and returns focus to the containing playback surface, so the next Space immediat
 
 | Key | Action |
 |---|---|
-| `Ctrl+S` / `Cmd+S` | Save session (`StandardKey.Save`) |
-| `Ctrl+O` / `Cmd+O` | Open session (`StandardKey.Open`) |
+| `Ctrl+S` / `Cmd+S` | Save Session in place (`StandardKey.Save`) |
+| `Ctrl+Shift+S` / `Cmd+Shift+S` | Save Session As… (`StandardKey.SaveAs` / `Ctrl+Shift+S`; D-267) |
+| `Ctrl+O` / `Cmd+O` | Open Session… (`StandardKey.Open`) |
+| `Ctrl+Shift+O` / `Cmd+Shift+O` | Open Folder… (D-267) |
 | `Ctrl+Shift+V` | Open Videos… |
 | `Ctrl+Shift+D` | Open Sensor/Ephys Data… |
 | `Ctrl+E` | Export Snapshot (single QAction authority) |

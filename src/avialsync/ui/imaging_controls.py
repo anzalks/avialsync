@@ -36,7 +36,14 @@ from avialsync.core.imaging_display import (
     ImagingView,
 )
 from avialsync.ui.design_tokens import ControlRole, apply_role, spacing
+from avialsync.ui.elided_label import ElidedLabel
 from avialsync.ui.i18n import tr
+from avialsync.ui.imaging_projection import (
+    PROJECTION_MAX,
+    PROJECTION_MEAN,
+    PROJECTION_STD,
+    format_effective_windows,
+)
 
 __all__ = ["ImagingControls"]
 
@@ -136,6 +143,10 @@ class ImagingControls(QWidget):
 
     #: ``(view, aspect)`` -- the whole new view and what the user changed.
     view_edited = Signal(object, str)
+    #: Emitted with ``'mean'``, ``'max'``, or ``'std'`` when the projection mode changes.
+    projection_changed = Signal(str)
+    #: Emitted when the All ROIs contour overlay checkbox is toggled.
+    all_rois_toggled = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -144,6 +155,7 @@ class ImagingControls(QWidget):
         self._rows: list[_ChannelRow] = []
         self._names: tuple[str, ...] = ()
         self._value_range: tuple[float, float] | None = None
+        self._measured_range: tuple[float, float] | None = None
         self._updating = False
 
         layout = QVBoxLayout(self)
@@ -167,6 +179,12 @@ class ImagingControls(QWidget):
         ):
             self._grid.addWidget(heading, 0, column, 1, span)
         layout.addLayout(self._grid)
+        self.window_label = ElidedLabel("", self, mode=Qt.TextElideMode.ElideRight)
+        self.window_label.setAccessibleName(tr("Effective display intensity window"))
+        self.window_label.setToolTip(
+            tr("Current low and high intensity limits applied before 8-bit display mapping")
+        )
+        layout.addWidget(self.window_label)
         layout.addLayout(self._build_average_row())
 
     def _build_average_row(self) -> QHBoxLayout:
@@ -195,6 +213,16 @@ class ImagingControls(QWidget):
         )
         self.average.valueChanged.connect(self._on_average)
         average_row.addWidget(self.average)
+        self.projection_combo = QComboBox(self)
+        self.projection_combo.addItem(tr("Mean"), PROJECTION_MEAN)
+        self.projection_combo.addItem(tr("Max"), PROJECTION_MAX)
+        self.projection_combo.addItem(tr("Std"), PROJECTION_STD)
+        self.projection_combo.setAccessibleName(tr("Temporal projection mode"))
+        self.projection_combo.setToolTip(
+            tr("Combine frames using centered Mean, Max intensity, or Std activity projection")
+        )
+        self.projection_combo.currentIndexChanged.connect(self._on_projection_changed)
+        average_row.addWidget(self.projection_combo)
         self.clipping_check = QCheckBox(tr("Clip"), self)
         self.clipping_check.setAccessibleName(tr("Highlight clipped pixels"))
         self.clipping_check.setAccessibleDescription(
@@ -206,6 +234,13 @@ class ImagingControls(QWidget):
         apply_role(self.clipping_check, ControlRole.SECONDARY)
         self.clipping_check.toggled.connect(self._on_clipping)
         average_row.addWidget(self.clipping_check)
+        self.all_rois_check = QCheckBox(tr("All ROIs"), self)
+        self.all_rois_check.setAccessibleName(tr("Show all ROI contours"))
+        self.all_rois_check.setToolTip(tr("This imaging source carries no ROI bounding boxes"))
+        self.all_rois_check.setEnabled(False)
+        apply_role(self.all_rois_check, ControlRole.SECONDARY)
+        self.all_rois_check.toggled.connect(self.all_rois_toggled.emit)
+        average_row.addWidget(self.all_rois_check)
         average_row.addStretch(1)
         self._add_level_buttons(average_row)
         return average_row
@@ -243,9 +278,47 @@ class ImagingControls(QWidget):
         self.set_view(self._view)
 
     def set_value_range(self, value_range: tuple[float, float] | None) -> None:
-        """The stored sample range Full range shows; None for float data, which has none."""
+        """The stored integer sample range Full range shows; float data measures dynamically."""
         self._value_range = value_range
-        self.full_range_button.setEnabled(value_range is not None)
+        self._measured_range = None
+        self._sync_full_range_enabled()
+
+    def set_measured_range(self, value_range: tuple[float, float] | None) -> None:
+        """Supply a finite ``(min, max)`` range measured from float planes."""
+        self._measured_range = value_range
+        self._sync_full_range_enabled()
+
+    def set_has_rois(self, has_rois: bool) -> None:
+        """Enable or disable the All ROIs contour switch for the active stack."""
+        self.all_rois_check.setEnabled(bool(has_rois))
+        self.all_rois_check.setToolTip(
+            tr("Outline every ROI in the field of view")
+            if has_rois
+            else tr("This imaging source carries no ROI bounding boxes")
+        )
+
+    def set_projection_mode(self, mode: str) -> None:
+        """Display *mode* in the projection selector without emitting a change signal."""
+        idx = self.projection_combo.findData(mode)
+        if idx >= 0 and self.projection_combo.currentIndex() != idx:
+            blocked = self.projection_combo.blockSignals(True)
+            self.projection_combo.setCurrentIndex(idx)
+            self.projection_combo.blockSignals(blocked)
+
+    def _effective_full_range(self) -> tuple[float, float] | None:
+        return self._value_range if self._value_range is not None else self._measured_range
+
+    def _sync_full_range_enabled(self) -> None:
+        sliders_moved = any(
+            c.brightness != 0.0 or c.contrast != 0.0 for c in self._view.channels if c.visible
+        )
+        self.full_range_button.setEnabled(self._effective_full_range() is not None or sliders_moved)
+        self._refresh_window_readout()
+
+    def _refresh_window_readout(self) -> None:
+        text = format_effective_windows(self._view, self._names)
+        self.window_label.setText(text)
+        self.window_label.setVisible(bool(text))
 
     def _channel_name(self, channel: int) -> str:
         if channel < len(self._names) and self._names[channel]:
@@ -264,6 +337,7 @@ class ImagingControls(QWidget):
             self.average.setValue(view.average // 2)
             self.clipping_check.setChecked(view.show_clipping)
             self._name_average_unit()
+            self._sync_full_range_enabled()
         finally:
             self._updating = False
 
@@ -305,7 +379,14 @@ class ImagingControls(QWidget):
 
     def _emit(self, view: ImagingView, aspect: str) -> None:
         self._view = view
+        self._sync_full_range_enabled()
         self.view_edited.emit(view, aspect)
+
+    @Slot(int)
+    def _on_projection_changed(self, _index: int) -> None:
+        if self._updating:
+            return
+        self.projection_changed.emit(str(self.projection_combo.currentData()))
 
     def _edit_channel(self, channel: int, aspect: str, **changes: object) -> None:
         if self._updating or channel >= len(self._view.channels):
@@ -347,16 +428,23 @@ class ImagingControls(QWidget):
 
     @Slot()
     def apply_full_range(self) -> None:
-        """Window each visible channel over the whole stored range and reset its sliders."""
-        if self._value_range is None:
+        """Window each visible channel over its full range and reset brightness/contrast."""
+        span = self._effective_full_range()
+        if span is not None:
+            low, high = span
+            channels = tuple(
+                dataclasses.replace(c, auto_low=low, auto_high=high, brightness=0.0, contrast=0.0)
+                if c.visible
+                else c
+                for c in self._view.channels
+            )
+        elif any(c.brightness != 0.0 or c.contrast != 0.0 for c in self._view.channels):
+            channels = tuple(
+                dataclasses.replace(c, brightness=0.0, contrast=0.0) if c.visible else c
+                for c in self._view.channels
+            )
+        else:
             return
-        low, high = self._value_range
-        channels = tuple(
-            dataclasses.replace(c, auto_low=low, auto_high=high, brightness=0.0, contrast=0.0)
-            if c.visible
-            else c
-            for c in self._view.channels
-        )
         view = dataclasses.replace(self._view, channels=channels)
         self.set_view(view)
         self._emit(view, "levels")

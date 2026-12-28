@@ -107,10 +107,29 @@ class Tracking3DControls(QWidget):
         self.bone_combo = self._skeleton_control()
         form.addRow(tr("Skeleton"), self.bone_combo)
         self._add_drawing_controls(form, maximum_thickness)
+        self._add_camera_preset_controls(form)
         form.addRow(tr("Units"), QLabel(tr("Calibration units"), self.display_popup))
         layout.addLayout(form)
         note = QLabel(tr("Detected bones stay dashed."), self.display_popup)
         layout.addWidget(note)
+
+    def _add_camera_preset_controls(self, form: QFormLayout) -> None:
+        preset_host = QWidget(self.display_popup)
+        preset_row = QHBoxLayout(preset_host)
+        preset_row.setContentsMargins(0, 0, 0, 0)
+        preset_row.setSpacing(spacing("xs"))
+        self.top_view_button = QPushButton(tr("Top"), preset_host)
+        self.top_view_button.setAccessibleName(tr("Top orthographic view"))
+        self.top_view_button.setToolTip(tr("Look straight down along the vertical axis"))
+        self.side_view_button = QPushButton(tr("Side"), preset_host)
+        self.side_view_button.setAccessibleName(tr("Side orthographic view"))
+        self.side_view_button.setToolTip(tr("Look horizontally from the side"))
+        self.front_view_button = QPushButton(tr("Front"), preset_host)
+        self.front_view_button.setAccessibleName(tr("Front orthographic view"))
+        self.front_view_button.setToolTip(tr("Look horizontally from the front"))
+        for btn in (self.top_view_button, self.side_view_button, self.front_view_button):
+            preset_row.addWidget(btn)
+        form.addRow(tr("Camera"), preset_host)
 
     def _skeleton_control(self) -> QComboBox:
         combo = QComboBox(self.display_popup)

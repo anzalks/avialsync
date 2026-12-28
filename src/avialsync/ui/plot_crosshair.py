@@ -65,6 +65,9 @@ class HoverCrosshair:
         x_page: float,
         t_master: float,
         palette: QPalette,
+        *,
+        host_plot: pg.PlotItem | None = None,
+        show_name: bool = False,
     ) -> None:
         """Move hover hairlines to *x_page* and show *hovered*'s sample at *t_master*."""
         self.last_hover_time = t_master
@@ -72,7 +75,14 @@ class HoverCrosshair:
         if hovered is None or not hovered.visible:
             self._hide_pill()
             return
-        self._update_pill(hovered, x_page, t_master, palette)
+        self._update_pill(
+            hovered,
+            x_page,
+            t_master,
+            palette,
+            host_plot=host_plot,
+            show_name=show_name,
+        )
 
     def _sync_hairlines(
         self,
@@ -116,11 +126,16 @@ class HoverCrosshair:
         x_page: float,
         t_master: float,
         palette: QPalette,
+        *,
+        host_plot: pg.PlotItem | None = None,
+        show_name: bool = False,
     ) -> None:
         sample = hovered.reader.available_sample_at(t_master)
         val_str = "—" if sample is None else f"{sample[1]:.4g}"
         unit_str = f" {hovered.unit}" if hovered.unit else ""
-        text = f"{t_master:.3f} s · {val_str}{unit_str}"
+        prefix = f"{hovered.name} · " if show_name else ""
+        text = f"{prefix}{t_master:.3f} s · {val_str}{unit_str}"
+        target_plot = host_plot if host_plot is not None else hovered.plot_item
 
         bg, fg, border = _pill_colors(palette)
         if self._pill is None:
@@ -134,13 +149,13 @@ class HoverCrosshair:
             self._pill.border = pg.mkPen(border, width=1)
             self._pill.setText(text)
 
-        if self._pill_host is not hovered.plot_item:
+        if self._pill_host is not target_plot:
             if self._pill_host is not None:
                 _safe_remove_item(self._pill_host, self._pill)
-            hovered.plot_item.addItem(self._pill, ignoreBounds=True)
-            self._pill_host = hovered.plot_item
+            target_plot.addItem(self._pill, ignoreBounds=True)
+            self._pill_host = target_plot
 
-        view_range = hovered.plot_item.vb.viewRange()
+        view_range = target_plot.vb.viewRange()
         x_lo, x_hi = view_range[0]
         y_lo, y_hi = view_range[1]
         anchor_right = x_page > (x_lo + x_hi) * 0.65
