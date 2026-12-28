@@ -13,6 +13,7 @@ import av
 import numpy as np
 from PySide6.QtCore import QObject, Signal, Slot
 
+from avialsync.core.artifact_io import replace_atomic
 from avialsync.core.errors import AvialSyncError, ExportError
 from avialsync.core.triggers import TriggerKind, extract_pulses
 from avialsync.engine.export_worker import ReaderReference, _close_reader
@@ -329,7 +330,7 @@ class StimulusGridExportWorker(QObject):
                 self.cancelled.emit()
                 return
             replaced = self._destination.exists()
-            temporary.replace(self._destination)
+            replace_atomic(temporary, self._destination)
         except TranscodeCancelled:
             self.cancelled.emit()
             return

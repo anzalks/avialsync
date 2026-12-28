@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from avialsync.core import annotation_io, commands, ux_commands
+from avialsync.core import annotation_io, artifact_io, commands, ux_commands
 from avialsync.core.document import Document, MarkerRecord, MutationTarget
 from avialsync.core.errors import ExportError, FileUnreadableError, SyncEvidenceError
 from avialsync.core.session import (
@@ -367,11 +367,9 @@ def test_time_column_recognition_units_and_daq_suggestions(tmp_path: Path) -> No
         "ch0",
         "stim_time",
     ]
-
     single_ts = tmp_path / "events.csv"
     single_ts.write_text("time_ns\n100000000\n200000000\n", encoding="utf-8")
     assert TriggerCSVSource.suggest_trains(single_ts)[0]["trains"][0]["mode"] == TIMESTAMPS
-
     no_time = tmp_path / "notime.csv"
     no_time.write_text("stim_onset\n1.0\n2.0\n", encoding="utf-8")
     assert TriggerCSVSource.suggest_trains(no_time)[0]["time_column"] == ""
@@ -486,14 +484,34 @@ def test_preview_trigger_counts_defensive_fallbacks(tmp_path: Path) -> None:
     assert preview_trigger_counts(valid, "t", "s", spec, max_rows=0) == {"cam0": (0, None)}
     assert preview_trigger_counts(tmp_path / "absent.csv", "t", "s", spec) == {"cam0": (0, None)}
     assert preview_trigger_counts(valid, "missing_time", "s", spec) == {"cam0": (0, None)}
-
     unordered = tmp_path / "unordered.csv"
     unordered.write_text("t,cam0\n0.2,0\n0.1,1\n", encoding="utf-8")
     assert preview_trigger_counts(unordered, "t", "s", spec) == {"cam0": (0, None)}
-
     corrupt = tmp_path / "corrupt.csv"
     corrupt.write_bytes(b'\xff\xfe\x00"unterminated')
     assert preview_trigger_counts(corrupt, "t", "s", spec) == {"cam0": (0, None)}
     assert _rate_from_times(np.array([1.0, 1.0])) == (2, None)
     assert isinstance(SyncEvidenceError("x"), Exception)
     assert json.loads(json.dumps(_UNIT_SCALE))["ns"] == pytest.approx(1e-9)
+
+
+def test_replace_atomic_retries_transient_permission_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows Defender file-lock races retry through artifact_io.replace_atomic."""
+    src = tmp_path / "export.part.mp4"
+    dst = tmp_path / "export.mp4"
+    src.write_bytes(b"mp4data")
+    real_replace = artifact_io.os.replace
+    attempts: list[int] = []
+    monkeypatch.setattr(artifact_io.time, "sleep", lambda _d: None)
+
+    def _flaky_replace(s: Path | str, d: Path | str) -> None:
+        attempts.append(1)
+        if len(attempts) < 3:
+            raise PermissionError("WinError 5: Access is denied")
+        real_replace(s, d)
+
+    monkeypatch.setattr(artifact_io.os, "replace", _flaky_replace)
+    artifact_io.replace_atomic(src, dst)
+    assert len(attempts) == 3 and dst.read_bytes() == b"mp4data" and not src.exists()

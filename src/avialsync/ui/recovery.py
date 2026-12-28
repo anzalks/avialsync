@@ -38,6 +38,7 @@ import numpy as np
 from numpy.typing import NDArray
 from PySide6.QtCore import QStandardPaths
 
+from avialsync.core.artifact_io import replace_atomic
 from avialsync.core.session_io import (
     _EXACT_MAPPING_INLINE_LIMIT,
     _reusable_sidecar_digest,
@@ -167,7 +168,7 @@ def write_recovery(
                     try:
                         with os.fdopen(sh, "wb") as npz_stream:
                             np.savez_compressed(npz_stream, master=mc, source=sc)
-                        os.replace(sname, mapping_path)
+                        replace_atomic(sname, mapping_path)
                     except BaseException:
                         Path(sname).unlink(missing_ok=True)
                         raise
@@ -187,7 +188,7 @@ def write_recovery(
             if should_commit is not None and not should_commit():
                 Path(tmp_name).unlink(missing_ok=True)
                 return False
-            os.replace(tmp_name, target)
+            replace_atomic(tmp_name, target)
         except BaseException:
             Path(tmp_name).unlink(missing_ok=True)
             raise

@@ -62,6 +62,11 @@ def read_text(path: Path | str) -> str:
     return _retrying(lambda: Path(path).read_text(encoding="utf-8"))
 
 
+def replace_atomic(source: Path | str, target: Path | str) -> None:
+    """Atomically replace *target* with *source*, retrying transient Windows file locks."""
+    _retrying(lambda: os.replace(Path(source), Path(target)))
+
+
 def _sync_file(path: Path) -> None:
     # Windows fsync (_commit) needs a writable descriptor; "rb" raises EBADF there.
     with path.open("r+b") as handle:
@@ -105,7 +110,7 @@ def publish(
             _retrying(lambda: os.link(temporary, target))
             temporary.unlink()
         else:
-            _retrying(lambda: os.replace(temporary, target))
+            replace_atomic(temporary, target)
         _sync_directory(target.parent)
     except PermissionError as exc:
         raise ExportError(
