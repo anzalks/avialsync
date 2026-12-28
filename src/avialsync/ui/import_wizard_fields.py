@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import datetime
 from typing import TYPE_CHECKING, cast
-from zoneinfo import available_timezones
 
 from PySide6.QtCore import Qt, QTimeZone
 from PySide6.QtWidgets import (
@@ -50,6 +49,29 @@ _COMMON_TIMEZONES: tuple[tuple[str, str], ...] = (
     ("Australia/Sydney (AEST)", "Australia/Sydney"),
 )
 
+_CACHED_IANA: tuple[str, ...] | None = None
+
+
+def _iana_timezones() -> tuple[str, ...]:
+    """Return sorted IANA zone IDs from Qt's in-memory table without touching disk."""
+    global _CACHED_IANA
+    if _CACHED_IANA is None:
+        common_ids = {val for _lbl, val in _COMMON_TIMEZONES}
+        raw = [
+            bytes(tz_id.data()).decode("ascii", "ignore")
+            for tz_id in QTimeZone.availableTimeZoneIds()
+        ]
+        _CACHED_IANA = tuple(
+            sorted(
+                {
+                    z
+                    for z in raw
+                    if z and "/" in z and z not in common_ids and not z.startswith("Etc/")
+                }
+            )
+        )
+    return _CACHED_IANA
+
 
 def build_timezone_row(wizard: ImportWizard) -> QWidget:
     """Build the full IANA timezone combo paired with an inline search filter."""
@@ -64,10 +86,7 @@ def build_timezone_row(wizard: ImportWizard) -> QWidget:
     search.setAccessibleName(tr("Filter time zones"))
     wizard._tz_filter = search
 
-    common_ids = {val for _lbl, val in _COMMON_TIMEZONES}
-    all_iana = sorted(
-        z for z in available_timezones() if z not in common_ids and not z.startswith("Etc/")
-    )
+    all_iana = _iana_timezones()
 
     def _populate(filter_text: str) -> None:
         prev_data = str(combo.currentData() or "")
