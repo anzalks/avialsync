@@ -207,3 +207,46 @@ def pytest_runtest_teardown(item: pytest.Item) -> Iterator[None]:
             gc.collect()
         else:
             gc.collect(0)
+
+
+def _drain_thread_pool(pool: object, timeout_ms: int = 5000) -> None:
+    """Stop and join retained ``(QThread, QObject)`` pairs before interpreter teardown."""
+    if not isinstance(pool, (list, set)):
+        return
+    for entry in list(pool):
+        if not isinstance(entry, tuple) or len(entry) != 2:
+            continue
+        thread, worker = entry
+        finished = False
+        try:
+            stop = getattr(worker, "stop", None)
+            if callable(stop):
+                stop()
+            thread.quit()
+            thread.wait(timeout_ms)
+            finished = bool(thread.isFinished())
+        except RuntimeError:
+            finished = True
+        if finished:
+            if isinstance(pool, set):
+                pool.discard(entry)
+            elif entry in pool:
+                pool.remove(entry)
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    """Drain detached background QThreads before Py_FinalizeEx destroys live threads."""
+    del session, exitstatus
+    job_mod = sys.modules.get("avialsync.ui.job_manager")
+    if job_mod is not None:
+        job_mod.drain_abandoned(timeout_ms=5000)
+    pane_mod = sys.modules.get("avialsync.ui.video_pane")
+    if pane_mod is not None:
+        pane_mod.drain_abandoned_decoders(timeout_ms=5000)
+    for mod_name, attr_name in (
+        ("avialsync.ui.imaging_pane", "_ABANDONED"),
+        ("avialsync.demo", "_ABANDONED_DEMO"),
+    ):
+        mod = sys.modules.get(mod_name)
+        if mod is not None:
+            _drain_thread_pool(getattr(mod, attr_name, None), timeout_ms=5000)
