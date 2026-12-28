@@ -64,7 +64,7 @@ def read_text(path: Path | str) -> str:
 
 def replace_atomic(source: Path | str, target: Path | str) -> None:
     """Atomically replace *target* with *source*, retrying transient Windows file locks."""
-    _retrying(lambda: os.replace(Path(source), Path(target)))
+    _retrying(lambda: Path(source).replace(Path(target)))
 
 
 def _sync_file(path: Path) -> None:
@@ -110,7 +110,7 @@ def publish(
             _retrying(lambda: os.link(temporary, target))
             temporary.unlink()
         else:
-            replace_atomic(temporary, target)
+            _retrying(lambda: os.replace(temporary, target))
         _sync_directory(target.parent)
     except PermissionError as exc:
         raise ExportError(

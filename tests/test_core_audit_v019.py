@@ -502,16 +502,16 @@ def test_replace_atomic_retries_transient_permission_error(
     src = tmp_path / "export.part.mp4"
     dst = tmp_path / "export.mp4"
     src.write_bytes(b"mp4data")
-    real_replace = artifact_io.os.replace
+    real_replace = Path.replace
     attempts: list[int] = []
     monkeypatch.setattr(artifact_io.time, "sleep", lambda _d: None)
 
-    def _flaky_replace(s: Path | str, d: Path | str) -> None:
+    def _flaky_replace(self_path: Path, target_path: Path) -> Path:
         attempts.append(1)
         if len(attempts) < 3:
             raise PermissionError("WinError 5: Access is denied")
-        real_replace(s, d)
+        return real_replace(self_path, target_path)
 
-    monkeypatch.setattr(artifact_io.os, "replace", _flaky_replace)
+    monkeypatch.setattr(Path, "replace", _flaky_replace)
     artifact_io.replace_atomic(src, dst)
     assert len(attempts) == 3 and dst.read_bytes() == b"mp4data" and not src.exists()
