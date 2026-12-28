@@ -13,18 +13,13 @@
   Set **Time span** in `ms`, `s`, `min`, or `h` (scaling the spinbox step), or drag the logarithmic
   slider to sweep the shared visible span across the timeline.
   Left-click a trace to move the shared playhead to that exact time across every view.
-- **Data Streams** shows when every loaded file is available. A coloured span means the source has
-  data; an empty span means it does not. A session made of trials adds a **Trials** lane, and its
-  trial boundaries are drawn dashed on every plot row. Each stream is empty between trials where it
-  recorded nothing, so you can see when each one starts and stops; a dropout inside a trial is
-  marked in the **Data gaps** lane instead. Clicking inside the visible page window moves the
-  playhead there; only a drag moves the window itself.
+- **Data Streams** shows when every loaded file is available. A coloured span means the source has data, and an empty span means it does not. A session made of trials adds a **Trials** lane, and its trial boundaries are drawn dashed on every plot row. Each stream is empty between trials where it recorded nothing, and a dropout inside a trial is marked in the **Data gaps** lane instead. Hold `Ctrl` (`Cmd` on macOS) and roll the mouse wheel over **Data Streams** to zoom the overview around the pointer, click inside the visible page window to move the playhead there, or drag the page window to pan across the zoomed span.
 - **View → Collapse Gaps Without Data** (on by default; also **Preferences → Playback**) draws the
   time no loaded source recorded anything in -- between trials, or between files hours apart -- as
   a double dashed break. The time bar, Data Streams, the plots and playback skip it, so you never
   scrub through minutes of nothing; a plot's time axis jumps across the break. It is only a view: every time shown, exported or saved stays the true time.
   Turn it off to see each gap at its real length.
-- **Shared time bar** moves every view together.
+- **Shared time bar** moves every view together. Press `J`, `K`, or `L` to shuttle reverse, pause, or shuttle forward across `0.25×`–`8×` (with a reverse direction badge shown while reversing), or type a target timestamp (`s`, `MM:SS.mmm`, `HH:MM:SS.mmm`, or `UTC` / local wall-clock time) into the time readout to jump directly there.
 - **Left panel** has a page rail with **Sources** (files, visibility, offsets, properties),
   **Values**, **Log** (prose the recording itself carries), **Edits** (everything you
   flagged, labelled, or corrected), **Props** (physical apparatus), and **Exports** (every export
@@ -32,10 +27,7 @@
   in full; on a short window the rail scrolls. Up and Down move between pages, and
   **View → Inspector** or the command palette opens any of them. The last page used is restored
   next time.
-- **Open Files** at the top of the Sources page lists every way in, one button each: **Open
-  Videos…**, **Open Sensor/Ephys Data…**, **Open NWB…**, **Open Imaging…**, **Open Session…**,
-  **Align recordings…**, and, set apart, **Reset Session** (with a **Hide** / **Show** toggle once
-  recordings are loaded so the source cards get the vertical room; clearing sources re-expands it).
+- **Open Files** at the top of the Sources page lists every way in, one button each: **Open Videos…**, **Open Sensor/Ephys Data…**, **Open NWB…**, **Open Imaging…**, **Open Session…**, **Align recordings…**, and, set apart, **Reset Session** (with a **Hide** / **Show** toggle once recordings are loaded so the source cards get the vertical room, re-expanding automatically when sources are cleared). **File → Open Folder…** (`Ctrl+Shift+O`) scans and opens an entire recording directory, and the empty-window drop screen offers **Open Videos…**, **Open Sensor/Ephys Data…**, **Open Folder…**, **Try the demo session**, and **Recover Unsaved Work…** (when a recovery snapshot is present).
 - **Tasks** opens from the status bar and lists what is loading, with a cancel where the work
   supports one.
 - The left panel is a dock: drag its title to the other side of the window, float it onto a
@@ -82,10 +74,7 @@ lockstep across every camera, overlay, 3D pose, imaging plane, plot cursor, and 
 An aligned camera steps along its own mapped frame timestamps, including when another camera has a
 different frame rate.
 
-The **Values** page lists live playhead readouts only for currently visible cameras and plotted
-channels, grouped using the same signal hierarchy as **Sources** and the **Grouped** plot mode;
-large banks (such as multi-hundred-ROI or multi-electrode groups) summarize `μ [min…max]` on their
-collapsible header row so the inspector stays compact and readable.
+The **Values** page lists live playhead readouts only for currently visible cameras and plotted channels, grouped using the same signal hierarchy as **Sources** and the **Grouped** plot mode. Large banks (such as multi-hundred-ROI or multi-electrode groups) summarize `μ [min…max]` on their collapsible header row so the inspector stays compact and readable, and an active **A–B** interval adds Δt, frequency (`Hz`), and per-camera elapsed frame counts between `A` and `B`.
 
 ![The Values inspector page showing camera frame indices, grouped channels, and a collapsed 8-ROI bank summary](../_static/screenshots/feature_values_grouped.png)
 
@@ -94,9 +83,7 @@ collapsible header row so the inspector stays compact and readable.
 Three routes, in the order to try them — all covered field by field, with annotated screenshots, in
 [Tutorial: align recordings](../tutorials/synchronization.md):
 
-- **Offset** (left panel, per source) shifts a recording along the shared timeline in seconds.
-  **Align → Nudge selected source earlier / later** (`Ctrl+Shift+Left` / `Right`) does the same by
-  one step without leaving the keyboard, on whichever source is selected.
+- **Offset** (left panel, per source) shifts a recording along the shared timeline in seconds. **Align → Nudge selected source earlier / later** (`Ctrl+Shift+Left` / `Right`) shifts the selected camera or imaging stack by one frame (or a sole loaded sensor by one sample interval when no camera is open) without leaving the keyboard.
 - **Clock drift** (left panel, per source) corrects a clock running fast or slow relative to master
   time, in milliseconds per hour (ms/h): a camera with a clock drift of +54 ms every hour is set to
   +54 ms/h. Hover the field to see the same clock drift in frames per hour. Reach for it when recordings
@@ -104,13 +91,7 @@ Three routes, in the order to try them — all covered field by field, with anno
 - **Tracking sources** take an offset and drift like any other source, and the overlay and 3D view
   move with them as you type. A 2D overlay whose frame numbers fit its camera is timed by that
   camera's own frames instead: its fields are greyed out, and the tooltip names the camera to move.
-- **Align → Align recordings…** fits the mapping from TTL pulses or frame triggers. Choose reference and target
-  evidence, set the **TTL high threshold** (or tick **Event timestamps** when the reference
-  is already a list of event times), then leave **Alignment strategy** (under **More…**) on **Automatic** unless you
-  have a specific reason to override what the evidence supports. **Exact index** is valid only when
-  each recorded frame has a corresponding event, not merely when an exposure was requested. Choose
-  **Preview alignment**, inspect the matches and residuals, then **Apply alignment**. Nothing is
-  applied until you accept it.
+- **Align → Align recordings…** fits the mapping from TTL pulses or frame triggers. Choose reference and target evidence, set the **TTL high threshold** (or tick **Event timestamps** when the reference is already a list of event times), and leave **Alignment strategy** (under **More…**) on **Automatic** unless you have a specific reason to override what the evidence supports. **Exact index** is valid only when each recorded frame has a corresponding event, not merely when an exposure was requested. Choose **Preview alignment**, inspect the matches and residuals, optionally toggle **Preview on timeline** (or **Check alignment**) to inspect the unaccepted fit live on the video panes and plots with automatic restoration on cancel, then choose **Apply alignment**. Nothing is applied permanently until you accept it.
 - **Align → Align Camera Frame Timings…** inspects per-camera frame-timing sidecar `.txt` or `.csv`
   files (detected automatically when opening or dropping videos, such as `*-relative times.txt`),
   switches timing files or units, or returns a camera to its container presentation timestamps.
@@ -271,8 +252,8 @@ Pose estimates are sometimes wrong: an occluded nose lands on the wall. Select *
 
 - Every video view accepts corrections while the mode is on, and playback stops so the frame you
   are aiming at stays still.
-- Drag a marker to where the body part really is. The correction applies to that one frame of that
-  one point; every other frame keeps the prediction it had.
+- Drag a marker to where the body part really is. The correction applies to that one frame of that one point, while every other frame keeps the prediction it had.
+- Right-click a camera view while **Fix Tracker** is active to **Place missing point here** for an unpredicted landmark, **Set to missing (NaN)** (or press `Delete` / `Backspace`) when a landmark is occluded rather than forcing it onto a wall, **Revert to prediction**, linearly **Interpolate** across a short `NaN` gap between two valid frames, or filter **Visible body parts** across all cameras.
 - A corrected coordinate is drawn with a dotted ring, so a hand correction is never mistaken for
   model output. Turn the ring off under **View → Overlays → Hand-corrected marks** if you want to
   see the result plainly.
@@ -289,7 +270,7 @@ Pose estimates are sometimes wrong: an occluded nose lands on the wall. Select *
 
 ### Fixing switched identities
 
-Use **Edit → Fix Identities…** when the tracker starts following the wrong animal or confuses two keypoints such as left and right wrists. The panel docks beside the video. Choose a **Group** (animals, left/right, or one you declare with **New group…**), then one body part or **All parts**, and press **Find swaps**. The braid shows where trajectories approach, and the separation trace below it shows why a crossing might be plausible. Proposals never change data. Choose one in **Crossing** to seek the video to it, nudge it with **−1 frame** / **+1 frame**, loop it with **Play ±2 s**, and accept it with **Apply swap** (`Ctrl+Shift+S`). **Remove swap** reverses the swap in force at the playhead, and **Remove all swaps** clears the file. The [tutorial](../tutorials/fixing-identities.md) walks through every control with images.
+Use **Edit → Fix Identities…** when the tracker starts following the wrong animal or confuses two keypoints such as left and right wrists. The panel docks beside the video and shows a **Source** selector whenever two or more 2D pose files are loaded. Choose a **Group** (animals, left/right, or one you declare with **New group…**), then one body part or **All parts**, and press **Find swaps**. The braid shows where trajectories approach, and the separation trace below it shows why a crossing might be plausible. Proposals never change data. Choose one in **Crossing** (or step through crossings with `Alt+Up` and `Alt+Down`) to seek the video to it, nudge it with **−1 frame** / **+1 frame**, loop it with **Play ±2 s**, and accept it with **Apply swap** (`Ctrl+Return`). **Remove swap** reverses the swap in force at the playhead, and **Remove all swaps** clears the file. The [tutorial](../tutorials/fixing-identities.md) walks through every control with images.
 
 ![The Fix Identities panel with a crossing selected](../_static/screenshots/identity_crossing.png)
 
@@ -297,19 +278,13 @@ Drag a line after a crossing into the other lane to accept a swap from that fram
 
 ### Reviewing and exporting what you changed
 
-The **Edits** tab lists everything you have done to the session in one place and in time order:
-flagged frames, labelled ranges, corrected tracking points, and accepted identity swaps, with an
-**Ethogram (1–9)** hotkey strip above the list for instant point or start/stop bout coding and kind
-and text filters for fast review. Each row says when it happened,
-which recording it belongs to, and what it was — a correction names the body part, the coordinate,
-and the video frame.
+The **Edits** tab lists everything you have done to the session in one place and in time order: flagged frames, labelled ranges, hand-placed 3D markers, corrected tracking points, and accepted identity swaps, with an **Ethogram (1–9)** hotkey strip above the list (including `.avv`-saved mutual-exclusion bout groups `A`–`D` and per-bout cancel buttons) and kind and text filters for review. Each row says when it happened, which recording it belongs to, and what it was, naming the body part, coordinate, and video frame for a point correction.
 
 ![The Edits inspector page with Ethogram 1–9 hotkeys, kind/text filters, and annotated events](../_static/screenshots/feature_changes_ethogram.png)
 
-- Select a row to go back to it. AvialSync seeks there, selects the camera it belongs to, and rings
-  the corrected point for a few seconds so you can see which one is meant.
-- Double-click an annotation's detail to rename it.
-- **Delete** removes the selected annotation or identity swap, or restores a corrected point to what the model predicted. Each deletion is undoable with `Ctrl+Z`.
+- Select a row to go back to it. AvialSync seeks there, selects the camera it belongs to, and rings the corrected point for a few seconds so you can see which one is meant.
+- Use the inline editor below the table (or double-click an annotation's detail) to update a marker's **Label**, **Comment**, `t_start` / `t_end` span, or 3D marker name in one undoable step.
+- **Delete** removes all selected annotations, 3D markers, or identity swaps, or restores selected corrected points to model predictions in a single undoable batch (`Ctrl+Z`).
 
 **Export…** in that tab, or **File → Export Changes…**, writes your work out. Only recordings and
 apparatus with something to export are listed, each with a destination already filled in beside the
@@ -318,7 +293,7 @@ written:
 
 ![Export Changes listing annotations, edited pose copy, retraining set, 3D-to-2D reprojected CSVs, and 3D/2D physical-prop tracking CSVs](../_static/screenshots/feature_export_changes_dialog.png)
 
-- **Annotations** — one CSV row per flag and camera.
+- **Annotations** — an 8-column CSV (`label`, `comment`, `t_master`, `video_path`, `frame_index`, `media_timestamp`, `t_end`, `duration_s`) with one row per flag or range bout and camera.
 - **Edited pose data** — one full copy of the pose file with your corrections and accepted identity swaps applied, for analysis. It is offered even if a swap is the only edit. The scorer name is marked so the file never reads as raw model output, and a corrected
   point's likelihood is set to 1.0 so that code filtering on likelihood does not throw your
   correction away.
@@ -394,14 +369,8 @@ in the session.
 
 - Drag with the left mouse button to orbit.
 - Use the mouse wheel to zoom.
-- Select the **Fit View** inward-arrow icon, or double-click the view, to frame the current
-  pose again. All controls sit below the scene, aligned with the video tools, and use the same
-  icon style; hover for each command's name. Reprojection uses a cube-to-flat-frame icon.
-- Select the **Display** sliders icon to open the display controls. **Skeleton** chooses Auto,
-  Detected, or Off. **Drawing** chooses Lines or Tubes; tubes use the numeric **Thickness** as
-  their diameter in the calibration's 3D coordinate units. Use the same units as physical props.
-  Detected bones remain dashed so they cannot be mistaken for anatomy declared by the recording.
-  Switching back to Tubes restores the last positive thickness entered.
+- Select the **Fit View** inward-arrow icon, or double-click the view, to frame the current pose again, or choose **Top**, **Side**, or **Front** to snap the 3D camera to an orthographic axis view. All controls sit below the scene, aligned with the video tools, and use the same icon style. Reprojection uses a cube-to-flat-frame icon.
+- Select the **Display** sliders icon to open the display controls. **Skeleton** chooses Auto, Detected, or Off. **Drawing** chooses Lines or Tubes, and tubes use the numeric **Thickness** as their diameter in the calibration's 3D coordinate units (saved in `.avv` sessions). Use the same units as physical props. Detected bones remain dashed so they cannot be mistaken for anatomy declared by the recording, and switching back to Tubes restores the last positive thickness entered.
 - Toggle **3D body-part names** in Display or **View → Overlays** to show or hide tracked point
   labels in the 3D view and snapshots. This choice is undoable and saved in the session; video
   body-part labels have their own independent switch.
@@ -412,11 +381,7 @@ clicking elsewhere or pressing Escape closes the display panel.
 
 ## Placing a 3D marker
 
-When you need a point the pose model was not trained on — a landmark on the rig, say — choose
-**Edit → Add 3D Marker** (or the button beside Fix Tracker). Name the marker, then click it once in
-each camera on the current frame. When every calibrated camera has a click, the marker is placed in
-3D and drawn as a **hollow ring** in every camera and in the 3D view, so it is never mistaken for
-the model's own points. Adding it is one undo step.
+When you need a point the pose model was not trained on — a landmark on the rig, say — choose **Edit → Add 3D Marker** (or the button beside Fix Tracker). Name the marker, then click it in two or more calibrated cameras on the current frame. As soon as at least two calibrated cameras have clicks, the marker triangulates in 3D (refining to an N-view triangulation if you click further cameras) and draws as a **hollow ring** in every camera and in the 3D view, so it is never mistaken for the model's own points. Adding it is one undo step.
 
 - With **Fix Tracker** on, drag a marker to move it; it is re-placed in 3D when you let go.
 - With Fix Tracker off, right-click a marker and choose **Delete 3D marker**.
@@ -474,15 +439,7 @@ Each accepted edit is one undo step, and each prop is saved as
 `pose-3d/<name>_prop.toml` in the recording folder. For ladder, belt and ball marks, solid squares
 in the camera views are your clicks; dashed marks are 3D projections.
 
-Every kind uses the same **Saved** selector and one pair of **Save** and
-**Remove** buttons above its details. For belts and balls,
-Save accepts the geometry fields; for ladders and placed wheels it saves the accepted
-record again, including retrying a failed write. Finish ladder clicks with **Save step** and
-wheel placement with **Done Labelling** first: Save does not accept unfinished clicks.
-Remove removes the selected apparatus and its saved record from future discovery;
-**Undo** restores it. Clearing a visual track keeps the apparatus itself. Prop records live
-beside the recording, separately from the `.avv` session file. A save is complete when the
-background task reports that the prop was saved; a failed write offers **Retry**.
+Every kind uses the same **Saved** selector, **Save** and **Remove** buttons, and **New** and **Rename…** buttons above its details (**Rename…** updates the prop's `_prop.toml` sidecar and any prop-tracking selections in one undoable step). For belts and balls, Save accepts the geometry fields, whereas for ladders and placed wheels it writes the accepted record again, including retrying a failed write. Finish ladder clicks with **Save step** and wheel placement with **Done Labelling** first: Save does not accept unfinished clicks. Remove deletes the selected apparatus and marks its saved record removed from future discovery, and **Undo** restores it. Clearing a visual track keeps the apparatus itself. Prop records live beside the recording, separately from the `.avv` session file. A save is complete when the background task reports that the prop was saved, and a failed write offers **Retry**.
 
 Current prop records include their camera projections and image corrections, geometry and motion
 settings. A prop created with calibrated cameras needs no separate calibration file when reopened.
@@ -655,46 +612,16 @@ to plot the prop's kinematic traces directly on the timeline. Exported 3D and 2D
 
   ![Placing an Open Field Arena / Apparatus in Props with solid anchors and dashed behavioral zones across 2D cameras and the 3D view](../_static/screenshots/feature_props_arena.png)
 
-- **Optical & Interaction Tools (`Props`):** extract encoder-free wheel spoke rotation, rectified belt
-  speed and lap visual frames, or FicTrac-style speckled-ball 3-DOF rotation directly from video on a
-  background task. Each run produces an explicit proposal for you to review and apply. The same tools
-  detect visual operant LEDs, beam breaks, levers/doors, and lickspout bouts into trigger-ready
-  synthetic TTL CSVs, and compute animal-to-prop distance, egocentric bearing, head-gaze,
-  zone-occupancy, and ladder/beam foot-slip traces from loaded pose tracks.
-- **Arena ROIs & Masks (`Edit → Arena ROIs & Masks…`):** click 2D rectangles, circles, polygons,
-  `rows × cols` multi-well plates (such as 24- or 96-well plates), operant regions, and cross-hatched
-  exclusion masks on any camera view (`View → Overlays → Arena ROIs and masks`), saved undoably in
-  `<video>_avialroi.toml` beside the video and in `.avv` sessions.
+- **Optical & Interaction Tools (`Props`):** extract encoder-free wheel spoke rotation, rectified belt speed and lap visual frames, or FicTrac-style speckled-ball 3-DOF rotation directly from video on a background task, using configurable detector thresholds and **Preview (5 s)** to check a short window around the playhead before running across the full recording. Each run produces an explicit proposal for you to review and apply. The same tools detect visual operant LEDs, beam breaks, levers/doors, and lickspout bouts into trigger-ready synthetic TTL CSVs, and compute animal-to-prop distance, egocentric bearing, head-gaze, zone-occupancy, and ladder/beam foot-slip traces from loaded pose tracks.
+- **Arena ROIs & Masks (`Edit → Arena ROIs & Masks…`):** click 2D rectangles, circles, polygons, `rows × cols` multi-well plates (such as 24- or 96-well plates), operant regions, and cross-hatched exclusion masks on any camera view (`View → Overlays → Arena ROIs and masks`), refine existing shapes with **Update Selected ROI** and interactive **Adjust Handles**, and save undoably in `<video>_avialroi.toml` beside the video and in `.avv` sessions.
 
   ![Arena ROIs & Masks configuring an arena boundary, an operant region, and an exclusion mask](../_static/screenshots/feature_roi_dialog.png)
 
-- **Calibrate Physical Space from ROI (`Edit → Calibrate Physical Space from ROI…`, also in `Arena ROIs & Masks` and `Props`):**
-  turn known arena or ROI dimensions (`mm`, `cm`, or `m`) into a metric physical coordinate frame
-  without a checkerboard calibration video. Choose **2-Point Scale / Ruler** (2 clicks + measured
-  distance), **4+ Point Planar Floor / ROI Homography** (click 4 or more floor corners, or choose
-  **Seed from Selected ROI / Arena** to pre-fill corners from a saved rectangle, well plate, polygon,
-  or Arena prop, with optional per-bodypart height offsets `part=z` for oblique parallax
-  compensation), **6+ Point 3D Box / Arena Camera Fit** (click 6+ non-coplanar floor and wall-top
-  corners to fit a camera model, and choose **Apply as Multi-Camera 3D Calibration** when two or more
-  cameras share those physical box axes), or **Align Existing 3D Pose to Arena** (align 3D landmarks
-  onto physical arena `(Origin, +X, +Y)` axes). Fitting previews the projected `+X`/`+Y` axes and
-  floor grid on the video together with RMS residuals in pixels and physical units, and changes
-  nothing until you choose **Apply Physical Calibration** (undoable, saved in `<video>_avialroi.toml`
-  and `.avv` sessions).
+- **Calibrate Physical Space from ROI (`Edit → Calibrate Physical Space from ROI…`, also in `Arena ROIs & Masks` and `Props`):** turn known arena or ROI dimensions (`mm`, `cm`, or `m`) into a metric physical coordinate frame without a checkerboard calibration video. Choose **2-Point Scale / Ruler** (2 clicks + measured distance), **4+ Point Planar Floor / ROI Homography** (click 4 or more floor corners, or choose **Seed from Selected ROI / Arena** to pre-fill corners from a saved rectangle, well plate, polygon, or Arena prop, with optional per-bodypart height offsets `part=z` for oblique parallax compensation), **6+ Point 3D Box / Arena Camera Fit** (click 6+ non-coplanar floor and wall-top corners with editable **Src Z** heights to fit a camera model, and choose **Apply as Multi-Camera 3D Calibration** when two or more cameras share those physical box axes), or **Align Existing 3D Pose to Arena** (align 3D landmarks with **Src Z** coordinates onto physical arena `(Origin, +X, +Y)` axes). Fitting previews the projected `+X`/`+Y` axes and floor grid on the video together with per-anchor **Residual** pixel errors and overall RMS residuals in pixels and physical units, and changes nothing until you choose **Apply Physical Calibration** (undoable, saved in `<video>_avialroi.toml` and `.avv` sessions).
 
   ![Calibrate Physical Space from ROI showing planar floor correspondences and RMS fit residuals](../_static/screenshots/feature_roi_calibration_dialog.png)
 
-- **Map Tracking to Physical Space & Animal Body Form (`Edit → Map Tracking to Physical Space…`, also in `Props` and `Export Changes`):**
-  map any 2D camera tracking or 3D pose recording, incorporating all **Fix Tracker** point corrections
-  and **Fix Identities** swaps, into physical `(X, Y, Z)` coordinates, perspective-corrected speeds,
-  articulated **Physical Body Form** morphometry (`body_length`, `nose_to_tail_distance`,
-  `elongation_ratio`, `spine_bend_deg`, `body_width`, `body_form_area`, and bilateral
-  `stance_width_*`, auto-inferred for rodent, zebrafish, or fly landmarks), and arena zone occupancy,
-  wall distance, and prop distances. Choose **Plot Physical Form & Kinematics** to plot live
-  decimation-pyramid traces on the timeline, **Show Physical Animal Form in 3D & Video** to view the
-  metric animal skeleton, dashed body-ellipse envelope, and arena heading vector across camera views
-  and the 3D pane (`View → Overlays → Physical animal body form`), or export `<pose>_physical_3d.csv`
-  from **File → Export Changes…** (which re-opens in `3D Tracking (EKS)` with exact physical units).
+- **Map Tracking to Physical Space & Animal Body Form (`Edit → Map Tracking to Physical Space…`, also in `Props` and `Export Changes`):** map any 2D camera tracking or 3D pose recording, incorporating all **Fix Tracker** point corrections and **Fix Identities** swaps, into physical `(X, Y, Z)` coordinates, perspective-corrected speeds, articulated **Physical Body Form** morphometry (`body_length`, `nose_to_tail_distance`, `elongation_ratio`, `spine_bend_deg`, `body_width`, `body_form_area`, and bilateral `stance_width_*`, auto-inferred for rodent, zebrafish, or fly landmarks), and arena zone occupancy, wall distance, and prop distances. Mapping configurations are undoable, persist in `.avv` sessions, and auto-refresh live derived traces when pose edits change. Choose **Plot Physical Form & Kinematics** to plot decimation-pyramid traces on the timeline (or **Remove Plotted Traces** to clear them), **Show Physical Animal Form in 3D & Video** to view the metric animal skeleton, dashed body-ellipse envelope, and arena heading vector across camera views and the 3D pane (`View → Overlays → Physical animal body form`), or export `<pose>_physical_3d.csv` from **File → Export Changes…** (which re-opens in `3D Tracking (EKS)` with exact physical units).
 
   ![Map Tracking to Physical Space configuring body-form morphometry, live pyramid plots, and 3D/2D form overlays](../_static/screenshots/feature_physical_pose_dialog.png)
 

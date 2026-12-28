@@ -4,7 +4,7 @@ Notable changes to AvialSync, newest first. Each entry summarises the commits be
 tags; the reasoning behind each change is in `DECISIONS.md` under the decision numbers given, and the
 full history is in git. Versions follow the tags in the repository.
 
-## Unreleased
+## 0.1.19 — 2026-12-28
 
 ### Added
 - **Reversible live timeline alignment preview, header-skip and full-IANA CSV import, and all-column active-low/`ns` DAQ trigger configuration (`D-267`):** `SyncWizard` (`ui/sync_live_preview.py`) adds a checkable `Preview on timeline` toggle (also used by `Check alignment`) that previews unaccepted alignment fits on live video panes and plots and restores the prior `TimeMap` on cancel or parameter edits. `ImportWizard` and `CSVLoader` add header `skip_rows` and a searchable full-IANA timezone picker. `TriggerCSVSource` and `TriggerEvidenceDialog` inspect non-hinted numeric DAQ columns (`din0`, `ch0`, `ai0`), support `ns` timestamps and `active_low` falling-edge pulse previews, and disambiguate duplicate camera filenames by parent directory.

@@ -272,15 +272,7 @@ What cannot be shown is listed when the file opens rather than skipped silently:
 not a signal over time (spike waveforms, frequency decompositions), a video the file names but that
 is not beside it, and a start time recorded without a time zone (read as UTC).
 
-Versions: NWB 1.x and 2.x HDF5 files, and NWB Zarr v2/v3 folders. Extension types are recognised
-from the specification each file carries when available. NWB 1.x series under
-`acquisition/timeseries` use the same plotted and imaging routes. Choose **File → Open NWB…** and
-browse to a local file, or paste a DANDI asset download URL or its public S3 content URL; the app streams the
-requested HDF5 ranges or Zarr chunks and keeps a small link in your application-data folder for
-session restore. External videos referenced by a remote file must be opened locally. Image series open
-directly in the imaging viewer one plane at a time by default; if opened through the optional
-video-proxy reader instead, encoding creates a lossless cached copy with percentage progress and
-finishes an in-progress pass before cancellation takes effect.
+Versions: NWB 1.x and 2.x HDF5 files, and NWB Zarr v2/v3 folders. Extension types are recognised from the specification each file carries when available. NWB 1.x series under `acquisition/timeseries` use the same plotted and imaging routes. Choose **File → Open NWB…** and browse to a local `.nwb` file, choose **Browse Folder (.zarr)…** for a local `.nwb.zarr` directory, or paste a DANDI asset download URL or public S3 content URL to stream requested HDF5 ranges or Zarr chunks while saving a small link in your application-data folder for session restore. External videos referenced by a remote file must be opened locally. Image series open directly in the imaging viewer one plane at a time by default, and if opened through the optional video-proxy reader instead, encoding creates a lossless cached copy with percentage progress and finishes an in-progress pass before cancellation takes effect.
 
 ## Trigger and TTL files
 
@@ -289,13 +281,7 @@ logical lines, or a camera log with one timestamp per exposure. Open these throu
 Trigger Evidence…** rather than as sensor data — they are evidence about *when things happened*,
 and nothing in them is plotted.
 
-AvialSync reads the header and offers every column that looks like a trigger line. You then say
-what each one is, because the file cannot: whether a line is a camera's exposure strobe, an
-external frame trigger, a shared sync pulse train, or a handful of landmarks. That declaration
-decides which alignment models are available, so nothing is assumed to be an exposure strobe —
-multi-column lines start as a sync train (and a single-column timestamp CSV as sparse landmarks)
-until you say otherwise. See
-[the alignment tutorial](tutorials/synchronization.md) for what each kind licenses.
+AvialSync reads the header and offers every numeric DAQ or event column (including generic names such as `din0`, `ch0`, and `ai0`), supporting seconds, milliseconds, microseconds, and nanoseconds (`ns`) alongside **Active-low** falling-edge polarity and live pulse-count previews. You then declare what each line is, because the file cannot: whether a line is a camera's exposure strobe, an external frame trigger, a shared sync pulse train, or a handful of landmarks. That declaration decides which alignment models are available, so nothing is assumed to be an exposure strobe — multi-column lines start as a sync train (and a single-column timestamp CSV as sparse landmarks) until you say otherwise. See [the alignment tutorial](tutorials/synchronization.md) for what each kind licenses.
 
 One file may carry several lines about different cameras. What you declared is saved with the
 session; the pulses are re-read from the file each time it loads.

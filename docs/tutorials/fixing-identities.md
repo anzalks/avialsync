@@ -44,8 +44,7 @@ are noticed, and you can fix one you spotted this way without running any detect
 
 ![The Fix Identities panel beside the video, with the group, part, and Find swaps controls boxed](../_static/screenshots/identity_panel_opened.png)
 
-Choose **Edit → Fix Identities…**. The panel docks to the right of the video and works on the
-tracking file overlaid on the selected camera, so choosing a camera chooses the file.
+Choose **Edit → Fix Identities…**. The panel docks to the right of the video, follows the tracking file overlaid on the selected camera, and shows a **Source** selector at the top whenever two or more 2D pose files are loaded.
 
 1. **Group** is what could be confused: **Animals** (two or more individuals in one file),
    **Left / Right** (with the animal's name when there are several), or a group you declared with
@@ -74,9 +73,7 @@ and any scan still running. Accepted swaps stay.
 2. **The separation trace** (*Apart (px)*) shows how close the two animals actually got. Proposals are
    only made where this dips: two animals that never come near each other are not confused for each
    other. The minimum here is at 3 s, the same instant as the diamond above it.
-3. **Crossing** lists every proposal and every accepted swap, for example *Frame 90: mouseA ↔ mouseB
-   (candidate)*. Choosing one seeks the main video to it. **Show all** returns the braid to the whole
-   recording.
+3. **Crossing** lists every proposal and every accepted swap, for example *Frame 90: mouseA ↔ mouseB (candidate)*. Choosing one (or pressing `Alt+Up` / `Alt+Down`) seeks the main video to it. **Show all** returns the braid to the whole recording.
 
 The line of text under the buttons is the evidence for the selected proposal, for example *came within
 13.0 px, and swapped labels follow their motion 12.5 times better than the current ones.* Each
@@ -98,11 +95,7 @@ not less.
 
 ## 4. Apply the swap
 
-**Apply swap** (`Ctrl+Shift+S`) says: *from the frame on screen, these two identities are
-exchanged.* Choosing a crossing seeks the video to it, so "apply the selected crossing" and "apply
-where the video is" are the same frame. When nothing was proposed — you saw the flip yourself — park
-the video on the first wrong frame and press it. It also works while playing, because that is when a
-flip is noticed.
+**Apply swap** (`Ctrl+Return`) says: *from the frame on screen, these two identities are exchanged.* Choosing a crossing seeks the video to it, so "apply the selected crossing" and "apply where the video is" are the same frame. When nothing was proposed — you saw the flip yourself — park the video on the first wrong frame and press it. It also works while playing, because that is when a flip is noticed.
 
 You can also drag the lane line in the braid onto the other lane's row at the time of the crossing.
 The drag snaps to the nearby evidence, so the frame is the evidence's rather than the pointer's.
@@ -169,10 +162,7 @@ When it is the *position* that is wrong and not the label, use **Fix Tracker** u
 
 ![Fix Tracker on: the button is lit, the markers carry drag rings, and the status line says playback is paused](../_static/screenshots/identity_fix_tracker.png)
 
-While the mode is on, playback stops so the frame stays still, and every video view accepts
-corrections. Drag a marker to where the body part is. The correction applies to that one point in
-that one frame, is drawn with a dotted ring, and is undoable one drag at a time. The full description
-is in the [User Guide](../user-guide/index.md#correcting-a-tracked-point).
+While the mode is on, playback stops so the frame stays still, and every video view accepts corrections. Drag a marker to where the body part is, or right-click the view to **Place missing point here**, **Set to missing (NaN)** (`Delete` / `Backspace`), **Revert to prediction**, linearly **Interpolate** across a short `NaN` gap, or filter **Visible body parts**. Each edit applies cleanly without touching your raw pose CSV, draws with a dotted ring, and is undoable with `Ctrl+Z`. The full description is in the [User Guide](../user-guide/index.md#correcting-a-tracked-point).
 
 ## Where your work is kept, and how to use it
 

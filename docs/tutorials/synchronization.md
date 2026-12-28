@@ -40,11 +40,7 @@ Scrub to your shared event, adjust **Offset** until the views agree, then check 
 the *end* of the recording. If the two events need different offsets, the clocks are drifting and
 you want **Clock drift** as well, or better still the evidence-based route below, which measures both.
 
-To step a source one frame at a time, select it and use **Align → Nudge selected source
-earlier** / **later** (`Ctrl+Shift+Left` / `Ctrl+Shift+Right`). Each press moves its offset by one
-frame of that source; for less than a frame, type the offset. It steps the offset of the source
-you selected — not whichever camera happens to be first — so you can keep your eyes on the video
-while you adjust it.
+To step a source one frame at a time, select it and use **Align → Nudge selected source earlier** / **later** (`Ctrl+Shift+Left` / `Ctrl+Shift+Right`). Each press moves its offset by one frame of the selected camera or imaging stack (or by one sample interval of a sole loaded sensor when no camera is open). For less than one step, type the offset directly.
 
 ## 2. Evidence-based alignment from TTL or frame triggers
 
@@ -220,14 +216,7 @@ uncertainty, and the session says so rather than quoting zeros that would read a
   Changing the tolerance invalidates the preview, so run it again before accepting. Three panels
   show what it found; read them in order, because they answer different questions. Before the
   first preview, **Coverage** is shown, since it is the one view with content already.
-2. **Apply alignment** replaces Preview when a current proposal is ready. Until you activate it,
-   nothing has changed. A proposal is never applied silently. When the evidence cannot support a
-   proposal, the result says **Cannot apply** and why, and opens **Fit details** at the reason;
-   Preview remains available. Return only activates the focused Preview/Apply button; an arriving
-   result cannot turn a repeated Return into acceptance, and a double-click on Preview does not
-   apply the result it produced. A manual preview that leaves the recording where it already is
-   cannot be applied. After Apply, the status bar says what was aligned and that **Edit → Undo**
-   reverts it.
+2. **Apply alignment** replaces Preview when a current proposal is ready. Toggle **Preview on timeline** (or choose **Check alignment → Beginning / Middle / End**) to inspect the unaccepted fit live on the video panes and plots, with the previous timing restored automatically if you turn the preview off, edit settings, or cancel. Until you activate **Apply alignment**, no permanent change is recorded. When the evidence cannot support a proposal, the result says **Cannot apply** and why, and opens **Fit details** at the reason while Preview remains available. Return only activates the focused Preview/Apply button, an arriving result cannot turn a repeated Return into acceptance, and a double-click on Preview does not apply the result it produced. A manual preview that leaves the recording where it already is cannot be applied. After Apply, the status bar names what was aligned and notes that **Edit → Undo** reverts it.
 
 Changing settings or source timing invalidates the preview; an older background result cannot
 become the current proposal. The plots stay so a fit window can still be chosen from them, marked
@@ -337,10 +326,7 @@ evidence about, and it will be offered on the right side of the wizard. What you
 with the session; the pulses themselves are re-read from the file, so a file corrected on disk is
 read as it now is.
 
-The trigger-file dialog lets you choose sampled signals or event timestamps per column, the time
-column and units (seconds, milliseconds, microseconds), logical-high threshold, and minimum pulse
-interval in seconds. A one-column timestamp CSV is offered as an event list. Suggested units and
-declarations remain visible for review; nothing is declared an exposure strobe automatically.
+The trigger-file dialog inspects every numeric DAQ column (including generic names such as `din0`, `ch0`, and `ai0`), disambiguates duplicate camera filenames by parent folder, and lets you choose sampled signals or event timestamps per column, the time column and units (seconds, milliseconds, microseconds, or nanoseconds), logical-high threshold, **Active-low** falling-edge polarity, and minimum pulse interval in seconds while updating the detected pulse count and rate live. A one-column timestamp CSV is offered as an event list, and **Use as evidence** stays disabled when zero rows are ticked. Suggested units and declarations remain visible for review, and nothing is declared an exposure strobe automatically.
 
 If a train skips beats, AvialSync says so when it loads. That gap is the evidence frames were lost,
 and the reason an index-paired mapping would be wrong.
@@ -358,12 +344,7 @@ doubled pulse, give the alignment a single unambiguous answer.
 
 Alignment that looks right at the event you used to align it proves very little.
 
-**Check alignment → Beginning / Middle / End** seeks to actual paired evidence while
-leaving the recording window available. The result's **More choices (⋯) → Export report…** writes the current proposal and mapping
-as JSON. After acceptance, **Align → Export Alignment Report…** exports accepted records and their
-current evaluated mappings, including manual corrections. Reports identify whether they describe
-a proposal or an accepted result; saved sessions retain a bounded match sample, and the report
-explicitly says whether that sample is complete.
+**Check alignment → Beginning / Middle / End** engages **Preview on timeline** and seeks to actual paired evidence while keeping the recording window interactive (reverting automatically if you cancel). The result's **More choices (⋯) → Export report…** writes the current proposal and mapping as JSON. After acceptance, **Align → Export Alignment Report…** exports accepted records and their current evaluated mappings, including manual corrections. Reports identify whether they describe a proposal or an accepted result, saved sessions retain a bounded match sample, and the report explicitly states whether that sample is complete.
 
 Window size and expanded sections are remembered. Recording and method choices are retained only
 within the current session; resetting the session starts fresh. Reopening alignment always needs a

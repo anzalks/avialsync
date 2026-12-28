@@ -12,11 +12,7 @@ For an in-app checklist while reviewing, open **Help → Review Workflow…**.
 
 ![Load the camera](../_static/screenshots/demo_step2_video_loaded.png)
 
-Drag the video into the window. Its name appears in the left panel and its image appears in the video
-area. The readout over the video shows its time, frame number, resolution, and bit depth (and, at
-**Full** detail under **Preferences → Overlays → Video timecode detail**, its timestamp-derived
-CFR/VFR rate, nominal rate, codec, pixel format, and file size). Open **Properties…** on the camera
-for the complete metadata and timing evidence.
+Drag the video into the window (or open a whole recording directory via **File → Open Folder…**, `Ctrl+Shift+O`). Its name appears in the left panel and its image appears in the video area. The readout over the video shows its time, frame number, resolution, and bit depth (and, at **Full** detail under **Preferences → Overlays → Video timecode detail**, its timestamp-derived CFR/VFR rate, nominal rate, codec, pixel format, and file size). Open **Properties…** on the camera for the complete metadata and timing evidence.
 
 ## 2. Load the recording
 
@@ -40,9 +36,7 @@ Back** to restore it; named workspaces remember detached positions alongside cam
 
 ## 3. Find an event
 
-Drag the shared time bar — or shuttle forward and backward with `J` / `K` / `L` — until you see a
-meaningful event. Watch the video, traces, and values in the left panel together — they are all
-showing the same instant.
+Drag the shared time bar, shuttle across `0.25×`–`8×` with `J` / `K` / `L`, or type a timestamp into the time readout until you see a meaningful event. Watch the video, traces, and values in the left panel together — they all show the same instant.
 
 For a copyable text view of the current channel values, sample indices, and camera frames, open the
 **Values** inspector page and choose **Text view**.

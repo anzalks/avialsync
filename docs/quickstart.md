@@ -41,7 +41,8 @@ the left panel.
 
 - Use **Open Videos…** for camera recordings.
 - Use **Open Sensor/Ephys Data…** for tables, recordings, tracking files, or lab formats.
-- Use **Open NWB…** for local `.nwb` / Zarr recordings or streaming an asset from DANDI.
+- Use **File → Open Folder…** (`Ctrl+Shift+O`) to scan and open a complete recording directory.
+- Use **Open NWB…** for local `.nwb` files, `.nwb.zarr` folders, or streaming an asset from DANDI.
 - Use **Open Imaging…** for HDF5, TIFF, or NWB imaging stacks.
 - Use **Open Session…** to reopen a saved `.avv` session.
 

@@ -30,23 +30,16 @@ frame number it reports are resolved by the same lookup: they cannot disagree.
 1. **`[`** sets the start of a range at the current time.
 2. **`]`** sets the end.
 
-Use `×` to clear it. Press `Shift+M` (**Edit → Mark A–B Range**) to convert the active A–B span into
-a saved range annotation. A range is what the clip and data-slice exports operate on, and it also
-drives A/B loop playback for reviewing the same span repeatedly.
+Use `×` to clear both pins, or click an active `[` / `]` transport button again to clear that single pin. Press `Shift+M` (**Edit → Mark A–B Range**) to convert the active A–B span into a saved range annotation. A range is what the clip and data-slice exports operate on, and it also drives A/B loop playback for reviewing the same span repeatedly.
 
 Point and range markers can be dragged directly on the plots or on the master timeline bar to refine
 their boundaries (`Ctrl+Z` undoes any move), and `Alt+Left` / `Alt+Right` jump between markers.
 
 ## Code behavioral bouts and review edits
 
-The **Edits** tab in the left panel includes **Ethogram (1–9)** for rapid behavioral coding: press
-number keys `1`–`9` (when focus is outside a text box) to place instant point markers or toggle
-start/stop behavioral bouts, and use **Edit Keys…** to customize labels and modes.
+The **Edits** tab in the left panel includes **Ethogram (1–9)** for behavioral coding: press number keys `1`–`9` (when focus is outside a text box) to place instant point markers or toggle start/stop behavioral bouts, click an active bout's cancel button to discard an accidental start, and use **Edit Keys…** to customize labels, modes, and mutual-exclusion bout groups (`A`–`D`, saved in `.avv` sessions so starting a new bout in the same group closes the previous one automatically).
 
-Below the ethogram strip, **Edits** lists everything you have marked in time order alongside any
-tracking corrections and accepted identity swaps, with kind and text filters for fast review.
-Double-click a row's label to name it — `occluded`, `bad_paw`, `stim_onset`, whatever your analysis
-needs. **Delete** removes the selected row, and `Ctrl+Z` puts it back.
+Below the ethogram strip, **Edits** lists everything you have marked in time order alongside any hand-placed 3D markers, tracking corrections, and accepted identity swaps, with kind and text filters for review. Select a row to edit its **Label**, **Comment**, `t_start` / `t_end` span, or 3D marker name in the inline editor (or double-click its label cell). **Delete** removes all selected rows in one undoable batch (`Ctrl+Z`), and exported annotation CSVs write 8 columns (`label`, `comment`, `t_master`, `video_path`, `frame_index`, `media_timestamp`, `t_end`, `duration_s`).
 
 ## Export
 

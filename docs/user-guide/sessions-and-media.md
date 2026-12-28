@@ -4,9 +4,7 @@ The parts of day-to-day use that are not alignment, annotation, or import.
 
 ## Sessions
 
-**File → Save Session…** writes a `.avv` file recording which sources you loaded, their offsets and
-drift, any accepted mappings and the evidence behind them, your annotations, and the layout. **File
-→ Open Session…** restores it, and **File → Recent Sessions** lists the ones you opened last.
+**File → Save Session…** (`Ctrl+S`) writes a `.avv` file recording which sources you loaded, their offsets and drift, any accepted mappings and the evidence behind them, your annotations and ethogram hotkeys, physical-pose mappings, and the layout (saving in place once a session path is open). **File → Save Session As…** (`Ctrl+Shift+S`) writes a new `.avv` file, **File → Open Session…** (`Ctrl+O`) restores one, **File → Open Folder…** (`Ctrl+Shift+O`) scans and opens a recording folder, and **File → Recent Sessions** lists the sessions you opened last.
 
 Use **File → Reset Session** (also the last button under **Open Files** on the **Sources** page) to close every
 loaded source and clear annotations, messages, synchronization evidence, and timeline state before opening or dropping a
@@ -71,11 +69,7 @@ Worth doing for long-GOP or heavily compressed footage. Not worth doing for all-
 which are already every-frame-keyframe and where a proxy would only cost disk. The lab's own
 high-speed footage is usually already all-intra.
 
-A Save dialog asks where to write the proxy, suggesting `<name>_proxy.mp4` beside the source;
-nothing is written until you choose. When it is ready, **Open Proxy** in the notification opens it
-like any other video. It is 720p 8-bit, for scrubbing: measure on the original. Generation runs in
-the background with progress, and it can be cancelled — a cancelled proxy deletes its partial file, so
-nothing is left behind that looks finished.
+A Save dialog asks where to write the proxy, suggesting `<name>_proxy.mp4` beside the source, and nothing is written until you choose. When it finishes, **Open Proxy** in the notification attaches the 720p 8-bit proxy in place onto that camera's existing pane while keeping its alignment `TimeMap` intact (measure spatial coordinates on the original file). Generation runs in the background with progress and can be cancelled, deleting any partial file so nothing is left behind that looks finished.
 
 ## The 3D tracking view
 
@@ -84,7 +78,7 @@ pane. Incomplete triplets stay ordinary time-series plots.
 
 - **Drag** with the left mouse button to orbit.
 - **Wheel** to zoom.
-- **Fit View**, or a double-click in the view, re-frames the current pose.
+- **Fit View**, or a double-click in the view, re-frames the current pose, and **Top**, **Side**, and **Front** snap the camera to orthographic axis presets.
 - Drag the vertical splitter to give the 3D pane or the videos more room.
 
 The pane draws the pose at the current time only — it never scans or renders a whole trajectory on a
@@ -139,13 +133,9 @@ trials, experiments and their cameras load is described under
   in the status row.
 
 ![Two-photon imaging viewer with perceptual Viridis lookup table, clipping indicator, and pixel readout](../_static/screenshots/feature_imaging_colormaps.png)
-- **Brightness** and **Contrast** act per channel. Both start from levels measured from the data,
-  ignoring the brightest and darkest 0.5 % of pixels; **Auto levels** measures again from the
-  picture now shown and returns the sliders to the middle.
-- **Average** shows the mean of the current frame and that many frames either side: **Off**, then
-  ±1 (3 frames), ±2 (5 frames), … up to ±15 (31 frames). Because the window is centred,
-  averaging smooths noise without moving any event in time; at the start and end of the stack it
-  uses the frames that exist. Type a value and press Enter, or step with the arrows.
+- **Brightness** and **Contrast** act per channel and report the effective numeric `[low .. high]` intensity window (with **Full range** probing finite `float32` bounds on ΔF/F or processed stacks). Both start from levels measured from the data, ignoring the brightest and darkest 0.5 % of pixels, and **Auto levels** measures again from the picture now shown and returns the sliders to the middle.
+- **Average** and **Projection** summarize frames around the playhead: **Average** selects a centred window from **Off** up to ±15 (31 frames), and **Projection** switches between **Mean**, **Max**, and **Std** temporal projections across that span without shifting events in time.
+- **All ROIs** overlays every segmented ROI contour on the imaging plane simultaneously, and a calibrated `µm` scale bar appears automatically when the stack declares physical pixel spacing.
 - **Offset** and **Clock drift** place the stack on the session clock, like any other source.
 - **Zoom** with the strip in the picture's bottom-left corner (zoom in, zoom out, reset), the
   same buttons the video and 3D panes carry, or with the scroll wheel around the cursor. On camera
@@ -182,12 +172,8 @@ right and restarts at the left edge when the window completes.
   logarithmic slider below the plots. Hold `Ctrl` (`Cmd` on macOS) and roll the mouse
   wheel over the plots to zoom the shared time span around the cursor, or drag with the middle mouse
   button (or `Shift`+left-drag) to pan horizontally without moving the playhead.
-- Moving the pointer over a plot draws a synchronized hover hairline across visible rows and shows
-  an inline value-and-unit readout on the hovered trace. Placing **Set Measure A** and **Set
-  Measure B** from the right-click menu spans every visible channel and mode band, stays
-  bidirectionally synchronized with the transport **A–B** loop markers (including **Clear Loop**),
-  normalizes `t-` to `t+` in linear past-to-future order regardless of click order, and displays
-  `Δt`, frequency (`Hz`), and `Δy` directly on the canvas.
+- Moving the pointer over a plot draws a synchronized hover hairline across visible rows and shows an inline value-and-unit readout on the hovered trace. Placing **Set Measure A** and **Set Measure B** from the right-click menu spans every visible channel and mode band (with draggable `A`/`B` caliper lines across `Stacked`, `Grouped`, `Overlaid`, and `Heatmap` modes), stays bidirectionally synchronized with the transport **A–B** loop markers (including **Clear Loop**), normalizes `t-` to `t+` in linear past-to-future order regardless of click order, and displays `Δt`, frequency (`Hz`), and `Δy` directly on the canvas.
+- Hold `Alt` and roll the mouse wheel over a row to scale its vertical Y-gain, right-click a channel and choose **Set Y Range…** to enter explicit vertical bounds (or **Center** to re-center the visible time window on the playhead), and read the colour-scale range badge in the corner of **Heatmap** mode.
 - Right-click any channel and choose **Pin \<channel\> to top** to keep a reference trace (such as a TTL line or
   wheel speed) fixed above the scroll area while scrolling through dozens of channels.
 - The display-mode selector switches visible channels between **Stacked** rows (the default),
@@ -353,13 +339,15 @@ The ones worth knowing without looking:
 | `Space` | Play or pause |
 | `←` / `→` (or `,` / `.`) | Step back or forward one frame |
 | `Shift+←` / `Shift+→` | Jump back or forward one second |
-| `J` / `K` / `L` | Shuttle reverse, pause, shuttle forward |
+| `J` / `K` / `L` | Shuttle reverse, pause, or shuttle forward (`0.25×`–`8×`) |
 | `M` / `Shift+M` | Flag the current frame, or mark the active A–B loop as a range |
 | `Alt+←` / `Alt+→` | Jump to the previous or next annotation marker |
 | `1`–`9` | Trigger configured ethogram point or start/stop bout labels |
 | `Ctrl+[` / `Ctrl+]` | Jump to the previous or next suspect pose frame |
+| `Ctrl+S` / `Ctrl+Shift+S` | Save Session in place, or Save Session As… |
+| `Ctrl+Shift+O` | Open Folder… |
 | `Ctrl+E` | Export snapshot |
-| `[` and `]` (or `I` and `O`) | Mark the start and end of a range |
+| `[` and `]` (or `I` and `O`) | Mark or clear the start and end of an A–B range |
 | `F11` (`Ctrl+Cmd+F` on macOS) | Toggle fullscreen on the active video |
 | `Ctrl+Z` / `Ctrl+Shift+Z` | Undo, redo |
 | `Ctrl+Shift+T` | Fix Tracker |

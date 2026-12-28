@@ -13,8 +13,7 @@ cached.
 
 ![Headers, separator, and time column in the import wizard](../_static/screenshots/guide_import_structure.png)
 
-1. **File has headers** — tick when the first row is column names, not data. The preview
-   updates immediately, which is the quickest way to check you got it right.
+1. **File has headers** and **Skip rows** — tick **File has headers** when the first active row is column names rather than data, and raise **Skip rows** when an instrument preamble sits above the header row. The preview updates immediately so you can verify the detected columns.
 2. **Separator** — comma, semicolon, tab, space, or pipe. A guess is made from the file and shown
    selected; change it if the preview columns look wrong.
 3. **Time column** — which column carries the timestamps. Everything else becomes a data channel.
@@ -46,17 +45,10 @@ unit is wrong.
 
 ![Timezone and anchor date](../_static/screenshots/guide_import_timezone.png)
 
-1. **Timezone** — UTC, local system time, or a named zone. **You must choose** whenever the
-   timestamps are clock text that does not state its own offset: Import stays unavailable until you
-   do. Numbers and text ending in `Z` or `+02:00` already fix the instant, so the field is greyed
-   for them. A timezone-naive timestamp silently treated as UTC is the cause of real 1–2 hour "data corruption" reports in
-   comparable tools, so AvialSync makes it an explicit decision rather than a default.
-2. **Use anchor date** — for time-only columns (`10:30:00.000`) that carry no date at all. Supply
-   the recording's date so the times land on the right day.
+1. **Timezone** — UTC, local system time, or any IANA zone (searchable inline via **Filter time zones…**). **You must choose** whenever the timestamps are clock text that does not state its own offset: Import stays unavailable until you do. Numbers and text ending in `Z` or `+02:00` already fix the instant, so the field is greyed for them. A timezone-naive timestamp silently treated as UTC causes 1–2 hour clock errors in comparable tools, so AvialSync makes it an explicit decision rather than a default.
+2. **Use anchor date** — for time-only columns (`10:30:00.000`) that carry no date at all. Supply the recording's date in `YYYY-MM-DD` format so the times land on the right day.
 
-The **Reads as** line uses that anchor date and accounts for a clock crossing midnight. Invalid
-or out-of-range timestamps show a parsing message; the original preview rows remain available
-while you adjust the format.
+The **Reads as** line uses that anchor date and accounts for a clock crossing midnight. When the selected time column fails to parse with the chosen format or the anchor date is not valid `YYYY-MM-DD`, **Import** stays disabled with a specific reason while the preview rows remain available for adjustment.
 
 ## Missing values and decimal commas
 
