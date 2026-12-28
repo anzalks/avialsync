@@ -8,7 +8,11 @@ import pytest
 from PySide6.QtWidgets import QWidget
 
 from avialsync import demo
-from avialsync.__main__ import _parse_args
+from avialsync.__main__ import (
+    _parse_args,
+    _pending_cli_open_paths,
+    _resolve_finder_open_target,
+)
 from avialsync.loaders.video_standard import VideoStandardLoader
 
 
@@ -232,3 +236,36 @@ def test_demo_loads_alignment_and_sources_through_normal_paths(tmp_path: Path) -
     assert imports[0][2]["time_col"] == "time"
     assert imports[1][2]["sentinel"] == -9999.0
     assert imports[2][2]["fps"] == 30.0
+
+
+def test_finder_open_filter_ignores_macos_cli_subcommand_and_echoes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """macOS Cocoa NSProcessInfo QFileOpenEvent echoes must not pop BatchImportDialog on demo."""
+    monkeypatch.chdir(tmp_path)
+    pending_demo = _pending_cli_open_paths(["demo"])
+    assert _resolve_finder_open_target("demo", pending_demo, command="demo") is None
+    assert _resolve_finder_open_target(str(tmp_path / "demo"), pending_demo, command="demo") is None
+
+    # Even if a ./demo directory exists in CWD, startup CLI echo is suppressed once.
+    demo_dir = tmp_path / "demo"
+    demo_dir.mkdir()
+    pending_existing_demo = _pending_cli_open_paths(["demo"])
+    assert _resolve_finder_open_target(str(demo_dir), pending_existing_demo, command="demo") is None
+    assert _resolve_finder_open_target(
+        str(demo_dir), pending_existing_demo, command="demo"
+    ) == Path(demo_dir)
+
+    # avialsync open <folder> suppresses Cocoa's duplicate startup QFileOpenEvent once.
+    rec_dir = tmp_path / "trial_01"
+    rec_dir.mkdir()
+    pending_open = _pending_cli_open_paths(["open", str(rec_dir)])
+    assert _resolve_finder_open_target(str(rec_dir), pending_open, command="open") is None
+    assert _resolve_finder_open_target(str(rec_dir), pending_open, command="open") == Path(rec_dir)
+
+    # Genuine Finder double-click or Dock drop for an existing .avv / recording opens immediately.
+    session_file = tmp_path / "experiment.avv"
+    session_file.write_text("{}", encoding="utf-8")
+    assert _resolve_finder_open_target(
+        str(session_file), _pending_cli_open_paths(["demo"]), command="demo"
+    ) == Path(session_file)

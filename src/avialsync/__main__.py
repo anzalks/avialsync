@@ -10,6 +10,49 @@ from pathlib import Path
 
 from avialsync import __version__
 
+_CLI_SUBCOMMANDS = ("demo", "open", "plugin-check")
+
+
+def _pending_cli_open_paths(argv: list[str]) -> set[Path]:
+    """Resolve CLI argument paths so macOS startup ``QFileOpenEvent`` echoes are skipped."""
+    resolved: set[Path] = set()
+    for tok in argv:
+        if not tok or tok.startswith("-"):
+            continue
+        try:
+            resolved.add(Path(tok).resolve())
+        except OSError:
+            continue
+    return resolved
+
+
+def _resolve_finder_open_target(
+    target: str,
+    pending_cli_resolved: set[Path],
+    *,
+    command: str | None = None,
+) -> Path | None:
+    """Validate a macOS ``QFileOpenEvent`` target and suppress CLI ``NSProcessInfo`` echoes."""
+    if not target:
+        return None
+    candidate = Path(target)
+    if command in _CLI_SUBCOMMANDS and candidate.name in _CLI_SUBCOMMANDS:
+        try:
+            if not candidate.exists():
+                return None
+        except OSError:
+            return None
+    try:
+        if not candidate.exists():
+            return None
+        resolved = candidate.resolve()
+    except OSError:
+        return None
+    if resolved in pending_cli_resolved:
+        pending_cli_resolved.discard(resolved)
+        return None
+    return candidate
+
 
 def _normalize_launch_argv(argv: list[str]) -> list[str]:
     """Strip macOS Finder ``-psn_*`` tokens and promote bare existing paths to ``open``."""
@@ -128,14 +171,17 @@ def _launch_gui(args: argparse.Namespace) -> int:
 
     win = MainWindow()
     win.setWindowIcon(app_icon)
+    pending_cli = _pending_cli_open_paths(sys.argv[1:])
 
     class _FinderFileOpenFilter(QObject):
         def eventFilter(self, watched: QObject, event: QEvent) -> bool:
             if event.type() == QEvent.Type.FileOpen and isinstance(event, QFileOpenEvent):
-                target = event.file()
-                if target:
-                    QTimer.singleShot(0, win, lambda p=Path(target): win.open_path(p))
-                    return True
+                resolved_target = _resolve_finder_open_target(
+                    event.file(), pending_cli, command=args.command
+                )
+                if resolved_target is not None:
+                    QTimer.singleShot(0, win, lambda p=resolved_target: win.open_path(p))
+                return True
             return super().eventFilter(watched, event)
 
     file_open_filter = _FinderFileOpenFilter(app)
