@@ -1236,7 +1236,8 @@ class MainWindow(QMainWindow):
         session_controller.restore_session(self, state)
 
     def _autosave(self) -> None:
-        session_controller.autosave(self, background=True)
+        if not self._job_manager.is_shutting_down():
+            session_controller.autosave(self, background=True)
 
     def _recover_unsaved_work(self) -> None:
         session_controller.recover_unsaved_work(self)
@@ -1319,6 +1320,9 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         """Always close: capture session state before tearing down decoders and workers."""
+        self._close_step("stopping periodic autosave", self._autosave_timer.stop)
+        self._close_step("stopping deferred resize", self._pane_resize_timer.stop)
+        self._close_step("stopping point highlight", self._highlight_timer.stop)
         self._close_step("releasing the application event filter", self._remove_app_event_filter)
         self._close_step(
             "re-attaching detached workspace panes",
@@ -1342,12 +1346,7 @@ class MainWindow(QMainWindow):
             self._demo_launch.shutdown()
 
     def _remove_app_event_filter(self) -> None:
-        """Detach from the application before this window is destroyed.
-
-        A filter installed on the QApplication outlives the widget that
-        installed it. Leaving a destroyed window in that chain means the next
-        key event calls into a deleted C++ object, which aborts the process.
-        """
+        """Detach from QApplication so events never reach a destroyed C++ window."""
         app = QApplication.instance()
         if isinstance(app, QApplication):
             app.removeEventFilter(self)
@@ -1359,11 +1358,7 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _close_step(description: str, step: Callable[[], object]) -> None:
-        """Run one shutdown step; log and continue if it fails.
-
-        Closing is the one path with no later chance to recover. A raised
-        exception here used to abandon every remaining step.
-        """
+        """Run one shutdown step; log and continue if it fails."""
         try:
             step()
         except Exception:

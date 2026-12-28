@@ -101,7 +101,7 @@ def start_recovery_write(window: MainWindow) -> None:
     """Persist an untitled workspace's periodic recovery snapshot on a worker thread."""
     from avialsync.ui.controllers import session_controller
 
-    if window._save_in_progress:
+    if window._save_in_progress or window._job_manager.is_shutting_down():
         return
     try:
         state = window._build_session_state()

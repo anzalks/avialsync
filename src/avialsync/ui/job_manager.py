@@ -294,7 +294,7 @@ class JobManager(QObject):
         if configure is not None:
             configure(thread)
 
-        if not self._watchdog.isActive():
+        if not self._shutting_down and not self._watchdog.isActive():
             self._watchdog.start()
         thread.start()
         self.membership_changed.emit()
@@ -436,9 +436,12 @@ class JobManager(QObject):
 
     def _on_thread_finished(self) -> None:
         """Drop finished threads without relying on sender() identity."""
+        finished = [thread for thread in self._jobs if not isValid(thread) or thread.isFinished()]
         if self._shutting_down:
+            for thread in finished:
+                self._jobs.pop(thread, None)
+            self._watchdog.stop()
             return
-        finished = [thread for thread in self._jobs if thread.isFinished()]
         # Only a job that was shown needs its disappearance shown: announcing
         # the end of one nobody saw would reset the status line it never used.
         seen = any(self._jobs[thread].announced for thread in finished)

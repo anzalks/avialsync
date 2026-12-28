@@ -1335,12 +1335,15 @@ class PlotPane(QWidget):
     def _sync_header_for_mode(self) -> None:
         has_pinned = any(ch.pinned_in_layout and ch.visible for ch in self.channels)
         uses_density = self._view_mode in (PLOT_MODE_STACKED, PLOT_MODE_GROUPED) or has_pinned
-        self.row_height_combo.setEnabled(uses_density)
-        self.row_height_combo.setToolTip(
+        if self.row_height_combo.isEnabled() != uses_density:
+            self.row_height_combo.setEnabled(uses_density)
+        tip = (
             tr("Shared visible channel row height")
             if uses_density
             else tr("Row density applies to Stacked, Grouped, and pinned rows")
         )
+        if self.row_height_combo.toolTip() != tip:
+            self.row_height_combo.setToolTip(tip)
 
     def set_view_mode(self, mode: str) -> None:
         """Switch between stacked rows, grouped signal bands, overlaid traces, and heatmap."""

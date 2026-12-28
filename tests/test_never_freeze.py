@@ -316,3 +316,27 @@ def test_cancel_all_asks_every_job(qapp, qtbot, release) -> None:
     assert all(worker.cancel_calls >= 1 for worker in workers)
     assert all(job.state is JobState.CANCELLING for job in manager.jobs())
     manager.shutdown(grace_s=0.1)
+
+
+def test_closing_window_stops_autosave_and_post_shutdown_watchdog(qapp, qtbot) -> None:
+    """Closed windows stop periodic timers and never leave post-shutdown watchdogs active."""
+    window = MainWindow()
+    qtbot.addWidget(window)
+    assert window._autosave_timer.isActive()
+
+    window.close()
+
+    assert not window._autosave_timer.isActive()
+    assert not window._pane_resize_timer.isActive()
+    assert not window._highlight_timer.isActive()
+
+    window._autosave()
+    assert window._job_manager.jobs() == []
+    assert not window._job_manager._watchdog.isActive()
+
+    manager = JobManager()
+    manager.shutdown(grace_s=0.1)
+    _ = manager.start("post-close", _QuickWorker())
+    assert not manager._watchdog.isActive()
+    qtbot.waitUntil(lambda: manager.jobs() == [], timeout=2_000)
+    assert not manager._watchdog.isActive()

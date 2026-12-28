@@ -186,6 +186,25 @@ def isolated_recovery_dir(
     target = tmp_path_factory.mktemp("recovery-appdata")
     monkeypatch.setattr(recovery, "recovery_dir", lambda: target)
     yield target
+    if "PySide6.QtWidgets" in sys.modules:
+        from PySide6.QtWidgets import QApplication, QMainWindow
+        from shiboken6 import isValid
+
+        app = QApplication.instance()
+        if isinstance(app, QApplication):
+            was_gc = gc.isenabled()
+            gc.disable()
+            try:
+                tops = list(app.topLevelWidgets())
+            finally:
+                if was_gc:
+                    gc.enable()
+            for top in tops:
+                if isinstance(top, QMainWindow) and isValid(top):
+                    jm = getattr(top, "_job_manager", None)
+                    if jm is None or not jm.is_shutting_down():
+                        top.close()
+                    top.deleteLater()
 
 
 _LAST_TEARDOWN_MODULE: Path | None = None
