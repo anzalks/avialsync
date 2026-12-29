@@ -195,7 +195,7 @@ def _lattice(
     if not (0 <= first < len(steps) and 0 <= second < len(steps)):
         return None
     near, far = steps[first], steps[second]
-    if between_endpoints and len(near) == len(far) == 1:
+    if len(near) == len(far) == 1:
         if near[0] is None or far[0] is None:
             return None
         try:

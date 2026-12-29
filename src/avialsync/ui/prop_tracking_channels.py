@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import uuid
+from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -35,6 +36,8 @@ __all__ = [
     "DERIVED_SOURCE_PREFIX",
     "cleanup_derived_prop_channels",
     "derived_source_id",
+    "disambiguated_prop_slugs",
+    "is_prop_explicitly_active",
     "on_derived_channel_closed",
     "plot_derived_prop_channels",
     "pose_3d_clock",
@@ -446,3 +449,33 @@ def sensor_bindings(
         disk = on_disk(prop.binding.source_id)
         return None, q_tuple, ref_t, (disk if disk.exists() else None)
     return None, None, None, None
+
+
+def disambiguated_prop_slugs(props: Sequence[PhysicalProp]) -> dict[str, str]:
+    """Assign collision-free sanitized filename slugs when distinct prop names normalize alike."""
+    used: set[str] = set()
+    slugs: dict[str, str] = {}
+    for prop in props:
+        base = sanitize_feature_token(prop.name, "prop")
+        candidate = base
+        suffix = 2
+        while candidate in used:
+            candidate = f"{base}_{suffix}"
+            suffix += 1
+        used.add(candidate)
+        slugs[prop.name] = candidate
+    return slugs
+
+
+def is_prop_explicitly_active(window: MainWindow, prop: PhysicalProp) -> bool:
+    """Return whether *prop* has explicit feature picks, bindings, visual frames, or plots."""
+    if prop.name in window.prop_tracking_selection.to_dict():
+        return True
+    if prop.name in getattr(window.props_app, "_derived_cache_dirs", {}):
+        return True
+    if getattr(prop, "binding", None) is not None or bool(getattr(prop, "visual_frames", ())):
+        return True
+    return hasattr(window, "plot_pane") and any(
+        row.reader.source_id == f"{DERIVED_SOURCE_PREFIX}{prop.name}"
+        for row in window.plot_pane.channels
+    )

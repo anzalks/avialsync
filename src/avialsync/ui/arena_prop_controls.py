@@ -19,20 +19,47 @@ from avialsync.core.arena_props import (
     ARENA_SHAPE_LABELS,
     ARENA_SHAPES,
     ArenaProp,
-    arena_expected_clicks,
 )
 from avialsync.core.calibration import CameraModel
 from avialsync.ui.about import docs_url
+from avialsync.ui.arena_param_fields import (
+    arena_anchor_prompt,
+    build_arena_param_fields,
+    collect_arena_params,
+    merge_arena_params,
+    populate_arena_fields,
+    update_arena_field_visibility,
+)
 from avialsync.ui.i18n import tr
 from avialsync.ui.prop_overlay import UNNAMED, PropDrawing, PropPixel
 from avialsync.ui.step_panel import StepPanel
 
 __all__ = [
     "ArenaPropControls",
+    "SceneStep",
     "arena_camera_drawings",
     "arena_placement_prompt",
     "arena_scene_steps",
+    "merge_arena_params",
 ]
+
+
+class SceneStep(tuple[str, tuple[np.ndarray | None, ...], bool]):
+    """A 3-tuple ``(label, positions, closed)`` carrying ``is_solid`` style for 3D."""
+
+    is_solid: bool
+
+    def __new__(
+        cls,
+        label: str,
+        positions: tuple[np.ndarray | None, ...],
+        closed: bool,
+        *,
+        is_solid: bool = True,
+    ) -> SceneStep:
+        obj = super().__new__(cls, (label, positions, closed))
+        obj.is_solid = bool(is_solid)
+        return obj
 
 
 class ArenaPropControls(QWidget):
@@ -44,6 +71,36 @@ class ArenaPropControls(QWidget):
     undo_click_requested = Signal()
     place_requested = Signal()
     cancel_requested = Signal()
+
+    width_spin: QDoubleSpinBox
+    length_spin: QDoubleSpinBox
+    radius_spin: QDoubleSpinBox
+    arm_length_spin: QDoubleSpinBox
+    arm_width_spin: QDoubleSpinBox
+    hub_radius_spin: QDoubleSpinBox
+    arm_count_spin: QSpinBox
+    wall_spin: QDoubleSpinBox
+    border_spin: QDoubleSpinBox
+    hole_count_spin: QSpinBox
+    target_hole_spin: QSpinBox
+    hole_radius_spin: QDoubleSpinBox
+    hole_ring_spin: QDoubleSpinBox
+    platform_u_spin: QDoubleSpinBox
+    platform_v_spin: QDoubleSpinBox
+    platform_r_spin: QDoubleSpinBox
+    fault_drop_spin: QDoubleSpinBox
+    interaction_margin_spin: QDoubleSpinBox
+    rpm0_spin: QDoubleSpinBox
+    accel_spin: QDoubleSpinBox
+    bob_radius_spin: QDoubleSpinBox
+    amplitude_spin: QDoubleSpinBox
+    freq_spin: QDoubleSpinBox
+    phase_spin: QDoubleSpinBox
+    start_t_spin: QDoubleSpinBox
+    rows_spin: QSpinBox
+    cols_spin: QSpinBox
+    well_radius_spin: QDoubleSpinBox
+    pitch_spin: QDoubleSpinBox
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -87,63 +144,7 @@ class ArenaPropControls(QWidget):
         self._update_field_visibility()
 
     def _build_param_fields(self, form: QFormLayout) -> None:
-        self.width_spin = self._dim_spin(400.0, tr("Arena or beam width"))
-        self.length_spin = self._dim_spin(400.0, tr("Arena, beam, rod, or pendulum length"))
-        self.radius_spin = self._dim_spin(250.0, tr("Arena, pool, rod, or object radius"))
-        self.wall_spin = self._dim_spin(0.0, tr("Optional 3D wall height"), minimum=0.0)
-        self.border_spin = QDoubleSpinBox(self)
-        self.border_spin.setRange(0.05, 0.45)
-        self.border_spin.setSingleStep(0.05)
-        self.border_spin.setDecimals(2)
-        self.border_spin.setValue(0.20)
-        self.border_spin.setAccessibleName(tr("Border / thigmotaxis fraction"))
-        self.border_spin.setAccessibleDescription(
-            tr("Outer rim fraction separating border/rim from center zone.")
-        )
-
-        self.hole_count_spin = QSpinBox(self)
-        self.hole_count_spin.setRange(3, 64)
-        self.hole_count_spin.setValue(20)
-        self.hole_count_spin.setAccessibleName(tr("Barnes hole count"))
-        self.hole_count_spin.setAccessibleDescription(tr("Total perimeter holes on Barnes maze."))
-
-        self.target_hole_spin = QSpinBox(self)
-        self.target_hole_spin.setRange(0, 63)
-        self.target_hole_spin.setValue(0)
-        self.target_hole_spin.setAccessibleName(tr("Barnes target hole index"))
-        self.target_hole_spin.setAccessibleDescription(tr("Zero-based index of the escape hole."))
-
-        self.platform_u_spin = self._dim_spin(150.0, tr("Water-maze platform U"), minimum=-5000.0)
-        self.platform_v_spin = self._dim_spin(150.0, tr("Water-maze platform V"), minimum=-5000.0)
-        self.platform_r_spin = self._dim_spin(50.0, tr("Water-maze platform radius"))
-        self.fault_drop_spin = self._dim_spin(15.0, tr("Beam foot-fault drop threshold"))
-        self.rpm0_spin = self._dim_spin(4.0, tr("Rotarod initial RPM"), minimum=0.0)
-        self.accel_spin = self._dim_spin(0.2, tr("Rotarod acceleration (RPM/s)"), minimum=0.0)
-        self.start_t_spin = self._dim_spin(0.0, tr("Motion start time (s)"), minimum=0.0)
-
-        form.addRow(tr("Width"), self.width_spin)
-        form.addRow(tr("Length"), self.length_spin)
-        form.addRow(tr("Radius"), self.radius_spin)
-        form.addRow(tr("Wall height"), self.wall_spin)
-        form.addRow(tr("Border fraction"), self.border_spin)
-        form.addRow(tr("Hole count"), self.hole_count_spin)
-        form.addRow(tr("Target hole"), self.target_hole_spin)
-        form.addRow(tr("Platform U"), self.platform_u_spin)
-        form.addRow(tr("Platform V"), self.platform_v_spin)
-        form.addRow(tr("Platform radius"), self.platform_r_spin)
-        form.addRow(tr("Fault drop"), self.fault_drop_spin)
-        form.addRow(tr("Initial RPM"), self.rpm0_spin)
-        form.addRow(tr("Accel (RPM/s)"), self.accel_spin)
-        form.addRow(tr("Start time (s)"), self.start_t_spin)
-
-    def _dim_spin(self, default: float, name: str, *, minimum: float = 0.0) -> QDoubleSpinBox:
-        spin = QDoubleSpinBox(self)
-        spin.setRange(minimum, 100000.0)
-        spin.setDecimals(2)
-        spin.setValue(default)
-        spin.setAccessibleName(name)
-        spin.setAccessibleDescription(name)
-        return spin
+        build_arena_param_fields(self, form)
 
     def _build_step_panel(self, root: QVBoxLayout) -> None:
         self.instruction = QLabel(
@@ -185,40 +186,7 @@ class ArenaPropControls(QWidget):
 
     def _update_field_visibility(self) -> None:
         shape = str(self.shape.currentData() or "open_field_box")
-        show_w = shape in ("open_field_box", "beam")
-        show_l = shape in ("open_field_box", "beam", "rotarod", "pendulum")
-        show_r = shape in (
-            "circular_arena",
-            "barnes",
-            "water_maze",
-            "rotarod",
-            "zone_object",
-        )
-        show_wall = shape in ("open_field_box", "circular_arena", "water_maze")
-        show_border = shape in ("open_field_box", "circular_arena")
-        show_barnes = shape == "barnes"
-        show_water = shape == "water_maze"
-        show_beam = shape == "beam"
-        show_rota = shape == "rotarod"
-        show_start = shape in ("rotarod", "pendulum")
-        pairs = (
-            (self.width_spin, show_w),
-            (self.length_spin, show_l),
-            (self.radius_spin, show_r),
-            (self.wall_spin, show_wall),
-            (self.border_spin, show_border),
-            (self.hole_count_spin, show_barnes),
-            (self.target_hole_spin, show_barnes),
-            (self.platform_u_spin, show_water),
-            (self.platform_v_spin, show_water),
-            (self.platform_r_spin, show_water),
-            (self.fault_drop_spin, show_beam),
-            (self.rpm0_spin, show_rota),
-            (self.accel_spin, show_rota),
-            (self.start_t_spin, show_start),
-        )
-        for widget, vis in pairs:
-            self._form.setRowVisible(widget, vis)
+        update_arena_field_visibility(self, self._form, shape)
 
     def current_shape(self) -> str:
         return str(self.shape.currentData() or "open_field_box")
@@ -230,33 +198,7 @@ class ArenaPropControls(QWidget):
         return bool(self.placement_mode.currentData() == "calibrated_3d")
 
     def current_params(self) -> tuple[tuple[str, float], ...]:
-        shape = self.current_shape()
-        params: list[tuple[str, float]] = []
-        if shape in ("open_field_box", "beam"):
-            params.append(("width", float(self.width_spin.value())))
-        if shape in ("open_field_box", "beam", "rotarod", "pendulum"):
-            params.append(("length", float(self.length_spin.value())))
-        if shape in ("circular_arena", "barnes", "water_maze", "rotarod", "zone_object"):
-            params.append(("radius", float(self.radius_spin.value())))
-        if shape in ("open_field_box", "circular_arena", "water_maze"):
-            params.append(("wall_height", float(self.wall_spin.value())))
-        if shape in ("open_field_box", "circular_arena"):
-            params.append(("border_fraction", float(self.border_spin.value())))
-        if shape == "barnes":
-            params.append(("hole_count", float(self.hole_count_spin.value())))
-            params.append(("target_hole_index", float(self.target_hole_spin.value())))
-        if shape == "water_maze":
-            params.append(("platform_u", float(self.platform_u_spin.value())))
-            params.append(("platform_v", float(self.platform_v_spin.value())))
-            params.append(("platform_radius", float(self.platform_r_spin.value())))
-        if shape == "beam":
-            params.append(("fault_drop", float(self.fault_drop_spin.value())))
-        if shape == "rotarod":
-            params.append(("rpm_0", float(self.rpm0_spin.value())))
-            params.append(("accel_rpm_s", float(self.accel_spin.value())))
-        if shape in ("rotarod", "pendulum"):
-            params.append(("start_time_s", float(self.start_t_spin.value())))
-        return tuple(params)
+        return collect_arena_params(self, self.current_shape())
 
     def set_fields(self, prop: ArenaProp) -> None:
         idx = self.shape.findData(prop.shape)
@@ -268,30 +210,13 @@ class ArenaPropControls(QWidget):
         u_idx = self.units.findData(prop.units)
         if u_idx >= 0:
             self.units.setCurrentIndex(u_idx)
-        self.width_spin.setValue(prop.param("width", self.width_spin.value()))
-        self.length_spin.setValue(prop.param("length", self.length_spin.value()))
-        self.radius_spin.setValue(prop.param("radius", self.radius_spin.value()))
-        self.wall_spin.setValue(prop.param("wall_height", 0.0))
-        self.border_spin.setValue(prop.param("border_fraction", 0.20))
-        self.hole_count_spin.setValue(int(round(prop.param("hole_count", 20.0))))
-        self.target_hole_spin.setValue(int(round(prop.param("target_hole_index", 0.0))))
-        self.platform_u_spin.setValue(prop.param("platform_u", 150.0))
-        self.platform_v_spin.setValue(prop.param("platform_v", 150.0))
-        self.platform_r_spin.setValue(prop.param("platform_radius", 50.0))
-        self.fault_drop_spin.setValue(prop.param("fault_drop", 15.0))
-        self.rpm0_spin.setValue(prop.param("rpm_0", 4.0))
-        self.accel_spin.setValue(prop.param("accel_rpm_s", 0.2))
-        self.start_t_spin.setValue(prop.param("start_time_s", 0.0))
+        populate_arena_fields(self, prop)
         self._update_field_visibility()
 
 
 def arena_placement_prompt(shape: str, step: int, is_3d: bool) -> str:
     """Human-readable prompt for active arena anchor *step*."""
-    total = arena_expected_clicks(shape)
-    mode_hint = tr("in >= 2 calibrated cameras") if is_3d else tr("in the camera view")
-    return tr("Click arena anchor {step}/{total} {where}, then Next point or Place.").format(
-        step=min(step + 1, total), total=total, where=mode_hint
-    )
+    return arena_anchor_prompt(shape, step, is_3d)
 
 
 def arena_camera_drawings(
@@ -335,5 +260,5 @@ def arena_scene_steps(
         if lbl:
             named_once = True
         pts = tuple(np.asarray(pt, dtype=np.float64) for pt in polyline)
-        steps.append((lbl, pts, False))
+        steps.append(SceneStep(lbl, pts, False, is_solid=bool(is_solid)))
     return steps

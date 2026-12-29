@@ -94,10 +94,10 @@ def _belt_visual(
     if belt.rollers is not None:
         rollers = belt.rollers
         offset, path_distance, closest = rollers.closest(solved.xyz)
-        tolerance = max(1e-6, belt.path_length * 0.05)
-        if offset > tolerance:
+        coarse_tol = max(1e-6, belt.path_length * 0.05)
+        if offset > coarse_tol + 0.5 * rollers.width:
             return None, OFF_PATH
-        run, _top, _axle = rollers.axes()
+        run, _top, axle = rollers.axes()
         along = float(np.dot(xyz - np.asarray(rollers.first, dtype=np.float64), run))
         if 0.0 <= along <= rollers.run_length:
             d_top = math.dist(solved.xyz, rollers.point_at(along))
@@ -107,6 +107,12 @@ def _belt_visual(
             )
             if abs(d_bottom - d_top) < 0.5 * rollers.radius:
                 return None, AMBIGUOUS_CROSSING
+        delta = xyz - np.asarray(closest, dtype=np.float64)
+        lat_excess = max(0.0, abs(float(np.dot(delta, axle))) - 0.5 * rollers.width)
+        in_plane = float(np.linalg.norm(delta - float(np.dot(delta, axle)) * axle))
+        tolerance = max(1e-6, min(coarse_tol, 0.85 * rollers.radius))
+        if math.hypot(in_plane, lat_excess) > tolerance:
+            return None, OFF_PATH
         return (
             BeltVisualState(closest, path_distance, offset, solved.error_px, observation.lap),
             None,
@@ -173,7 +179,7 @@ def _side_view_visual(
     if plane is None:
         return None, OFF_PATH
     offset, path_distance, closest = rollers.closest((plane[0], plane[1], 0.0))
-    if offset > max(1e-6, belt.path_length * 0.05):
+    if offset > max(1e-6, min(belt.path_length * 0.05, 0.85 * rollers.radius)):
         return None, OFF_PATH
     pixel = mapping.pixel(closest[0], closest[1])
     error = math.inf if pixel is None else math.hypot(pixel[0] - click.x, pixel[1] - click.y)

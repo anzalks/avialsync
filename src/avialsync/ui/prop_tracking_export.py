@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from avialsync.core.arena_props import ArenaProp
 from avialsync.core.calibration import CameraModel
-from avialsync.core.physical_props import BeltProp, Ladder, PhysicalProp
+from avialsync.core.physical_props import BallProp, BeltProp, Ladder, PhysicalProp
 from avialsync.core.prop_tracking_export import prop_2d_csv_path, prop_3d_csv_path
 from avialsync.core.prop_tracking_selection import (
     PropFeatureSpec,
@@ -15,7 +15,6 @@ from avialsync.core.prop_tracking_selection import (
     disambiguated_derived_prefix,
     prop_features_for,
     prop_has_3d_geometry,
-    sanitize_feature_token,
 )
 from avialsync.core.reprojection_selection import summarize_selected_markers
 from avialsync.core.sidecar_names import on_disk
@@ -27,6 +26,8 @@ from avialsync.ui.export_dialog import PROP_TRACKING_2D, PROP_TRACKING_3D, Expor
 from avialsync.ui.i18n import tr
 from avialsync.ui.prop_tracking_channels import (
     cleanup_derived_prop_channels,
+    disambiguated_prop_slugs,
+    is_prop_explicitly_active,
     plot_derived_prop_channels,
     pose_3d_clock,
     sensor_bindings,
@@ -91,19 +92,45 @@ def prop_camera_map(window: MainWindow, prop: PhysicalProp) -> dict[str, CameraM
     videos = list(window.video_grid.pane_paths())
     if not videos:
         return {}
-    if isinstance(prop, BeltProp) and prop.side_view is not None and prop.rollers is not None:
+    if isinstance(prop, BeltProp) and prop.side_view is not None:
+        side_cam = prop.side_view.camera
         return {
-            video: prop_context.camera_for(prop, video, window)
+            video: (prop_context.camera_for(prop, video, window) if prop.rollers else None)
             for video in videos
-            if rig_paths.camera_name(video) == prop.side_view.camera
+            if rig_paths.camera_name(video) == side_cam or video == side_cam
+        }
+    if isinstance(prop, ArenaProp) and not prop.has_3d():
+        arena_cams = ({prop.camera} if prop.camera else set()) | {
+            c.camera for c in prop.clicks if c.camera
+        }
+        return {
+            video: None
+            for video in videos
+            if rig_paths.camera_name(video) in arena_cams or video in arena_cams
         }
     models_by_name = _cameras_3d_for(window, prop)
     state = _quiet_calibration_state(window)
+    if isinstance(prop, BallProp) and not models_by_name and (state is None or not state.cameras):
+        ref_set = {prop.context.reference_camera} if prop.context.reference_camera else set()
+        ball_cams = ref_set | {c.name for c in prop.context.cameras if c.name}
+        if not ball_cams:
+            return {videos[0]: None}
+        return {
+            video: None
+            for video in videos
+            if rig_paths.camera_name(video) in ball_cams or video in ball_cams
+        }
     clicked_ladder_cams = (
         {click.camera for step in prop.steps for pt in step.points for click in pt.clicks}
         if isinstance(prop, Ladder)
         else set()
     )
+    if isinstance(prop, Ladder) and not _has_3d_geometry(window, prop):
+        return {
+            video: None
+            for video in videos
+            if rig_paths.camera_name(video) in clicked_ladder_cams or video in clicked_ladder_cams
+        }
     out: dict[str, CameraModel | None] = {}
     for video in videos:
         direct = prop_context.camera_for(prop, video, window)
@@ -125,25 +152,9 @@ def available_prop_targets(window: MainWindow, prop: PhysicalProp) -> list[str]:
     if not window._pose_3d_sources and not window.video_grid.pane_paths():
         return []
     cam_targets = list(prop_camera_map(window, prop))
-    if _has_3d_geometry(window, prop):
+    if _has_3d_geometry(window, prop) or bool(derived_specs_for_window(window, prop)):
         return ["3d", *cam_targets]
     return cam_targets
-
-
-def _disambiguated_prop_slugs(props: Sequence[PhysicalProp]) -> dict[str, str]:
-    """Assign collision-free sanitized filename slugs when distinct prop names normalize alike."""
-    used: set[str] = set()
-    slugs: dict[str, str] = {}
-    for prop in props:
-        base = sanitize_feature_token(prop.name, "prop")
-        candidate = base
-        suffix = 2
-        while candidate in used:
-            candidate = f"{base}_{suffix}"
-            suffix += 1
-        used.add(candidate)
-        slugs[prop.name] = candidate
-    return slugs
 
 
 def prop_export_items(window: MainWindow, *, has_manual_changes: bool) -> list[ExportItem]:
@@ -151,18 +162,19 @@ def prop_export_items(window: MainWindow, *, has_manual_changes: bool) -> list[E
     if not can_pick_prop_features(window):
         return []
     props = list(window.props_app.store)
-    slugs = _disambiguated_prop_slugs(props)
+    slugs = disambiguated_prop_slugs(props)
     videos = list(window.video_grid.pane_paths())
     short_names = _disambiguated_video_names(videos)
+    active = {p.name: is_prop_explicitly_active(window, p) for p in props}
+    any_active = any(active.values())
     items: list[ExportItem] = []
     for prop in props:
+        default_sel = active[prop.name] or (
+            not has_manual_changes and not any_active and len(props) <= 4
+        )
         items.extend(
             _items_for_prop(
-                window,
-                prop,
-                short_names,
-                prop_slug=slugs[prop.name],
-                selected=not has_manual_changes,
+                window, prop, short_names, prop_slug=slugs[prop.name], selected=default_sel
             )
         )
     return items
@@ -183,18 +195,19 @@ def _items_for_prop(
         return []
     store = window.prop_tracking_selection
     chosen_fids = store.selected_features(prop.name, all_fids)
+    fids_3d = chosen_fids if _has_3d_geometry(window, prop) else ()
     chosen_targets = set(store.selected_targets(prop.name, targets))
     inc_derived = store.include_derived(prop.name)
     derived_specs = derived_specs_for_window(window, prop) if inc_derived else ()
 
     out: list[ExportItem] = []
-    if "3d" in chosen_targets and (chosen_fids or derived_specs):
+    if "3d" in chosen_targets and (fids_3d or derived_specs):
         dnames = tuple(cid for cid, _lbl, _u in derived_specs)
         out.append(
             _build_3d_item(
                 window,
                 prop,
-                chosen_fids,
+                fids_3d,
                 len(all_fids),
                 dnames,
                 prop_slug=prop_slug,
@@ -232,6 +245,17 @@ def _build_3d_item(
     selected: bool,
 ) -> ExportItem:
     target = prop_3d_csv_path(_default_3d_folder(window), prop.name, prop_slug=prop_slug)
+    if not chosen_fids and derived_names:
+        return ExportItem(
+            kind=PROP_TRACKING_3D,
+            title=tr("Prop kinematics — {prop}").format(prop=prop.name),
+            detail=tr("Derived kinematic channel(s) ({dnames}), frame-matched CSV.").format(
+                dnames=", ".join(derived_names)
+            ),
+            target=target,
+            source_id=prop.name,
+            selected=selected,
+        )
     subset = summarize_selected_markers(chosen_fids, total_fids)
     feat_desc = (
         tr("{k}/{total} selected 3D feature(s) ({names})").format(
@@ -240,15 +264,15 @@ def _build_3d_item(
         if subset is not None
         else tr("{n} 3D feature(s)").format(n=len(chosen_fids))
     )
-    if derived_names:
-        detail = tr(
-            "{features} plus {d} derived kinematic channel(s) ({dnames}), frame-matched "
-            "and ready to open as 3D Tracking (EKS)."
-        ).format(features=feat_desc, d=len(derived_names), dnames=", ".join(derived_names))
-    else:
-        detail = tr("{features}, frame-matched and ready to open as 3D Tracking (EKS).").format(
+    detail = (
+        tr("{features} plus {d} derived channel(s) ({dnames}), frame-matched 3D CSV.").format(
+            features=feat_desc, d=len(derived_names), dnames=", ".join(derived_names)
+        )
+        if derived_names
+        else tr("{features}, frame-matched and ready to open as 3D Tracking (EKS).").format(
             features=feat_desc
         )
+    )
     return ExportItem(
         kind=PROP_TRACKING_3D,
         title=tr("3D prop tracking — {prop}").format(prop=prop.name),
@@ -279,16 +303,17 @@ def _build_2d_item(
         prop_slug=prop_slug,
     )
     subset = summarize_selected_markers(chosen_fids, total_fids)
-    if subset is not None:
-        detail = tr(
+    detail = (
+        tr(
             "Projected 2D coordinates for {k}/{total} selected feature(s) ({names}) of '{prop}' "
             "on {cam}'s exact frame grid (DeepLabCut 3-row CSV)."
         ).format(k=len(chosen_fids), total=total_fids, names=subset, prop=prop.name, cam=cam_label)
-    else:
-        detail = tr(
+        if subset is not None
+        else tr(
             "Projected 2D coordinates for all {n} feature(s) of '{prop}' on {cam}'s exact "
             "frame grid (DeepLabCut 3-row CSV)."
         ).format(n=len(chosen_fids), prop=prop.name, cam=cam_label)
+    )
     return ExportItem(
         kind=PROP_TRACKING_2D,
         title=tr("2D prop tracking — {prop} ({cam})").format(prop=prop.name, cam=cam_label),
@@ -310,13 +335,14 @@ def prop_job_for(window: MainWindow, item: ExportItem) -> PropTrackingJob | None
     selected_fids = window.prop_tracking_selection.selected_features(prop.name, all_fids)
     inc_derived = window.prop_tracking_selection.include_derived(prop.name)
     if item.kind == PROP_TRACKING_3D:
-        if not selected_fids and not (inc_derived and derived_specs_for_window(window, prop)):
+        fids_3d = selected_fids if _has_3d_geometry(window, prop) else ()
+        if not fids_3d and not (inc_derived and derived_specs_for_window(window, prop)):
             return None
         return resolve_3d_prop_job(
             window,
             prop,
             target=item.target,
-            selected_features=selected_fids,
+            selected_features=fids_3d,
             include_derived=inc_derived,
         )
     if item.kind == PROP_TRACKING_2D:
@@ -426,31 +452,24 @@ def _cameras_3d_for(window: MainWindow, prop: PhysicalProp) -> dict[str, CameraM
 
 
 def _default_3d_folder(window: MainWindow) -> Path:
-    pose3d = rig_paths.pose3d_dir(window.rig_paths)
-    if pose3d is not None:
+    if (pose3d := rig_paths.pose3d_dir(window.rig_paths)) is not None:
         return pose3d
     if window._pose_3d_sources:
         return on_disk(next(iter(sorted(window._pose_3d_sources)))).parent
-    videos = window.video_grid.pane_paths()
-    if videos:
+    if videos := window.video_grid.pane_paths():
         return on_disk(videos[0]).parent
-    if window.session_runtime.path:
-        return Path(window.session_runtime.path).parent
-    return Path.home()
+    return Path(window.session_runtime.path).parent if window.session_runtime.path else Path.home()
 
 
 def _reference_video_for_prop(window: MainWindow, prop: PhysicalProp) -> str | None:
-    videos = list(window.video_grid.pane_paths())
-    if not videos:
+    if not (videos := list(window.video_grid.pane_paths())):
         return None
-    if prop.context.reference_camera:
+    if ref_cam := prop.context.reference_camera:
         for cam in prop.context.cameras:
-            if cam.name == prop.context.reference_camera and cam.source in videos:
+            if cam.name == ref_cam and cam.source in videos:
                 return cam.source
         for video in videos:
-            if rig_paths.camera_name(video) == prop.context.reference_camera:
+            if rig_paths.camera_name(video) == ref_cam:
                 return video
     cam_map = prop_camera_map(window, prop)
-    if cam_map:
-        return next(iter(cam_map))
-    return videos[0]
+    return next(iter(cam_map)) if cam_map else videos[0]

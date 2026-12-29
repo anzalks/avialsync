@@ -222,7 +222,8 @@ def available_calibration_choices(
     choices: list[tuple[tuple[str, str], str]] = []
     all_calibs = window.roi_store.all_calibrations()
     if kind == "2d":
-        if camera_video and (direct := window.roi_store.calibration_for(camera_video)) is not None:
+        direct = window.roi_store.calibration_for(camera_video) if camera_video else None
+        if direct is not None and direct.mode != "arena_frame_3d":
             choices.append(
                 (
                     ("roi", camera_video),
@@ -231,16 +232,6 @@ def available_calibration_choices(
                     ),
                 )
             )
-        for cid, cal in all_calibs.items():
-            if cid != camera_video and cal.mode != "arena_frame_3d":
-                choices.append(
-                    (
-                        ("roi", cid),
-                        tr("ROI Physical Calibration — {cam} ({mode}, {units})").format(
-                            cam=Path(cid).name or cid, mode=cal.mode, units=cal.units
-                        ),
-                    )
-                )
     else:
         for cid, cal in all_calibs.items():
             if cal.mode in ("arena_frame_3d", "box_3d_pnp"):
@@ -350,8 +341,6 @@ def _resolve_authority(
     calib = window.roi_store.calibration_for(calib_key[1]) if calib_key[0] == "roi" else None
     cand = window.props_app.store.get(calib_key[1]) if calib_key[0] == "arena" else None
     arena = cand if isinstance(cand, ArenaProp) else None
-    if arena is None:
-        arena = next((p for p in window.props_app.store if isinstance(p, ArenaProp)), None)
     return calib, arena
 
 

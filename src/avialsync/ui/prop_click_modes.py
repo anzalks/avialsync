@@ -25,9 +25,12 @@ if TYPE_CHECKING:
 
 __all__ = [
     "WINDOW_FILTER_EVENTS",
+    "active_draft_undo_label",
     "handle_escape_key",
     "has_active_place_mode",
     "prop_epipolar_sources",
+    "refresh_undo_actions",
+    "undo_active_draft_click",
 ]
 
 WINDOW_FILTER_EVENTS = frozenset(
@@ -53,13 +56,52 @@ def has_active_place_mode(window: MainWindow) -> bool:
         or wheel_state.checking is not None
         or wheel_state.calibrating is not None
     ):
-        return wheel_state.placement is not None or wheel_state.checking is not None
+        return True
     props = getattr(window, "props_app", None)
     if props is not None and (
         props.draft is not None or props.checking is not None or props.visual_tracking is not None
     ):
         return True
     return False
+
+
+def active_draft_undo_label(window: MainWindow) -> str | None:
+    """Return an Undo menu label when an in-progress prop or wheel click draft has clicks."""
+    props = getattr(window, "props_app", None)
+    if props is not None and props.draft is not None and bool(props.draft.history):
+        return tr("draft click")
+    wheel_state = getattr(window, "wheel_state", None)
+    if (
+        wheel_state is not None
+        and wheel_state.placement is not None
+        and bool(wheel_state.placement.history)
+    ):
+        return tr("wheel click")
+    return None
+
+
+def undo_active_draft_click(window: MainWindow) -> bool:
+    """Pop the latest in-progress prop or wheel placement click before document Undo."""
+    props = getattr(window, "props_app", None)
+    if props is not None and props.draft is not None and bool(props.draft.history):
+        props.undo_draft_click()
+        return True
+    wheel_state = getattr(window, "wheel_state", None)
+    if (
+        wheel_state is not None
+        and wheel_state.placement is not None
+        and bool(wheel_state.placement.history)
+    ):
+        wheel_controller.undo_click(window)
+        return True
+    return False
+
+
+def refresh_undo_actions(window: MainWindow) -> None:
+    """Sync Edit -> Undo enablement and label with active click drafts."""
+    undo_actions = getattr(window, "_undo_actions", None)
+    if undo_actions is not None:
+        undo_actions.refresh()
 
 
 def _belongs_to_window(window: MainWindow, watched: QObject | None) -> bool:
@@ -69,6 +111,27 @@ def _belongs_to_window(window: MainWindow, watched: QObject | None) -> bool:
         return True
     top = watched.window()
     return top is window or (top.parent() is window and bool(top.property("av_workspace_window")))
+
+
+def _cancel_drag_or_pan(window: MainWindow) -> bool:
+    grid = getattr(window, "video_grid", None)
+    if grid is None:
+        return False
+    for pane in getattr(grid, "panes", ()):
+        canvas = getattr(pane, "paint_canvas", None)
+        if canvas is not None and hasattr(canvas, "cancel_active_drag"):
+            if canvas.cancel_active_drag():
+                window.transport.set_status(tr("Point drag cancelled."), "info")
+                return True
+    if getattr(grid, "pan_mode", False):
+        act_pan = getattr(window, "_act_pan_videos", None)
+        if act_pan is not None and act_pan.isChecked():
+            act_pan.setChecked(False)
+        else:
+            grid.set_pan_mode(False)
+        window.transport.set_status(tr("Pan mode off."), "info")
+        return True
+    return False
 
 
 def handle_escape_key(window: MainWindow, watched: QObject, event: QEvent) -> bool:
@@ -83,14 +146,8 @@ def handle_escape_key(window: MainWindow, watched: QObject, event: QEvent) -> bo
             return False
     if not _belongs_to_window(window, watched):
         return False
-    grid = getattr(window, "video_grid", None)
-    if grid is not None:
-        for pane in getattr(grid, "panes", ()):
-            canvas = getattr(pane, "paint_canvas", None)
-            if canvas is not None and hasattr(canvas, "cancel_active_drag"):
-                if canvas.cancel_active_drag():
-                    window.transport.set_status(tr("Point drag cancelled."), "info")
-                    return True
+    if _cancel_drag_or_pan(window):
+        return True
     roi_tool = getattr(window, "roi_tool", None)
     if roi_tool is not None and (roi_tool.draft is not None or roi_tool.calib_draft is not None):
         roi_tool.cancel_draft()
@@ -123,14 +180,6 @@ def handle_escape_key(window: MainWindow, watched: QObject, event: QEvent) -> bo
     if act_fix is not None and act_fix.isChecked():
         act_fix.setChecked(False)
         return True
-    if grid is not None and getattr(grid, "pan_mode", False):
-        act_pan = getattr(window, "_act_pan_videos", None)
-        if act_pan is not None and act_pan.isChecked():
-            act_pan.setChecked(False)
-        else:
-            grid.set_pan_mode(False)
-        window.transport.set_status(tr("Pan mode off."), "info")
-        return True
     return False
 
 
@@ -147,23 +196,29 @@ def prop_epipolar_sources(window: MainWindow) -> list[tuple[str, str, tuple[floa
     if not by_camera:
         return []
     sources: list[tuple[str, str, tuple[float, float]]] = []
+    current_frame = rig_paths.frame_at(window.rig_paths, window.clock.state.t)
     wheel_state = getattr(window, "wheel_state", None)
     placement = wheel_state.placement if wheel_state is not None else None
-    if placement is not None and placement.step < POINTS:
-        current_frame = rig_paths.frame_at(window.rig_paths, window.clock.state.t)
-        if current_frame == placement.frame:
-            click = placement.clicks.get(placement.end)
-            if click is not None:
-                label = end_label(*placement.end).upper()
-                for cam_name, px, py in click.views:
-                    if cam_name in by_camera:
-                        sources.append((label, by_camera[cam_name], (float(px), float(py))))
+    if placement is not None and placement.step < POINTS and current_frame == placement.frame:
+        click = placement.clicks.get(placement.end)
+        if click is not None:
+            label = end_label(*placement.end).upper()
+            for cam_name, px, py in click.views:
+                if cam_name in by_camera:
+                    sources.append((label, by_camera[cam_name], (float(px), float(py))))
+    if wheel_state is not None and wheel_state.checking is not None and current_frame is not None:
+        wheels = getattr(window, "wheels", None)
+        checked_wheel = wheels.get(wheel_state.checking) if wheels is not None else None
+        binding = getattr(checked_wheel, "binding", None)
+        for chk in getattr(binding, "checks", ()):
+            if chk.frame == current_frame and chk.camera in by_camera:
+                sources.append((tr("check"), by_camera[chk.camera], (float(chk.x), float(chk.y))))
 
     props = getattr(window, "props_app", None)
     if props is None:
         return sources
     draft = props.draft
-    if draft is not None and draft.purpose not in ("belt_side", "arena_2d"):
+    if draft is not None and draft.purpose not in ("belt_side", "arena_2d", "ball_2d"):
         if 0 <= draft.active < len(draft.points):
             point = draft.points[draft.active]
             lbl = (
@@ -176,6 +231,12 @@ def prop_epipolar_sources(window: MainWindow) -> list[tuple[str, str, tuple[floa
                     sources.append(
                         (lbl, by_camera[step_click.camera], (step_click.x, step_click.y))
                     )
+    if props.checking is not None and current_frame is not None:
+        checked_prop = props.store.get(props.checking)
+        prop_binding = getattr(checked_prop, "binding", None)
+        for chk in getattr(prop_binding, "checks", ()):
+            if chk.frame == current_frame and chk.camera in by_camera:
+                sources.append((tr("check"), by_camera[chk.camera], (float(chk.x), float(chk.y))))
     if props.visual_tracking is not None:
         _kind, prop_name = props.visual_tracking
         prop = props.store.get(prop_name)

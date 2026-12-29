@@ -20,7 +20,9 @@ import polars as pl
 
 from avialsync.core.artifact_provenance import companion_path
 from avialsync.core.errors import MissingColumnError, NonMonotonicTimeError, SourceOpenError
+from avialsync.core.physical_pose_export import is_physical_mapped_pose_csv
 from avialsync.core.pose import PosePoint, PoseSchema, split_channel
+from avialsync.core.prop_feature_catalog import resolve_derived_channel_unit
 from avialsync.core.prop_tracking_export import is_prop_tracking_3d_csv
 from avialsync.core.prop_tracking_selection import is_derived_prop_channel
 from avialsync.core.source import ChannelInfo, TimeSeriesSource
@@ -94,18 +96,15 @@ def _companion_units(path: Path) -> tuple[str, dict[str, str]]:
     return xyz_unit, overrides
 
 
-def _resolve_derived_unit(col: str, declared: str, xyz_unit: str, overrides: dict[str, str]) -> str:
-    """Resolve the unit string for a derived prop kinematic column."""
-    if col in overrides:
-        return overrides[col]
-    if declared:
-        return declared
-    low = col.strip().lower()
-    if low == "travel" or low.endswith("_travel"):
-        return xyz_unit
-    if low in ("rim_speed", "speed") or low.endswith(("_rim_speed", "_speed")):
-        return f"{xyz_unit}/s" if xyz_unit else "units/s"
-    return ""
+def _is_avialsync_3d_table(path: Path, cols: list[str] | None = None) -> bool:
+    if is_prop_tracking_3d_csv(path) or is_physical_mapped_pose_csv(path):
+        return True
+    return bool(
+        cols
+        and "fnum" in cols
+        and "time_s" in cols
+        and any(c in cols for c in ("center_of_mass_x", "animal_speed", "body_length"))
+    )
 
 
 def _strip_skeleton_prefixes(raw_xyz: list[str], skeleton_edges: Any) -> list[str]:
@@ -223,10 +222,15 @@ class AOLEksLoader(TimeSeriesSource):
 
     @classmethod
     def prepare_import_config(cls, path: Path, config: dict[str, Any]) -> dict[str, Any]:
-        """Clear provisional-fps flags when ``*_prop_3d.csv`` carries explicit ``time_s``."""
-        if is_prop_tracking_3d_csv(path) and "start_epoch" not in config:
+        """Clear provisional-fps flags when an AvialSync 3D table carries explicit ``time_s``."""
+        if "start_epoch" not in config:
             cols = _read_header_cols(path)
-            if cols is not None and "time_s" in cols and "fps_provisional" in config:
+            if (
+                cols is not None
+                and "time_s" in cols
+                and "fps_provisional" in config
+                and _is_avialsync_3d_table(path, cols)
+            ):
                 cleaned = dict(config)
                 cleaned.pop("fps_provisional", None)
                 return cleaned
@@ -257,7 +261,7 @@ class AOLEksLoader(TimeSeriesSource):
         if cols is None:
             return 0.0
         _xyz_u, unit_overrides = _companion_units(path)
-        if is_prop_tracking_3d_csv(path) and (
+        if _is_avialsync_3d_table(path, cols) and (
             _complete_triplets(cols)
             or any(is_derived_prop_channel(c, unit_overrides) is not None for c in cols)
         ):
@@ -282,12 +286,12 @@ class AOLEksLoader(TimeSeriesSource):
             raise SourceOpenError(f"Could not read CSV header from {path}.")
 
         self._has_fnum = "fnum" in all_cols
-        self._has_time_s = is_prop_tracking_3d_csv(path) and "time_s" in all_cols
+        self._has_time_s = "time_s" in all_cols and _is_avialsync_3d_table(path, all_cols)
         self._xyz_unit, unit_overrides = _companion_units(path)
 
         raw_xyz = [c for c in all_cols if split_channel(c) is not None]
         self._derived_channels = [
-            (c, _resolve_derived_unit(c, unit, self._xyz_unit, unit_overrides))
+            (c, resolve_derived_channel_unit(c, unit, self._xyz_unit, unit_overrides))
             for c in all_cols
             if split_channel(c) is None
             and (unit := is_derived_prop_channel(c, unit_overrides)) is not None
@@ -436,11 +440,7 @@ def _dedup_and_hold_batch(
     row_offset: int,
     pending_time: float | None,
     pending_values: dict[str, float] | None,
-) -> tuple[
-    dict[str, tuple[np.ndarray, np.ndarray]] | None,
-    float | None,
-    dict[str, float] | None,
-]:
+) -> tuple[dict[str, tuple[np.ndarray, np.ndarray]] | None, float | None, dict[str, float] | None]:
     values = {
         ch_name: batch[orig_col].cast(pl.Float64).to_numpy()
         for ch_name, orig_col in selected.items()

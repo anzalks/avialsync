@@ -23,7 +23,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from avialsync.core.rois import WellGridROI
+from avialsync.core.rois import CircleROI, PolygonROI, WellGridROI
+from avialsync.ui import roi_handles
 from avialsync.ui.accessibility import apply_accessibility
 from avialsync.ui.action_button import ActionButton
 from avialsync.ui.i18n import tr
@@ -158,11 +159,19 @@ class ROIDialog(QDialog):
             btn.setAccessibleDescription(desc)
             click_row.addWidget(btn)
         root.addLayout(click_row)
+        self.start_btn.clicked.connect(self._start_clicking)
+        self.undo_click_btn.clicked.connect(self._tool.undo_last_click)
+        self.finish_poly_btn.clicked.connect(self._tool.finish_polygon)
+        self.cancel_clicks_btn.clicked.connect(self._tool.cancel_draft)
+        self._build_manage_buttons(root)
 
+    def _build_manage_buttons(self, root: QVBoxLayout) -> None:
         manage_row = QHBoxLayout()
         self.update_btn = QPushButton(tr("Update Selected ROI"), self)
         self.edit_handles_btn = QPushButton(tr("Adjust Handles"), self)
         self.edit_handles_btn.setCheckable(True)
+        self.insert_vertex_btn = QPushButton(tr("Insert Vertex"), self)
+        self.delete_vertex_btn = QPushButton(tr("Delete Vertex"), self)
         self.delete_btn = QPushButton(tr("Delete Selected ROI"), self)
         self.clear_btn = QPushButton(tr("Clear Camera ROIs"), self)
         self.calibrate_roi_btn = ActionButton(self)
@@ -176,28 +185,32 @@ class ROIDialog(QDialog):
         self.close_btn = QPushButton(tr("Close"), self)
         for btn, desc in (
             (self.update_btn, tr("Save edited label and role onto the selected ROI (undoable).")),
-            (self.edit_handles_btn, tr("Click and move corners, rim, or vertices on the video.")),
+            (self.edit_handles_btn, tr("Drag or click corners, rim, or vertices on the video.")),
+            (self.insert_vertex_btn, tr("Insert a midpoint vertex into the selected polygon ROI.")),
+            (self.delete_vertex_btn, tr("Delete the active or last vertex of the polygon ROI.")),
             (self.delete_btn, tr("Remove the highlighted ROI from this camera (undoable).")),
             (self.clear_btn, tr("Remove all ROIs from this camera (undoable).")),
             (self.close_btn, tr("Close the Arena ROIs dialog.")),
         ):
             btn.setAccessibleName(btn.text())
             btn.setAccessibleDescription(desc)
-        manage_row.addWidget(self.update_btn)
-        manage_row.addWidget(self.edit_handles_btn)
-        manage_row.addWidget(self.delete_btn)
-        manage_row.addWidget(self.clear_btn)
-        manage_row.addWidget(self.calibrate_roi_btn)
+        for w in (
+            self.update_btn,
+            self.edit_handles_btn,
+            self.insert_vertex_btn,
+            self.delete_vertex_btn,
+            self.delete_btn,
+            self.clear_btn,
+            self.calibrate_roi_btn,
+        ):
+            manage_row.addWidget(w)
         manage_row.addStretch(1)
         manage_row.addWidget(self.close_btn)
         root.addLayout(manage_row)
-
-        self.start_btn.clicked.connect(self._start_clicking)
-        self.undo_click_btn.clicked.connect(self._tool.undo_last_click)
-        self.finish_poly_btn.clicked.connect(self._tool.finish_polygon)
-        self.cancel_clicks_btn.clicked.connect(self._tool.cancel_draft)
         self.update_btn.clicked.connect(self._update_selected)
         self.edit_handles_btn.toggled.connect(self._toggle_handle_edit)
+        self.insert_vertex_btn.clicked.connect(self._insert_polygon_vertex)
+        self.delete_vertex_btn.clicked.connect(self._delete_polygon_vertex)
         self.delete_btn.clicked.connect(self._delete_selected)
         self.clear_btn.clicked.connect(self._clear_camera)
         self.close_btn.clicked.connect(self.close)
@@ -238,17 +251,36 @@ class ROIDialog(QDialog):
         item = self.roi_list.currentItem()
         return str(item.data(Qt.ItemDataRole.UserRole) or "") if item is not None else ""
 
-    def _on_roi_selected(self, _row: int) -> None:
+    def _selected_roi_object(self) -> Any | None:
         camera, roi_id = self.current_camera(), self._selected_roi_id()
-        roi = next(
+        if not camera or not roi_id:
+            return None
+        return next(
             (r for r in self._tool.window.roi_store.for_camera(camera) if r.roi_id == roi_id),
             None,
         )
+
+    def _on_roi_selected(self, _row: int) -> None:
+        camera, roi_id = self.current_camera(), self._selected_roi_id()
+        roi = self._selected_roi_object()
         if roi is not None:
             self.label_edit.setText(roi.label)
             r_idx = self.role_combo.findData(roi.role)
             if r_idx >= 0:
                 self.role_combo.setCurrentIndex(r_idx)
+            shape_code = (
+                "well_grid"
+                if isinstance(roi, WellGridROI)
+                else "polygon"
+                if isinstance(roi, PolygonROI)
+                else "circle"
+                if isinstance(roi, CircleROI)
+                else "rect"
+            )
+            s_idx = self.shape_combo.findData(shape_code)
+            if s_idx >= 0:
+                self.shape_combo.setCurrentIndex(s_idx)
+            self.grid_widget.setVisible(shape_code == "well_grid")
             if isinstance(roi, WellGridROI):
                 self.rows_spin.setValue(int(roi.rows))
                 self.cols_spin.setValue(int(roi.cols))
@@ -256,6 +288,16 @@ class ROIDialog(QDialog):
         if self.edit_handles_btn.isChecked():
             self._tool.set_handle_edit(camera, roi_id if roi is not None else "")
         self._sync_button_states()
+
+    def _insert_polygon_vertex(self) -> None:
+        camera, roi_id = self.current_camera(), self._selected_roi_id()
+        if camera and roi_id:
+            roi_handles.insert_polygon_vertex(self._tool, camera, roi_id)
+
+    def _delete_polygon_vertex(self) -> None:
+        camera, roi_id = self.current_camera(), self._selected_roi_id()
+        if camera and roi_id:
+            roi_handles.delete_polygon_vertex(self._tool, camera, roi_id)
 
     def _update_selected(self) -> None:
         camera, roi_id = self.current_camera(), self._selected_roi_id()
@@ -271,6 +313,7 @@ class ROIDialog(QDialog):
             )
 
     def _toggle_handle_edit(self, enabled: bool) -> None:
+        roi_handles.ensure_handle_drag_filters(self._tool)
         camera, roi_id = self.current_camera(), self._selected_roi_id()
         self._tool.set_handle_edit(camera, roi_id if enabled else "")
         self._sync_button_states()
@@ -304,6 +347,7 @@ class ROIDialog(QDialog):
             f_idx = self.camera_combo.findData(focused)
             self.camera_combo.setCurrentIndex(max(0, f_idx))
         self.camera_combo.blockSignals(False)
+        roi_handles.ensure_handle_drag_filters(self._tool)
         self._refresh_list()
         self._sync_button_states()
 
@@ -335,6 +379,17 @@ class ROIDialog(QDialog):
         self.cancel_clicks_btn.setEnabled(draft is not None)
         self.update_btn.setEnabled(has_sel)
         self.edit_handles_btn.setEnabled(has_sel)
+        sel_roi = self._selected_roi_object()
+        if isinstance(sel_roi, PolygonROI):
+            self.insert_vertex_btn.setVisible(True)
+            self.delete_vertex_btn.setVisible(True)
+            self.insert_vertex_btn.setEnabled(True)
+            self.delete_vertex_btn.setEnabled(len(sel_roi.vertices) > 3)
+        else:
+            self.insert_vertex_btn.setVisible(False)
+            self.delete_vertex_btn.setVisible(False)
+            self.insert_vertex_btn.setEnabled(False)
+            self.delete_vertex_btn.setEnabled(False)
         if not has_sel and self.edit_handles_btn.isChecked():
             self.edit_handles_btn.blockSignals(True)
             self.edit_handles_btn.setChecked(False)

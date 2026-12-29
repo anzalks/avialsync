@@ -36,16 +36,32 @@ def arena_sections(arena: ArenaProp) -> list[str]:
         lines += _table("[[arena.param]]", [("key", key), ("value", value)])
     for pt in arena.points_3d:
         lines += _table("[[arena.point_3d]]", [("xyz", pt)])
-    for click in arena.clicks:
-        lines += _table(
-            "[[arena.click]]",
-            [
-                ("camera", click.camera),
-                ("frame", click.frame),
-                ("x", click.x),
-                ("y", click.y),
-            ],
-        )
+    groups = arena.grouped_anchor_clicks()
+    write_anchor = bool(arena.anchor_clicks) or any(len(g) >= 2 for g in groups)
+    if write_anchor:
+        for anchor_idx, group in enumerate(groups):
+            for click in group:
+                lines += _table(
+                    "[[arena.click]]",
+                    [
+                        ("anchor", anchor_idx),
+                        ("camera", click.camera),
+                        ("frame", click.frame),
+                        ("x", click.x),
+                        ("y", click.y),
+                    ],
+                )
+    else:
+        for click in arena.clicks:
+            lines += _table(
+                "[[arena.click]]",
+                [
+                    ("camera", click.camera),
+                    ("frame", click.frame),
+                    ("x", click.x),
+                    ("y", click.y),
+                ],
+            )
     return lines
 
 
@@ -98,21 +114,30 @@ def parse_arena_document(head: Mapping[str, Any], document: Mapping[str, Any]) -
         (_text(row["key"]), _number(row["value"])) for row in _records(table.get("param", []))
     )
     points_3d = tuple(_point3(row["xyz"]) for row in _records(table.get("point_3d", [])))
-    clicks = tuple(
-        StepClick(
+    click_rows = _records(table.get("click", []))
+    clicks: list[StepClick] = []
+    by_anchor: dict[int, list[StepClick]] = {}
+    for row in click_rows:
+        ck = StepClick(
             _text(row["camera"]),
             _integer(row["frame"]),
             _number(row["x"]),
             _number(row["y"]),
         )
-        for row in _records(table.get("click", []))
-    )
+        clicks.append(ck)
+        if "anchor" in row:
+            anc = _integer(row["anchor"])
+            if anc < 0:
+                raise PropModelError("An arena click anchor index cannot be negative.")
+            by_anchor.setdefault(anc, []).append(ck)
+    anchor_clicks = tuple(tuple(by_anchor[idx]) for idx in sorted(by_anchor)) if by_anchor else ()
     return ArenaProp(
         name=_text(head["name"]),
         shape=shape,
-        clicks=clicks,
+        clicks=tuple(clicks),
         points_3d=points_3d,
         params=params,
         units=_text(table.get("units", "mm")),
         camera=_text(table.get("camera", "")),
+        anchor_clicks=anchor_clicks,
     )

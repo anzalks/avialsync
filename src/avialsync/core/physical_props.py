@@ -61,6 +61,7 @@ __all__ = [
     "UnitQuaternion",
     "BallSurface",
     "WheelMaterialMap",
+    "resolve_with_calibration",
 ]
 
 Point3 = tuple[float, float, float]
@@ -1022,3 +1023,6 @@ class WheelMaterialMap:
         if not math.isfinite(turn_degrees):
             raise PropModelError("Wheel turn must be finite degrees.")
         return self.geometry.bar_ends(turn_degrees)
+
+
+from avialsync.core.prop_eval_helpers import resolve_with_calibration  # noqa: E402

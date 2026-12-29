@@ -71,7 +71,7 @@ class OpticalBallTask:
     """Task specification for 3-DOF FicTrac-style speckled-ball rotation tracking."""
 
     ball: BallProp
-    camera_model: CameraModel
+    camera_model: CameraModel | None = None
     camera_name: str = ""
     video_path: Path | None = None
     frames: Iterable[Any] | None = None
@@ -160,6 +160,7 @@ def _write_csv(
 ) -> Path | None:
     if target is None:
         return None
+    target.parent.mkdir(parents=True, exist_ok=True)
     return write_event_timeseries_csv(
         target, times_s, channels, units=units, triggers=triggers, sources=sources
     )
@@ -285,17 +286,21 @@ class OpticalPropWorker(QObject):
             assert isinstance(res, _opk.OpticalBeltResult)
             kind, name, ts, u = "belt", t.belt.name, res.times_s, t.belt.units
             chs = {
-                "travel": res.travel,
-                "speed": res.speed,
-                "lap": res.lap_counts.astype(np.float64),
-            }
-            units = {"travel": u, "speed": f"{u}/s" if u else "units/s", "lap": ""}
+                "travel": res.travel, "speed": res.speed,
+                "lap": res.lap_counts.astype(np.float64), "quality": res.quality,
+            }  # fmt: skip
+            units = {"travel": u, "speed": f"{u}/s" if u else "units/s", "lap": "", "quality": ""}
         else:
             res = _opk.track_optical_ball(st, t.ball, t.camera_model, template_lock=t.template_lock)
             assert isinstance(res, _opk.OpticalBallResult)
             kind, name, ts = "ball", t.ball.name, res.times_s
-            chs = {f"quat_{a}": res.quaternions[:, i] for i, a in enumerate(("w", "x", "y", "z"))}
-            units = dict.fromkeys(chs, "")
+            chs = {
+                "quat_w": res.quaternions[:, 0], "quat_qx": res.quaternions[:, 1],
+                "quat_qy": res.quaternions[:, 2], "quat_qz": res.quaternions[:, 3],
+                "omega_deg_s": np.degrees(np.linalg.norm(res.omega_rad_s, axis=1)),
+                "quality": res.quality,
+            }  # fmt: skip
+            units = {k: ("deg/s" if k == "omega_deg_s" else "") for k in chs}
         return OpticalPropJobResult(
             kind,
             res,

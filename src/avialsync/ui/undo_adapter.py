@@ -27,6 +27,7 @@ from PySide6.QtCore import QObject
 from PySide6.QtGui import QAction, QKeySequence
 
 from avialsync.ui.i18n import tr
+from avialsync.ui.prop_click_modes import active_draft_undo_label, undo_active_draft_click
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QMenu
@@ -71,20 +72,27 @@ class UndoActions(QObject):
         self.refresh()
 
     def _undo(self) -> None:
+        if undo_active_draft_click(self._window):
+            self.refresh()
+            return
         self._window.document.undo(self._window._mutations)
 
     def _redo(self) -> None:
         self._window.document.redo(self._window._mutations)
 
     def refresh(self) -> None:
-        """Re-label and re-enable both actions from the document."""
+        """Re-label and re-enable both actions from active click drafts or the document."""
         document = self._window.document
-
-        undo_label = document.undo_label()
-        self.undo_action.setEnabled(document.can_undo())
-        self.undo_action.setText(
-            tr("Undo {label}").format(label=undo_label) if undo_label else tr("Undo")
-        )
+        draft_undo = active_draft_undo_label(self._window)
+        if draft_undo is not None:
+            self.undo_action.setEnabled(True)
+            self.undo_action.setText(tr("Undo {label}").format(label=draft_undo))
+        else:
+            undo_label = document.undo_label()
+            self.undo_action.setEnabled(document.can_undo())
+            self.undo_action.setText(
+                tr("Undo {label}").format(label=undo_label) if undo_label else tr("Undo")
+            )
 
         redo_label = document.redo_label()
         self.redo_action.setEnabled(document.can_redo())

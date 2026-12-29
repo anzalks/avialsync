@@ -139,22 +139,33 @@ class BeltRollers:
         return tuple(quads)
 
 
+def _normalize_perimeter_corners(
+    points: np.ndarray, middle: np.ndarray, vh: np.ndarray, centre_distance: float | None
+) -> np.ndarray:
+    q2d = np.column_stack([(points - middle) @ vh[0], (points - middle) @ vh[1]])
+    e2d = np.roll(q2d, -1, axis=0) - q2d
+    e2d_next = np.roll(e2d, -1, axis=0)
+    turns = e2d[:, 0] * e2d_next[:, 1] - e2d[:, 1] * e2d_next[:, 0]
+    if bool(np.all(turns > 1e-9)) or bool(np.all(turns < -1e-9)):
+        span_a = float(np.linalg.norm((points[2] + points[3] - points[0] - points[1]) / 2.0))
+        span_b = float(np.linalg.norm((points[1] + points[2] - points[0] - points[3]) / 2.0))
+        prefer_b = (
+            abs(span_b - centre_distance) < abs(span_a - centre_distance)
+            if centre_distance is not None
+            else span_b > span_a
+        )
+        if prefer_b:
+            return points[[0, 3, 1, 2]]
+    return points
+
+
 def rollers_from_corners(
     corners: tuple[Point3, Point3, Point3, Point3],
     radius: float,
     centre_distance: float | None,
     viewpoint: Point3,
 ) -> tuple[BeltRollers, float, float]:
-    """Place measured rollers under four clicked corners of the top run.
-
-    The corners are the two side edges near the first roller, then the two
-    near the second. They fix where the belt is: its top plane, its run, its
-    width and its middle. The measured ``centre_distance`` and ``radius`` fix
-    its size; without a centre distance, the clicked span stands in for it.
-    The top faces the cameras, so the plane normal points to ``viewpoint``.
-    Returns the rollers, the clicked span, and the largest distance of a
-    corner from the fitted plane, so a caller can say how flat the clicks are.
-    """
+    """Place measured rollers under four clicked corners of the top run."""
     points = np.asarray(corners, dtype=np.float64)
     if points.shape != (4, 3) or not np.isfinite(points).all():
         raise PropModelError("A belt needs four finite clicked corners.")
@@ -169,6 +180,7 @@ def rollers_from_corners(
     if float(normal @ (vp - middle)) < 0:
         normal = -normal
     flatness = float(np.max(np.abs((points - middle) @ normal)))
+    points = _normalize_perimeter_corners(points, middle, vh, centre_distance)
     run = (points[2] + points[3] - points[0] - points[1]) / 2.0
     span = float(np.linalg.norm(run))
     run -= float(run @ normal) * normal

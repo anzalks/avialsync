@@ -20,9 +20,9 @@ is the first answer, not the only one.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -39,6 +39,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from avialsync.core.errors import PropModelError
+from avialsync.core.prop_file import prop_path
 from avialsync.core.settings_schema import Setting, setting_for
 from avialsync.core.source import RotaryHint
 from avialsync.core.wheel import MIN_BAR_COUNT, UNITS, WheelSpec
@@ -53,8 +55,6 @@ __all__ = [
     "bar_count_spin",
 ]
 
-#: A wheel's name becomes a file name, ``<name>_prop.toml``.
-_NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_\-]*$")
 _MAX_BARS = 720
 
 
@@ -229,7 +229,7 @@ class _WheelSetupDialog(QDialog):
         self.name_edit = QLineEdit(self._suggest_name(), self)
         self.name_edit.setAccessibleName(tr("Wheel name"))
         self.name_edit.setAccessibleDescription(
-            tr("Letters, digits, underscore and hyphen; the wheel's file is named after it")
+            tr("Filename-safe prop name; spaces, letters, digits, underscore and hyphen allowed")
         )
         form.addRow(tr("Name"), self.name_edit)
 
@@ -324,11 +324,16 @@ class _WheelSetupDialog(QDialog):
         problem = ""
         if not name:
             problem = tr("Enter a name.")
-        elif not _NAME_PATTERN.match(name):
-            problem = tr("Use letters, digits, underscore or hyphen only.")
-        elif name.lower() in self._taken:
+        elif "/" in name or "\\" in name:
+            problem = tr("Choose a filename-safe prop name without path separators.")
+        else:
+            try:
+                prop_path(Path("."), name)
+            except PropModelError:
+                problem = tr("Choose a filename-safe prop name.")
+        if not problem and name.lower() in self._taken:
             problem = tr("A physical prop already uses this name.")
-        elif self.bars.value() < MIN_BAR_COUNT:
+        elif not problem and self.bars.value() < MIN_BAR_COUNT:
             problem = tr("Enter how many bars the whole wheel has (at least 3).")
         self.problem.setText(problem)
         self.problem.setVisible(bool(problem))

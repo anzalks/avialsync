@@ -146,7 +146,7 @@ def _default_points_3d(shape: str) -> tuple[tuple[float, float, float], ...]:
     if shape in ("circular_arena", "barnes", "water_maze"):
         r = 180.0
         return ((r, 0.0, 0.0), (0.0, r, 0.0), (-r, 0.0, 0.0), (0.0, -r, 0.0))
-    if shape in ("beam", "rotarod"):
+    if shape in ("beam", "rotarod", "operant_lever"):
         return ((0.0, 0.0, 0.0), (300.0, 0.0, 0.0))
     if shape == "pendulum":
         return ((0.0, 0.0, 200.0), (0.0, 0.0, 0.0), (50.0, 0.0, 200.0))
@@ -157,7 +157,7 @@ def test_all_twelve_arena_shapes_zones_and_wireframes_3d_and_1cam() -> None:
     cam_dist = _make_camera(
         "camA", tz=650.0, fx=380.0, cx=240.0, cy=240.0, dist=(-0.14, 0.03, 0.0, 0.0, 0.0)
     )
-    assert len(ARENA_SHAPES) == 12
+    assert len(ARENA_SHAPES) == 14
     for shape in ARENA_SHAPES:
         assert arena_expected_clicks(shape) in (2, 4)
         arena_3d = ArenaProp(

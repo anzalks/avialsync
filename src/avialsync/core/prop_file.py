@@ -46,6 +46,7 @@ from avialsync.core.physical_props import (
     UnitQuaternion,
 )
 from avialsync.core.prop_context import context_sections, parse_context, read_source, source_fields
+from avialsync.core.prop_eval_helpers import resolve_with_calibration
 from avialsync.core.toml_format import toml_value, write_atomic
 from avialsync.core.wheel import Wheel
 from avialsync.core.wheel_file import parse_wheel_document, wheel_sections
@@ -68,6 +69,7 @@ __all__ = [
     "write_removed",
     "read_prop_records",
     "read_props",
+    "resolve_with_calibration",
 ]
 
 logger = logging.getLogger(__name__)

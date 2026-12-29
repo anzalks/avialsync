@@ -143,7 +143,7 @@ def _marker_entries(window: MainWindow) -> list[MarkerEntry]:
 
 def build_session_state(window: MainWindow) -> SessionState:
     """Snapshot current app state into a SessionState."""
-    from avialsync.ui import session_extras
+    from avialsync.ui import session_extras, session_prop_restore
     from avialsync.ui.sidebar import SensorInfoWidget
 
     bounds = window.clock.state.bounds
@@ -155,10 +155,7 @@ def build_session_state(window: MainWindow) -> SessionState:
             w = item.widget()
             if isinstance(w, SensorInfoWidget):
                 ins = window._inspections.get(w.path)
-                # The spin box shows a residual; a session stores the whole
-                # mapping, so it reopens correctly whatever declares the zero
-                # next time. Saving the spin's value alone would drop a
-                # wall-clock source's placement on every save-and-reopen.
+                # Store the whole mapping so wall-clock placement survives reopen.
                 user_offset, drift_ms_per_hour = w.mapping()
                 offset = window.effective_offset(w.path, user_offset)
                 tracking = window._tracking_visibility.get(w.path, {})
@@ -218,6 +215,7 @@ def build_session_state(window: MainWindow) -> SessionState:
         rois=window.roi_store.to_dict(),
         roi_calibrations=window.roi_store.calibrations_to_dict(),
         **session_extras.collect_session_extras(window),
+        **session_prop_restore.collect_session_prop_state(window),
     )
 
 
@@ -345,13 +343,12 @@ def start_session_load(window: MainWindow, path: Path) -> None:
 
 def reset_session(window: MainWindow, *, discard_recovery: bool = True) -> None:
     """Return the workspace to its empty, ready-to-open state."""
-    from avialsync.ui import session_extras
+    from avialsync.ui import session_extras, session_prop_restore
 
     window.session_runtime.reset_metadata()
     window.session_runtime.generation += 1
     window.session_runtime.path = None
-    # Do not wipe an unrecovered snapshot from a previous launch; only clear
-    # recovery when this window was the one writing it (`pending_recovery is None`).
+    # Only clear recovery when this window wrote it (pending_recovery is None).
     if discard_recovery:
         if window.session_runtime.pending_recovery is None:
             recovery.clear_recovery()
@@ -469,6 +466,7 @@ def reset_session(window: MainWindow, *, discard_recovery: bool = True) -> None:
     window._pending_channel_visibility.clear()
     window.reset_transient_ui_state()
     session_extras.reset_session_extras(window)
+    session_prop_restore.reset_session_prop_state(window)
 
     window._refresh_pose_3d()
     window.clock.set_bounds(0.0, 0.0)
@@ -492,7 +490,7 @@ def _restore_tracking_selections(
     window: MainWindow, state: SessionState, relink_map: dict[str, str]
 ) -> None:
     """Restore per-camera reprojection subsets, prop features, blinkers, ROIs, and v15 extras."""
-    from avialsync.ui import session_extras
+    from avialsync.ui import session_extras, session_prop_restore
 
     normalized_relink = {k: str(Path(v)) for k, v in relink_map.items()}
     window.reprojection_selection.load(getattr(state, "reprojection_markers", None))
@@ -503,6 +501,7 @@ def _restore_tracking_selections(
     window.stimulus_blinkers.relink(normalized_relink)
     window.roi_tool.restore_session(state, normalized_relink)
     session_extras.restore_session_extras(window, state, normalized_relink)
+    session_prop_restore.restore_session_prop_state(window, state, normalized_relink)
 
 
 def restore_session(window: MainWindow, state: SessionState) -> None:

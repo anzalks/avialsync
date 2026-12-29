@@ -60,15 +60,7 @@ class VideoEntry:
 
 @dataclasses.dataclass
 class ImagingEntry:
-    """Persisted imaging stack, its import choices, mapping and display (schema v13).
-
-    ``import_config`` holds the scientific choices made at import -- dataset,
-    axis order, depth plane, a typed frame rate -- so a reopened session reads
-    the same planes at the same times without asking again. ``display`` holds
-    the viewer's channel, level and averaging choices
-    (:class:`avialsync.core.imaging_display.ImagingView`); it never changes
-    which plane is shown when.
-    """
+    """Persisted imaging stack, import choices, clock mapping, and display state (v13)."""
 
     path: str
     loader_id: str
@@ -245,6 +237,12 @@ class SessionState:
     bone_mode: str = ""
     #: Skeleton bone line thickness override in pixels (0 = automatic default).
     bone_thickness: int = 0
+    #: Active plotted derived channel groups (prop_derived:* and physical_pose:*).
+    plotted_derived_sources: list[dict[str, Any]] = dataclasses.field(default_factory=list)
+    #: Pose source ID driving live 2D/3D Physical Animal Form visualization.
+    live_physical_form_source: str = ""
+    #: Self-contained v3 TOML snapshot of session physical props keyed by prop name.
+    props_snapshot: dict[str, str] = dataclasses.field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialise to a JSON-compatible dict (always writes version 15)."""
@@ -302,6 +300,9 @@ class SessionState:
             "plot_row_height": int(self.plot_row_height),
             "bone_mode": str(self.bone_mode),
             "bone_thickness": int(self.bone_thickness),
+            "plotted_derived_sources": [dict(item) for item in self.plotted_derived_sources],
+            "live_physical_form_source": str(self.live_physical_form_source),
+            "props_snapshot": {str(name): str(text) for name, text in self.props_snapshot.items()},
         }
 
     def exact_pairs(self) -> list[tuple[NDArray[np.float64], NDArray[np.float64]]]:
@@ -361,6 +362,11 @@ class SessionState:
             plot_row_height=parse_nonnegative_int(data.get("plot_row_height", 0)),
             bone_mode=parse_session_str(data.get("bone_mode", "")),
             bone_thickness=parse_nonnegative_int(data.get("bone_thickness", 0)),
+            plotted_derived_sources=_parse_plotted_derived_sources(
+                data.get("plotted_derived_sources")
+            ),
+            live_physical_form_source=parse_session_str(data.get("live_physical_form_source", "")),
+            props_snapshot=_parse_props_snapshot(data.get("props_snapshot")),
         )
 
     def save(self, path: Path) -> None:
@@ -407,6 +413,35 @@ def _parse_prop_tracking(raw: object) -> dict[str, dict[str, Any]]:
     if not isinstance(raw, dict):
         return {}
     return {str(name): dict(cfg) for name, cfg in raw.items() if name and isinstance(cfg, dict)}
+
+
+def _parse_plotted_derived_sources(raw: object) -> list[dict[str, Any]]:
+    if not isinstance(raw, list):
+        return []
+    parsed: list[dict[str, Any]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        kind = item.get("kind")
+        key = item.get("key")
+        if kind not in ("prop_derived", "physical_pose") or not isinstance(key, str) or not key:
+            continue
+        raw_vis = item.get("visibility")
+        vis = {str(ch): bool(v) for ch, v in raw_vis.items()} if isinstance(raw_vis, dict) else {}
+        raw_pins = item.get("pinned")
+        pins = [str(ch) for ch in raw_pins if ch] if isinstance(raw_pins, list) else []
+        parsed.append({"kind": kind, "key": key, "visibility": vis, "pinned": pins})
+    return parsed
+
+
+def _parse_props_snapshot(raw: object) -> dict[str, str]:
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        str(name): val
+        for name, val in raw.items()
+        if isinstance(name, str) and name and isinstance(val, str) and val
+    }
 
 
 def _encode_sync_provenance(item: SyncProvenance) -> dict[str, Any]:

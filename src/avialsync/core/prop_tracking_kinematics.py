@@ -10,27 +10,20 @@ from scipy.spatial.transform import Rotation
 
 from avialsync.core.calibration import CameraModel
 from avialsync.core.physical_props import BallProp, BeltProp, UnitQuaternion
+from avialsync.core.prop_kinematics_helpers import solve_visual_belt_travels
 from avialsync.core.trials import GAP_FACTOR
 from avialsync.core.visual_prop_tracking import (
+    BeltVisualState,
     ball_visual_state,
     belt_visual_state,
-    belt_visual_travel,
 )
 from avialsync.core.wheel import Wheel, camera_centre
 
 __all__ = [
-    "belt_motion_arrays",
-    "constant_xyz",
-    "enforce_quaternion_hemisphere",
-    "finite_gradient",
-    "parse_wheel_bar_index",
-    "populate_ball_motion",
-    "populate_wheel_bars",
-    "quaternion_angular_speed",
-    "visual_ball_quat",
-    "wheel_facing_matrix",
-    "wheel_turn_series",
-]
+    "belt_motion_arrays", "constant_xyz", "enforce_quaternion_hemisphere", "finite_gradient",
+    "parse_wheel_bar_index", "populate_ball_motion", "populate_wheel_bars",
+    "quaternion_angular_speed", "visual_ball_quat", "wheel_facing_matrix", "wheel_turn_series",
+]  # fmt: skip
 
 _WHEEL_FACING_LIMIT = -0.2
 
@@ -210,6 +203,48 @@ def _slerp_unit_pair(
     return np.asarray(blended / norms, dtype=np.float64)
 
 
+def _eval_visual_belt(
+    belt: BeltProp,
+    ref_frames: np.ndarray,
+    cameras: Mapping[str, CameraModel],
+    times: np.ndarray | None,
+    travel: np.ndarray,
+    mark_xyz: np.ndarray,
+) -> None:
+    sorted_vfs = sorted(belt.visual_frames, key=lambda item: item.frame)
+    states: dict[int, BeltVisualState] = {}
+    for vf in sorted_vfs:
+        if (v_state := belt_visual_state(belt, vf.frame, cameras)) is not None:
+            states[vf.frame] = v_state
+            if len(rows := np.flatnonzero(ref_frames == vf.frame)):
+                mark_xyz[rows] = v_state.point
+    solved_travel, ref_s, sign = solve_visual_belt_travels(belt, sorted_vfs, states)
+    for frame_k, v_travel in solved_travel.items():
+        if len(rows := np.flatnonzero(ref_frames == frame_k)):
+            travel[rows] = v_travel
+    n = len(ref_frames)
+    valid_dt = (
+        _valid_steps(np.diff(times)) if times is not None and len(times) == n and n >= 2 else None
+    )
+    for vf_a, vf_b in zip(sorted_vfs, sorted_vfs[1:], strict=False):
+        t_a, t_b = solved_travel.get(vf_a.frame), solved_travel.get(vf_b.frame)
+        if t_a is None or t_b is None:
+            continue
+        mid_idx, alphas = _visual_span_alpha(ref_frames, times, vf_a.frame, vf_b.frame, valid_dt)
+        if len(mid_idx):
+            t_mid = t_a + alphas * (t_b - t_a)
+            travel[mid_idx] = t_mid
+            for row_i, tv in zip(mid_idx, t_mid, strict=True):
+                ds = sign * float(tv)
+                pt = (
+                    belt.rollers.point_at(ref_s + ds)
+                    if belt.rollers is not None
+                    else belt.track.material_point(ref_s, ds)
+                )
+                assert pt is not None
+                mark_xyz[int(row_i)] = pt
+
+
 def belt_motion_arrays(
     belt: BeltProp,
     ref_frames: np.ndarray,
@@ -221,66 +256,35 @@ def belt_motion_arrays(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Evaluate belt signed travel and moving surface-mark 3D coordinates."""
     n = len(ref_frames)
-    travel = np.full(n, np.nan, dtype=np.float64)
-    mark_xyz = np.full((n, 3), np.nan, dtype=np.float64)
+    travel, mark_xyz = np.full(n, np.nan), np.full((n, 3), np.nan)
     if belt.binding is not None and scalar_samples is not None and len(scalar_samples) == n:
         assert belt.travel_direction is not None
-        tangent = tuple(
+        tan = tuple(
             b - a for a, b in zip(belt.track.vertices[0], belt.track.vertices[1], strict=True)
         )
-        alignment = sum(a * b for a, b in zip(tangent, belt.travel_direction, strict=True))
-        signed_scale = math.copysign(1.0, alignment) * belt.binding.units_per_reading
+        signed_scale = (
+            math.copysign(1.0, sum(a * b for a, b in zip(tan, belt.travel_direction, strict=True)))
+            * belt.binding.units_per_reading
+        )
         ref = (
             belt.binding.reference_reading
-            if scalar_reference is None or not math.isfinite(scalar_reference)
+            if (scalar_reference is None or not math.isfinite(scalar_reference))
             else float(scalar_reference)
         )
         for i in range(n):
             val = float(scalar_samples[i])
             if math.isfinite(val) and (pt := belt.material_point(val, ref)) is not None:
-                travel[i] = signed_scale * (val - ref)
-                mark_xyz[i] = pt
+                travel[i], mark_xyz[i] = signed_scale * (val - ref), pt
     elif belt.visual_frames and (cameras or belt.side_view is not None):
-        sorted_vfs = sorted(belt.visual_frames, key=lambda item: item.frame)
-        solved_travel: dict[int, float] = {}
-        for vf in sorted_vfs:
-            v_state = belt_visual_state(belt, vf.frame, cameras)
-            v_travel = belt_visual_travel(belt, vf.frame, cameras)
-            rows = np.flatnonzero(ref_frames == vf.frame)
-            if v_state is not None and len(rows):
-                mark_xyz[rows] = v_state.point
-            if v_travel is not None:
-                solved_travel[vf.frame] = v_travel
-                if len(rows):
-                    travel[rows] = v_travel
-        valid_dt = (
-            _valid_steps(np.diff(times))
-            if times is not None and len(times) == n and n >= 2
-            else None
-        )
-        for vf_a, vf_b in zip(sorted_vfs, sorted_vfs[1:], strict=False):
-            t_a, t_b = solved_travel.get(vf_a.frame), solved_travel.get(vf_b.frame)
-            if t_a is None or t_b is None:
-                continue
-            mid_idx, alphas = _visual_span_alpha(
-                ref_frames, times, vf_a.frame, vf_b.frame, valid_dt
-            )
-            if len(mid_idx):
-                travel[mid_idx] = t_a + alphas * (t_b - t_a)
+        _eval_visual_belt(belt, ref_frames, cameras, times, travel, mark_xyz)
     return travel, mark_xyz
 
 
 def populate_ball_motion(
-    xyz: dict[str, np.ndarray],
-    ball: BallProp,
-    ref_frames: np.ndarray,
-    cameras: Mapping[str, CameraModel],
-    wanted_set: set[str],
-    quat_samples: np.ndarray | None,
-    quat_reference: tuple[float, float, float, float] | None,
-    *,
-    times: np.ndarray | None = None,
-) -> np.ndarray:
+    xyz: dict[str, np.ndarray], ball: BallProp, ref_frames: np.ndarray,
+    cameras: Mapping[str, CameraModel], wanted_set: set[str], quat_samples: np.ndarray | None,
+    quat_reference: tuple[float, float, float, float] | None, *, times: np.ndarray | None = None,
+) -> np.ndarray:  # fmt: skip
     """Populate ball surface marks / visual landmarks and return hemisphere-continuous quats."""
     n = len(ref_frames)
     quats = np.full((n, 4), np.nan, dtype=np.float64)
@@ -326,30 +330,22 @@ def _eval_sensor_ball(
 
 
 def _eval_visual_ball(
-    xyz: dict[str, np.ndarray],
-    quats: np.ndarray,
-    ball: BallProp,
-    ref_frames: np.ndarray,
-    cameras: Mapping[str, CameraModel],
-    *,
-    times: np.ndarray | None = None,
-) -> None:
+    xyz: dict[str, np.ndarray], quats: np.ndarray, ball: BallProp, ref_frames: np.ndarray,
+    cameras: Mapping[str, CameraModel], *, times: np.ndarray | None = None,
+) -> None:  # fmt: skip
     assert ball.visual_reference_frame is not None
-    ref_state = ball_visual_state(ball, ball.visual_reference_frame, cameras)
-    if ref_state is None:
+    if (ref_state := ball_visual_state(ball, ball.visual_reference_frame, cameras)) is None:
         return
-    n = len(ref_frames)
-    centre_arr = np.asarray(ball.surface.centre, dtype=np.float64)
+    n, centre_arr = len(ref_frames), np.asarray(ball.surface.centre, dtype=np.float64)
     sorted_vfs = sorted(ball.visual_frames, key=lambda item: item.frame)
     solved_quats: dict[int, tuple[float, float, float, float]] = {}
     for vf in sorted_vfs:
-        v_state = ball_visual_state(ball, vf.frame, cameras)
-        if v_state is None:
+        if (v_state := ball_visual_state(ball, vf.frame, cameras)) is None:
             continue
-        q_tuple = visual_ball_quat(ref_state.marks, v_state.marks, centre_arr)
-        solved_quats[vf.frame] = q_tuple
-        rows = np.flatnonzero(ref_frames == vf.frame)
-        if len(rows):
+        solved_quats[vf.frame] = q_tuple = visual_ball_quat(
+            ref_state.marks, v_state.marks, centre_arr
+        )
+        if len(rows := np.flatnonzero(ref_frames == vf.frame)):
             quats[rows] = q_tuple
             for m_idx, pt in enumerate(v_state.marks):
                 if f"landmark_{m_idx}" in xyz:
@@ -357,13 +353,32 @@ def _eval_visual_ball(
     valid_dt = (
         _valid_steps(np.diff(times)) if times is not None and len(times) == n and n >= 2 else None
     )
+    ref_vecs = [
+        (float(m[0] - centre_arr[0]), float(m[1] - centre_arr[1]), float(m[2] - centre_arr[2]))
+        for m in ref_state.marks
+    ]
     for vf_a, vf_b in zip(sorted_vfs, sorted_vfs[1:], strict=False):
         q_a, q_b = solved_quats.get(vf_a.frame), solved_quats.get(vf_b.frame)
         if q_a is None or q_b is None:
             continue
         mid_idx, alphas = _visual_span_alpha(ref_frames, times, vf_a.frame, vf_b.frame, valid_dt)
         if len(mid_idx):
-            quats[mid_idx] = _slerp_unit_pair(q_a, q_b, alphas)
+            quats[mid_idx] = q_mid = _slerp_unit_pair(q_a, q_b, alphas)
+            for k_i, row_i in enumerate(mid_idx):
+                uq = UnitQuaternion(
+                    float(q_mid[k_i, 0]),
+                    float(q_mid[k_i, 1]),
+                    float(q_mid[k_i, 2]),
+                    float(q_mid[k_i, 3]),
+                )
+                for m_idx, rvec in enumerate(ref_vecs):
+                    if f"landmark_{m_idx}" in xyz:
+                        rv = uq.rotate(rvec)
+                        xyz[f"landmark_{m_idx}"][int(row_i)] = (
+                            float(centre_arr[0] + rv[0]),
+                            float(centre_arr[1] + rv[1]),
+                            float(centre_arr[2] + rv[2]),
+                        )
 
 
 def enforce_quaternion_hemisphere(quats: np.ndarray) -> np.ndarray:

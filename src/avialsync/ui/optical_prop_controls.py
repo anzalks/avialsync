@@ -5,7 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
 from PySide6.QtCore import QThread, Signal
+from PySide6.QtGui import QShowEvent
 from PySide6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
@@ -17,8 +19,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from avialsync.core.rois import rasterize_roi
-from avialsync.core.timeline import TimeMap
 from avialsync.engine.optical_prop_worker import (
     OperantDetectionTask,
     OpticalPropJobResult,
@@ -26,19 +26,20 @@ from avialsync.engine.optical_prop_worker import (
     OpticalPropWorker,
     PropInteractionTask,
 )
-from avialsync.ui import prop_context
-from avialsync.ui.controllers import import_controller, rig_paths
+from avialsync.ui.controllers import import_controller
 from avialsync.ui.i18n import tr
 from avialsync.ui.job_manager import on_ui_thread
 from avialsync.ui.optical_prop_preview import (
     apply_proposed_markers_batch,
     bound_task_to_preview_window,
+    build_interaction_task,
+    build_operant_task,
     build_optical_prop_task,
-    collect_pose_trajectories,
+    candidate_operant_rois,
     format_preview_outcome,
     optical_proposal_for,
-    video_shape_hw,
 )
+from avialsync.ui.physical_pose_export_ui import available_pose_sources
 
 if TYPE_CHECKING:
     from avialsync.ui.main_window import MainWindow
@@ -59,9 +60,24 @@ class OpticalPropControls(QWidget):
         root.setContentsMargins(0, 4, 0, 0)
         root.addWidget(QLabel(tr("Optical & Interaction Tools"), self))
 
+        self.closed_template: np.ndarray | None = None
+        self.open_template: np.ndarray | None = None
         self._form = form = QFormLayout()
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
 
+        self._build_selectors(form)
+        self._build_parameter_spins(form)
+        root.addLayout(form)
+        self._build_buttons(root)
+
+        self.status_label = QLabel("", self)
+        self.status_label.setWordWrap(True)
+        root.addWidget(self.status_label)
+        self.tool_combo.currentIndexChanged.connect(self._on_tool_or_camera_changed)
+        self.camera_combo.currentIndexChanged.connect(self._on_tool_or_camera_changed)
+        self._sync_visibility()
+
+    def _build_selectors(self, form: QFormLayout) -> None:
         self.tool_combo = QComboBox(self)
         self.tool_combo.addItem(tr("Optical prop motion (video)"), "optical_prop")
         self.tool_combo.addItem(tr("Operant ROI → synthetic TTL"), "operant_ttl")
@@ -82,26 +98,35 @@ class OpticalPropControls(QWidget):
         )
         form.addRow(tr("Camera"), self.camera_combo)
 
+        self.roi_combo = QComboBox(self)
+        self.roi_combo.setAccessibleName(tr("Target operant ROI"))
+        self.roi_combo.setAccessibleDescription(
+            tr("Choose which Operant or Arena ROI on the selected camera to analyze.")
+        )
+        form.addRow(tr("ROI"), self.roi_combo)
+
+        self.pose_combo = QComboBox(self)
+        self.pose_combo.setAccessibleName(tr("Interaction pose source"))
+        self.pose_combo.setAccessibleDescription(
+            tr("Choose which 3D or 2D pose tracking source is used for prop distances and slips.")
+        )
+        form.addRow(tr("Pose"), self.pose_combo)
+
         self.detector_combo = QComboBox(self)
         self.detector_combo.addItem(tr("Luminance LED / beam break"), ("led_or_beam", "luminance"))
+        self.detector_combo.addItem(
+            tr("Dark beam break (occlusion)"), ("led_or_beam", "beam_occlusion")
+        )
         self.detector_combo.addItem(tr("Red LED chrominance"), ("led_or_beam", "red_chroma"))
         self.detector_combo.addItem(tr("Green LED chrominance"), ("led_or_beam", "green_chroma"))
         self.detector_combo.addItem(tr("Blue LED chrominance"), ("led_or_beam", "blue_chroma"))
+        self.detector_combo.addItem(tr("Articulated lever / door"), ("articulated", "template"))
         self.detector_combo.addItem(tr("Lickspout bouts (4–14 Hz)"), ("lickspout", "luminance"))
         self.detector_combo.setAccessibleName(tr("Operant ROI detector mode"))
         self.detector_combo.setAccessibleDescription(
-            tr("Choose Schmitt-trigger LED/beam detection or rhythmic lickspout bout extraction.")
+            tr("Choose LED, dark beam-break, articulated lever/door, or lickspout detection.")
         )
         form.addRow(tr("Detector"), self.detector_combo)
-        self._build_parameter_spins(form)
-        root.addLayout(form)
-        self._build_buttons(root)
-
-        self.status_label = QLabel("", self)
-        self.status_label.setWordWrap(True)
-        root.addWidget(self.status_label)
-        self.tool_combo.currentIndexChanged.connect(self._sync_visibility)
-        self._sync_visibility()
 
     def _build_parameter_spins(self, form: QFormLayout) -> None:
         self.min_pulse_spin = QSpinBox(self)
@@ -150,15 +175,54 @@ class OpticalPropControls(QWidget):
         root.addWidget(self.preview_button)
         root.addWidget(self.run_button)
 
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        self.refresh_context()
+
+    def _on_tool_or_camera_changed(self, _index: int = 0) -> None:
+        self.refresh_context()
+        self._sync_visibility()
+
     def _sync_visibility(self) -> None:
         tool = str(self.tool_combo.currentData() or "optical_prop")
         is_video = tool in ("optical_prop", "operant_ttl")
         self._form.setRowVisible(self.camera_combo, is_video)
+        self._form.setRowVisible(self.roi_combo, tool == "operant_ttl")
+        self._form.setRowVisible(self.pose_combo, tool == "animal_interaction")
         self._form.setRowVisible(self.detector_combo, tool == "operant_ttl")
         self._form.setRowVisible(self.min_pulse_spin, tool == "operant_ttl")
         self._form.setRowVisible(self.frame_step_spin, is_video)
         self._form.setRowVisible(self.slip_threshold_spin, tool == "animal_interaction")
         self.status_label.setVisible(bool(self.status_label.text()))
+
+    def refresh_context(self, window: Any = None) -> None:
+        """Populate ROI and pose dropdowns from the owning ``MainWindow``."""
+        win = window or self.window()
+        if win is None or not hasattr(win, "roi_store"):
+            return
+        from typing import cast
+
+        main_win = cast("MainWindow", win)
+        cam = str(self.camera_combo.currentData() or "")
+        rois = candidate_operant_rois(main_win, cam) if cam else []
+        prev_roi = str(self.roi_combo.currentData() or "")
+        self.roi_combo.blockSignals(True)
+        self.roi_combo.clear()
+        for roi in rois:
+            self.roi_combo.addItem(f"{roi.label} [{roi.role}]", roi.roi_id)
+        if (r_idx := self.roi_combo.findData(prev_roi)) >= 0:
+            self.roi_combo.setCurrentIndex(r_idx)
+        self.roi_combo.blockSignals(False)
+
+        prev_pose = str(self.pose_combo.currentData() or "")
+        self.pose_combo.blockSignals(True)
+        self.pose_combo.clear()
+        for sid, kind, cam_vid, _parts in available_pose_sources(main_win):
+            tag = f"{kind.upper()} · {Path(cam_vid).name}" if cam_vid else kind.upper()
+            self.pose_combo.addItem(f"{Path(sid).name} ({tag})", sid)
+        if (p_idx := self.pose_combo.findData(prev_pose)) >= 0:
+            self.pose_combo.setCurrentIndex(p_idx)
+        self.pose_combo.blockSignals(False)
 
     def set_cameras(self, camera_paths: list[str]) -> None:
         prev = str(self.camera_combo.currentData() or "")
@@ -170,6 +234,7 @@ class OpticalPropControls(QWidget):
         if idx >= 0:
             self.camera_combo.setCurrentIndex(idx)
         self.camera_combo.blockSignals(False)
+        self.refresh_context()
 
     def set_status(self, message: str) -> None:
         self.status_label.setText(message)
@@ -264,45 +329,15 @@ class OpticalPropController:
         detector: str,
         mode: str,
         controls: OpticalPropControls | None,
+        *,
+        roi_id: str = "",
     ) -> OperantDetectionTask | None:
-        if not camera_path:
-            self._notify_status(controls, tr("Open a camera video first."))
-            return None
-        rois = self.window.roi_store.for_camera(camera_path)
-        operant_rois = [r for r in rois if getattr(r, "role", "") == "operant"] or [
-            r for r in rois if getattr(r, "role", "") != "exclusion"
-        ]
-        if not operant_rois:
-            self._notify_status(
-                controls,
-                tr(
-                    "Add an Operant or Arena ROI on this camera in "
-                    "Edit → Arena ROIs & Masks… first."
-                ),
-            )
-            return None
-        roi_obj = operant_rois[0]
-        mask = rasterize_roi(roi_obj, video_shape_hw(self.window, camera_path))
-        media = Path(self.window.video_grid.media_path_for(camera_path))
-        tmap = self.window.video_grid.time_map_for(camera_path) or TimeMap()
-        slug = (
-            "".join(ch if ch.isalnum() else "_" for ch in roi_obj.label.lower()).strip("_")
-            or "operant"
+        task, err = build_operant_task(
+            self.window, camera_path, detector, mode, controls, roi_id=roi_id
         )
-        debounce = int(controls.min_pulse_spin.value()) if controls is not None else 2
-        stride = int(controls.frame_step_spin.value()) if controls is not None else 1
-        return OperantDetectionTask(
-            roi_mask=mask,
-            detector=detector,
-            mode=mode,
-            min_pulse_frames=debounce,
-            channel_prefix=slug,
-            camera_id=camera_path,
-            video_path=media,
-            time_map=tmap,
-            step=stride,
-            output_csv=media.parent / f"{media.stem}_{slug}_operant_ttl.csv",
-        )
+        if task is None and err:
+            self._notify_status(controls, err)
+        return task
 
     def start_operant_detection(
         self,
@@ -310,10 +345,11 @@ class OpticalPropController:
         *,
         detector: str = "led_or_beam",
         mode: str = "luminance",
+        roi_id: str = "",
         controls: OpticalPropControls | None = None,
     ) -> QThread | None:
         """Detect visual operant LED/beam/lickspout events inside an ROI on *camera_path*."""
-        task = self._build_operant_task(camera_path, detector, mode, controls)
+        task = self._build_operant_task(camera_path, detector, mode, controls, roi_id=roi_id)
         if task is None:
             return None
         media = Path(self.window.video_grid.media_path_for(camera_path))
@@ -327,39 +363,25 @@ class OpticalPropController:
         self,
         prop_name: str,
         controls: OpticalPropControls | None,
+        *,
+        pose_source_id: str = "",
     ) -> PropInteractionTask | None:
-        prop = self.window.props_app.store.get(prop_name)
-        if prop is None:
-            self._notify_status(controls, tr("Select a saved physical prop first."))
-            return None
-        sampled = collect_pose_trajectories(self.window)
-        if sampled is None:
-            self._notify_status(controls, tr("Import a 3D or 2D pose tracking source first."))
-            return None
-        times_s, bodyparts, cam_path, src_paths = sampled
-        cam_model = prop_context.camera_for(prop, cam_path, self.window) if cam_path else None
-        out_dir = rig_paths.pose3d_dir(self.window.rig_paths) or (
-            src_paths[0].parent if src_paths else Path.cwd()
+        task, err = build_interaction_task(
+            self.window, prop_name, controls, pose_source_id=pose_source_id
         )
-        thresh = float(controls.slip_threshold_spin.value()) if controls is not None else 5.0
-        return PropInteractionTask(
-            prop=prop,
-            times_s=times_s,
-            bodyparts=bodyparts,
-            camera_model=cam_model,
-            slip_drop_threshold=thresh,
-            output_csv=out_dir / f"{prop.name}_interactions.csv",
-            provenance_sources=src_paths,
-        )
+        if task is None and err:
+            self._notify_status(controls, err)
+        return task
 
     def start_animal_interactions(
         self,
         prop_name: str,
         *,
+        pose_source_id: str = "",
         controls: OpticalPropControls | None = None,
     ) -> QThread | None:
         """Compute animal-to-prop distances, gaze, zones, and foot-slips from loaded pose."""
-        task = self._build_interaction_task(prop_name, controls)
+        task = self._build_interaction_task(prop_name, controls, pose_source_id=pose_source_id)
         if task is None:
             return None
         return self.launch_task(

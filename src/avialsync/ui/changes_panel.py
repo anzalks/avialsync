@@ -48,7 +48,7 @@ from PySide6.QtWidgets import (
 
 from avialsync.core.identity_swaps import SwapEvent, SwapStore
 from avialsync.core.point_edits import PointEditStore, PointKey
-from avialsync.ui import changes_panel_helpers
+from avialsync.ui import changes_panel_helpers, changes_panel_props
 from avialsync.ui.action_button import ActionButton
 from avialsync.ui.annotations import AnnotationStore
 from avialsync.ui.design_tokens import ControlRole, apply_role, spacing
@@ -94,6 +94,11 @@ class ChangeRow:
     t_end: float | None = None
     #: ``(name, frame)`` for a hand-placed 3D marker row.
     custom_marker: tuple[str, int] | None = None
+    #: Saved physical prop name, ROI ``(camera, roi_id)``, ROI calibration, or pose mapping.
+    prop_name: str = ""
+    roi_target: tuple[str, str] | None = None
+    roi_calib_camera: str = ""
+    phys_pose_source: str = ""
 
 
 class ChangesPanel(QGroupBox):
@@ -181,6 +186,7 @@ class ChangesPanel(QGroupBox):
         observe_custom = getattr(self._custom_markers, "observe", None)
         if callable(observe_custom):
             observe_custom(lambda *_a: self.refresh())
+        changes_panel_props.install_prop_roi_observers(self)
         self._time_mode = TimeDisplayMode.RELATIVE
         self._t_epoch = 0.0
         self.refresh()
@@ -196,6 +202,9 @@ class ChangesPanel(QGroupBox):
         self.kind_filter.addItem(tr("Corrections"), "Correction")
         self.kind_filter.addItem(tr("Identity swaps"), "Identity swap")
         self.kind_filter.addItem(tr("3D markers"), "3D marker")
+        self.kind_filter.addItem(tr("Physical props"), "Physical prop")
+        self.kind_filter.addItem(tr("Arena ROIs"), "Arena ROI")
+        self.kind_filter.addItem(tr("Calibrations & mappings"), "Calibration")
         self.kind_filter.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
@@ -321,7 +330,8 @@ class ChangesPanel(QGroupBox):
             + self._swap_rows()
             + changes_panel_helpers.custom_marker_rows(
                 self._window, self._custom_markers, ChangeRow
-            ),
+            )
+            + changes_panel_props.session_prop_and_roi_rows(self._window, ChangeRow),
             # Unplaced rows sort last rather than to zero, where a fake time
             # would put them before everything that really happened first.
             key=lambda row: (row.t_master is None, row.t_master or 0.0, row.kind, row.where),
@@ -511,6 +521,7 @@ class ChangesPanel(QGroupBox):
             else:
                 self._just_selected_row = None
             self.revisit_requested.emit(row)
+            changes_panel_props.revisit_prop_or_roi_row(self._window, row)
 
     def _on_cell_clicked(self, row_idx: int, _col_idx: int) -> None:
         if self._just_selected_row == row_idx:
@@ -525,6 +536,7 @@ class ChangesPanel(QGroupBox):
                 self._update_delete()
                 changes_panel_helpers.sync_marker_editor(self, self._all_rows[row_idx])
             self.revisit_requested.emit(self._all_rows[row_idx])
+            changes_panel_props.revisit_prop_or_roi_row(self._window, self._all_rows[row_idx])
 
     def _delete_selected(self) -> None:
         """Remove selected visible changes while coalescing intermediate rebuilds."""
@@ -540,6 +552,8 @@ class ChangesPanel(QGroupBox):
         if not selected_rows:
             return
         changes = [self._all_rows[row] for row in selected_rows]
+        if changes_panel_props.delete_batch_with_props(self._window, self._annotations, changes):
+            return
         if changes_panel_helpers.delete_changes_batch(self._window, self._annotations, changes):
             return
         marker_indices = [c.marker_index for c in changes if c.marker_index is not None]
@@ -561,6 +575,8 @@ class ChangesPanel(QGroupBox):
                     from avialsync.ui.controllers import custom_marker_controller
 
                     custom_marker_controller.delete(self._window, *change.custom_marker)
+                else:
+                    changes_panel_props.delete_single_prop_or_roi(self._window, change)
         finally:
             self._suppress_refresh = False
         self.refresh()

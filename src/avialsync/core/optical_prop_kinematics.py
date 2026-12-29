@@ -15,7 +15,13 @@ from avialsync.core import physical_props as _pp
 from avialsync.core.calibration import CameraModel
 from avialsync.core.errors import PropModelError
 from avialsync.core.plane_view import PlaneView
-from avialsync.core.prop_tracking_kinematics import enforce_quaternion_hemisphere, finite_gradient
+from avialsync.core.prop_kinematics_helpers import ball_cap_ortho
+from avialsync.core.prop_optical_helpers import build_belt_proposals
+from avialsync.core.prop_tracking_kinematics import (
+    _valid_steps,
+    enforce_quaternion_hemisphere,
+    finite_gradient,
+)
 from avialsync.core.rotary_calibration import RotaryObservation
 from avialsync.core.wheel import Wheel, WheelCheck, WheelGeometry, camera_centre
 
@@ -115,26 +121,28 @@ def _quat_to_rotvec(q: _pp.UnitQuaternion) -> np.ndarray:
 
 
 def _ball_cap_geometry(
-    ball: _pp.BallProp, cam: CameraModel, shape: tuple[int, int]
+    ball: _pp.BallProp, cam: CamOpt, shape: tuple[int, int]
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     centre, rad = np.asarray(ball.surface.centre, dtype=np.float64), float(ball.surface.radius)
+    if cam is None:
+        return ball_cap_ortho(centre, rad, shape)
+    uv_list, rv_list, jac_list = list[tuple[float, float]](), list[np.ndarray](), list[np.ndarray]()
     cam_pos, rot_t = camera_centre(cam), cam.rotation_matrix().T
     c_px = cam.project(centre)[0]
     perp = np.cross(cam_pos - centre, np.array([1.0, 0.0, 0.0]))
     if float(np.linalg.norm(perp)) < 1e-6:
         perp = np.cross(cam_pos - centre, np.array([0.0, 1.0, 0.0]))
-    rim_pt = centre + rad * perp / float(np.linalg.norm(perp))
-    r_px = float(np.linalg.norm(cam.project(rim_pt)[0] - c_px))
-    oc = cam_pos - centre
-    c_quad, eps = float(oc @ oc) - rad * rad, max(1e-4 * rad, 1e-5)
-    eye = np.eye(3, dtype=np.float64) * eps
-    uv_list: list[tuple[float, float]] = []
-    rv_list: list[np.ndarray] = []
-    jac_list: list[np.ndarray] = []
+    r_px = float(
+        np.linalg.norm(cam.project(centre + rad * perp / float(np.linalg.norm(perp)))[0] - c_px)
+    )
+    oc, eps = cam_pos - centre, max(1e-4 * rad, 1e-5)
+    c_quad, eye = float(oc @ oc) - rad * rad, np.eye(3, dtype=np.float64) * eps
     for py in np.linspace(c_px[1] - 0.72 * r_px, c_px[1] + 0.72 * r_px, 31):
         for px in np.linspace(c_px[0] - 0.72 * r_px, c_px[0] + 0.72 * r_px, 31):
-            in_box = 2.0 < px < shape[1] - 3.0 and 2.0 < py < shape[0] - 3.0
-            if not in_box or math.hypot(px - c_px[0], py - c_px[1]) > 0.74 * r_px:
+            if (
+                not (2.0 < px < shape[1] - 3.0 and 2.0 < py < shape[0] - 3.0)
+                or math.hypot(px - c_px[0], py - c_px[1]) > 0.74 * r_px
+            ):
                 continue
             xn, yn = cam.normalise(np.array([[px, py]], dtype=np.float64))[0]
             ray = rot_t @ np.array([xn, yn, 1.0], dtype=np.float64)
@@ -163,7 +171,7 @@ def _samp2(im: np.ndarray, ys: np.ndarray, xs: np.ndarray) -> np.ndarray:
 
 
 def _solve_ball_gn(
-    imgs: tuple[np.ndarray, np.ndarray], cam: CameraModel, geom: Any, w0: np.ndarray
+    imgs: tuple[np.ndarray, np.ndarray], cam: CamOpt, geom: Any, w0: np.ndarray
 ) -> tuple[np.ndarray, float]:
     centre, uv0, rv0, a_mats = geom
     w_vec, q_corr = w0.copy(), 0.0
@@ -179,7 +187,12 @@ def _solve_ball_gn(
         j_mat = gx[:, None] * a_mats[:, 0, :] + gy[:, None] * a_mats[:, 1, :]
         ref_z = ref_v - float(np.mean(ref_v))
         for _ in range(n_iter):
-            uv_w = cam.project(centre[None, :] + (rv0 @ _rotmat_from_vec(w_vec).T))
+            rot_pts = rv0 @ _rotmat_from_vec(w_vec).T
+            uv_w = (
+                centre[:2][None, :] + rot_pts[:, :2]
+                if cam is None
+                else cam.project(centre[None, :] + rot_pts)
+            )
             cur_v = map_coordinates(c_im, [uv_w[:, 1], uv_w[:, 0]], order=3, mode="nearest")
             cur_std = float(np.std(cur_v))
             if cur_std <= 1e-5:
@@ -203,7 +216,7 @@ def _solve_ball_gn(
 def track_optical_ball(
     frames: Iterable[Any],
     ball: _pp.BallProp,
-    camera_model: CameraModel,
+    camera_model: CamOpt = None,
     *,
     template_lock: bool = True,
 ) -> OpticalBallResult:
@@ -216,11 +229,17 @@ def track_optical_ball(
     n = len(items)
     f_idx = np.array([it[0] for it in items], dtype=np.int64)
     times = np.array([it[1] for it in items], dtype=np.float64)
-    quats, omega, qual = np.zeros((n, 4)), np.zeros((n, 3)), np.ones(n)
+    valid_dt = _valid_steps(np.diff(times)) if n >= 2 else np.empty(0, dtype=bool)
+    quats, omega, qual = np.zeros((n, 4)), np.full((n, 3), np.nan), np.ones(n)
     q_cur = anchor_q = _pp.UnitQuaternion.identity()
     anchor_img, prev_step = items[0][2], np.zeros(3, dtype=np.float64)
     quats[0] = (1.0, 0.0, 0.0, 0.0)
     for k in range(1, n):
+        if not bool(valid_dt[k - 1]):
+            anchor_img, anchor_q = items[k][2], q_cur
+            prev_step = np.zeros(3, dtype=np.float64)
+            qual[k], quats[k] = 0.0, (q_cur.w, q_cur.x, q_cur.y, q_cur.z)
+            continue
         pair = (items[k - 1][2], items[k][2])
         dtheta, q_step = _solve_ball_gn(pair, camera_model, geom, prev_step)
         q_next = _compose_rotvec(dtheta, q_cur)
@@ -237,8 +256,10 @@ def track_optical_ball(
         q_cur, prev_step = q_next, dtheta
         omega[k] = dtheta / max(1e-6, float(times[k] - times[k - 1]))
         qual[k], quats[k] = q_step, (q_cur.w, q_cur.x, q_cur.y, q_cur.z)
-    if n > 1:
+    if n > 1 and bool(valid_dt[0]):
         omega[0] = omega[1]
+    elif n == 1:
+        omega[0] = 0.0
     return OpticalBallResult(f_idx, times, enforce_quaternion_hemisphere(quats), omega, qual)
 
 
@@ -278,7 +299,14 @@ def _belt_rectification_grid(
         w_vals = np.linspace(-0.38 * width, 0.38 * width, n_w)
         base = v0
     pts = base[None, None, :] + s_vals[None, :, None] * run + w_vals[:, None, None] * axle
-    proj = cam.project(pts.reshape(-1, 3)).reshape(n_w, n_s, 2)
+    flat_pts = pts.reshape(-1, 3)
+    cam_pts = flat_pts @ cam.rotation_matrix().T + cam.translation
+    if not bool(np.all(cam_pts[:, 2] > 1e-3)):
+        raise PropModelError("Belt top strip lies behind or too close to the camera.")
+    norm_xy = cam_pts[:, :2] / cam_pts[:, 2:3]
+    if not bool(np.all(cam.valid_distortion_mask(norm_xy))):
+        raise PropModelError("Belt top strip falls outside the camera's valid distortion region.")
+    proj = cam.project_normalised(norm_xy).reshape(n_w, n_s, 2)
     tan = np.asarray(belt.track.vertices[1]) - np.asarray(belt.track.vertices[0])
     sign = 1.0 if float(np.dot(tan, np.asarray(belt.travel_direction or tan))) >= 0.0 else -1.0
     return proj[:, :, 1], proj[:, :, 0], float(s_vals[0]), float(s_vals[1] - s_vals[0]), sign, None
@@ -321,31 +349,7 @@ def _shift_1d_subpixel(prev_1d: np.ndarray, cur_1d: np.ndarray) -> tuple[float, 
 def _belt_proposals(
     belt: _pp.BeltProp, view: Any, traj: Any, max_p: int
 ) -> tuple[_pp.BeltVisualFrame, ...]:
-    cam_name, cam, side_pv = view
-    f_idx, raw_disp, qual, laps, s0 = traj
-    if max_p <= 0 or len(f_idx) == 0:
-        return ()
-    v0, v1 = np.asarray(belt.track.vertices[0]), np.asarray(belt.track.vertices[1])
-    rl = belt.rollers.run_length if belt.rollers is not None else float(np.linalg.norm(v1 - v0))
-    out: list[_pp.BeltVisualFrame] = []
-    for k in range(0, len(f_idx), max(1, len(f_idx) // max(1, max_p))):
-        if len(out) >= max_p or qual[k] < 0.1:
-            continue
-        raw_s = s0 + float(raw_disp[k])
-        ps = raw_s % belt.path_length if belt.track.closed else raw_s
-        if not (0.05 * rl <= ps <= 0.95 * rl):
-            continue
-        pt3 = belt.rollers.point_at(ps) if belt.rollers else belt.track.material_point(0.0, ps)
-        assert pt3 is not None
-        if side_pv is not None:
-            px = side_pv.pixel(pt3[0], pt3[1])
-        else:
-            px = tuple(cam.project(np.asarray(pt3))[0]) if cam is not None else None
-        if px is not None:
-            ck = _pp.StepClick(cam_name, int(f_idx[k]), float(px[0]), float(px[1]))
-            lp = int(laps[k]) if belt.track.closed else None
-            out.append(_pp.BeltVisualFrame(int(f_idx[k]), _pp.LadderPoint().with_click(ck), lap=lp))
-    return tuple(out)
+    return build_belt_proposals(belt, view, traj, max_p)
 
 
 def track_optical_belt(
@@ -373,7 +377,11 @@ def track_optical_belt(
         ]
     )
     step_ds, qual = np.zeros(n), np.ones(n)
+    valid_dt = _valid_steps(np.diff(times)) if n >= 2 else np.empty(0, dtype=bool)
     for k in range(1, n):
+        if not bool(valid_dt[k - 1]):
+            qual[k] = 0.0
+            continue
         sh, qv = _shift_1d_subpixel(kymo[k - 1], kymo[k])
         step_ds[k], qual[k] = sh * ds, qv
     raw_disp = np.cumsum(step_ds)

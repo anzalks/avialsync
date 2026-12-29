@@ -24,7 +24,7 @@ from avialsync.core.physical_animal_form import (
 )
 from avialsync.core.physical_pose_export import is_zone_channel, write_physical_mapped_pose_csv
 from avialsync.core.physical_props import PhysicalProp
-from avialsync.core.prop_feature_catalog import sanitize_feature_token
+from avialsync.core.prop_feature_catalog import sanitize_feature_token, unique_feature_id
 from avialsync.core.pyramid import PyramidBuilder, PyramidReader
 from avialsync.core.roi_calibration import PhysicalROICalibration
 from avialsync.core.rois import ROISpec
@@ -201,9 +201,11 @@ def _resolve_pose_tracks_and_clock(
         pos_dt = np.diff(src_t)
         pos_dt = pos_dt[np.isfinite(pos_dt) & (pos_dt > 1e-6)]
         dt_med = float(np.median(pos_dt)) if len(pos_dt) else 0.0
+    fin_t = src_t[np.isfinite(src_t)]
+    t0 = float(fin_t[0]) if len(fin_t) else 0.0
     frames = (
-        np.rint(src_t / dt_med).astype(np.int64)
-        if dt_med > 1e-6
+        np.rint((src_t - t0) / dt_med).astype(np.int64)
+        if dt_med > 1e-6 and len(fin_t) == len(src_t)
         else np.arange(n_rows, dtype=np.int64)
     )
     return frames, master_t, raw_tracks
@@ -322,8 +324,9 @@ class DerivedPhysicalPoseWorker(QObject):
                 if self._job.selected_parts is None
                 else [p for p in self._job.selected_parts if p in res.mapped_points]
             )
+            used_parts: set[str] = set()
             for p in parts:
-                tok = sanitize_feature_token(p) or "part"
+                tok = unique_feature_id(sanitize_feature_token(p) or "part", used_parts)
                 xyz = res.mapped_points[p]
                 for idx_a, ax in enumerate(("x", "y", "z")):
                     series.append((f"{tok}_{ax}", xyz[:, idx_a], res.units))
@@ -342,13 +345,11 @@ class DerivedPhysicalPoseWorker(QObject):
             for name, vals_raw, unit_s in series:
                 if self._cancelled:
                     raise ExportError("Physical pose channel build was cancelled.")
-                if name in seen:
-                    continue
-                seen.add(name)
+                ch_out = unique_feature_id(name, seen)
                 vals = np.asarray(vals_raw, dtype=np.float64)[valid][order][dedup]
-                PyramidBuilder(self._cache_dir, name).build_and_save(axis, vals)
-                built.append(name)
-                units_out[name] = unit_s
+                PyramidBuilder(self._cache_dir, ch_out).build_and_save(axis, vals)
+                built.append(ch_out)
+                units_out[ch_out] = unit_s
             self.finished.emit(self._source_id, str(self._cache_dir), built, units_out)
         except Exception as exc:  # noqa: BLE001 - reported via error signal
             if created:

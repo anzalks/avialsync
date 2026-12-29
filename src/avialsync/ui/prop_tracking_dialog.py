@@ -39,6 +39,7 @@ from avialsync.ui.batch_import_dialog import _disambiguated_video_names
 from avialsync.ui.i18n import tr
 from avialsync.ui.prop_tracking_channels import cleanup_derived_prop_channels
 from avialsync.ui.prop_tracking_export import (
+    _has_3d_geometry,
     available_prop_targets,
     derived_specs_for_window,
     plot_derived_prop_channels,
@@ -52,11 +53,7 @@ from avialsync.ui.tracking_colors import color_for_point
 if TYPE_CHECKING:
     from avialsync.ui.main_window import MainWindow
 
-__all__ = [
-    "PropDialogEntry",
-    "PropTrackingDialog",
-    "open_prop_tracking_dialog",
-]
+__all__ = ["PropDialogEntry", "PropTrackingDialog", "open_prop_tracking_dialog"]
 
 
 @dataclass(frozen=True)
@@ -86,8 +83,8 @@ class PropTrackingDialog(QDialog):
         initial: Mapping[str, PropTrackingConfig],
         parent: QWidget | None = None,
         *,
-        on_plot_derived: Callable[[str], None] | None = None,
-        on_remove_derived: Callable[[str], None] | None = None,
+        on_plot_derived: Callable[[str], object] | None = None,
+        on_remove_derived: Callable[[str], object] | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(tr("Pick Prop Tracking Features"))
@@ -113,9 +110,7 @@ class PropTrackingDialog(QDialog):
         layout = QVBoxLayout(self)
         intro = QLabel(
             tr(
-                "Choose which physical-prop landmarks, 3D/2D CSV outputs, and optional "
-                "derived kinematic channels to export. Exported CSVs match session frames "
-                "and open directly as 3D or 2D tracking."
+                "Choose physical-prop landmarks, 3D/2D CSV outputs, and derived kinematic channels."
             ),
             self,
         )
@@ -443,7 +438,8 @@ def _build_dialog_entries(
         cam_map = prop_camera_map(window, prop)
         target_pairs: list[tuple[str, str]] = []
         if "3d" in raw_targets:
-            target_pairs.append(("3d", tr("3D CSV")))
+            lbl_3d = tr("3D CSV") if _has_3d_geometry(window, prop) else tr("Kinematics CSV")
+            target_pairs.append(("3d", lbl_3d))
         for video in cam_map:
             if video in raw_targets:
                 lbl = short_names.get(video, Path(video).name)
@@ -470,30 +466,23 @@ def open_prop_tracking_dialog(window: MainWindow, *, parent: QWidget | None = No
         )
         return False
     entries, initial = _build_dialog_entries(window, props)
-
-    def _plot_now(prop_name: str) -> None:
-        plot_derived_prop_channels(window, prop_name)
-
     dialog = PropTrackingDialog(
         entries,
         initial,
         parent or window,
-        on_plot_derived=_plot_now,
+        on_plot_derived=lambda prop_name: plot_derived_prop_channels(window, prop_name),
         on_remove_derived=lambda prop_name: cleanup_derived_prop_channels(window, prop_name),
     )
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return False
-
     store = window.prop_tracking_selection
-    before = store.snapshot()
-    after = dialog.build_snapshot()
+    before, after = store.snapshot(), dialog.build_snapshot()
     for existing_name, existing_val in before.items():
         if all(e.name != existing_name for e in entries):
             after[existing_name] = existing_val
     if after == before:
         return False
     window.document.execute(
-        SetPropTrackingSelectionCommand(before=before, after=after),
-        window._mutations,
+        SetPropTrackingSelectionCommand(before=before, after=after), window._mutations
     )
     return True

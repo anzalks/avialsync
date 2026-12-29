@@ -25,13 +25,9 @@
 6. **Verify.** A click on any bar end, in one camera, on a frame a few turns
    away tests the encoder's direction; two informative checks settle it
    (:mod:`avialsync.core.wheel_check`). Until then the panel says "assumed".
-7. **Calibrate Rotation.** The user slides the drawn bars onto the video on
-   several frames and saves each alignment, fits a generic periodic transfer
-   in a worker, inspects its residual, and explicitly applies or discards the
-   proposal (:mod:`avialsync.ui.controllers.wheel_rotation`).
-
-What each view draws, per frame, is :mod:`avialsync.ui.controllers.wheel_display`;
-changing a placed wheel's numbers is :mod:`avialsync.ui.controllers.wheel_edits`.
+7. **Calibrate Rotation.** Slide drawn bars onto the video on several frames,
+   fit a periodic transfer in a worker, inspect its residual, and apply or
+   discard the proposal (:mod:`avialsync.ui.controllers.wheel_rotation`).
 """
 
 from __future__ import annotations
@@ -75,10 +71,13 @@ def _set_checked(window: MainWindow, checked: bool) -> None:
 
 def _refresh_marker_place_mode(window: MainWindow) -> None:
     """Keep marker clicking live while any wheel workflow owns the panes."""
+    from avialsync.ui.prop_click_modes import refresh_undo_actions
+
     state = window.wheel_state
     window.video_grid.set_marker_place_mode(
         state.placement is not None or state.checking is not None
     )
+    refresh_undo_actions(window)
 
 
 # ── placing ──────────────────────────────────────────────────────────
@@ -246,7 +245,10 @@ def placement_spec_changed(window: MainWindow, bars: int, units: str, radius: fl
 
 
 def _refit(window: MainWindow) -> None:
+    from avialsync.ui.prop_click_modes import refresh_undo_actions
+
     generation.refit(window)
+    refresh_undo_actions(window)
 
 
 def go_to_frame(window: MainWindow) -> None:

@@ -520,25 +520,34 @@ class Tracking3DCanvas(QWidget):
         )
 
     def _drawn_positions(self) -> np.ndarray:
-        """Frame the pose when present, otherwise frame standalone props and wheels."""
+        """Frame tracked pose points together with visible physical props and wheels."""
+        parts: list[np.ndarray] = []
         tracked = self._positions[self._valid]
+        if len(tracked):
+            parts.append(tracked.reshape(-1, 3))
         if self._custom_points:
             custom = np.asarray([xyz for _, xyz in self._custom_points], dtype=np.float64)
-            tracked = np.vstack((tracked.reshape(-1, 3), custom))
-        if len(tracked):
-            return tracked
-        geometry = [
-            position
-            for _label, positions, _closed in self._visible_props()
-            for position in positions
-            if position is not None
-        ]
+            if len(custom):
+                parts.append(custom.reshape(-1, 3))
+        for step in self._visible_props():
+            positions = step[1]
+            for position in positions:
+                if position is not None:
+                    arr = np.asarray(position, dtype=np.float64).reshape(-1, 3)
+                    finite = arr[np.all(np.isfinite(arr), axis=1)]
+                    if len(finite):
+                        parts.append(finite)
         for pts_3d, _solid in self._visible_physical_form():
-            arr = np.asarray(pts_3d, dtype=np.float64)
-            if len(arr) and np.all(np.isfinite(arr)):
-                geometry.append(arr)
-        geometry.extend(ends.reshape(-1, 3) for ends, _preview, _diameter in self._visible_wheels())
-        return np.vstack(geometry) if geometry else tracked
+            arr = np.asarray(pts_3d, dtype=np.float64).reshape(-1, 3)
+            finite = arr[np.all(np.isfinite(arr), axis=1)]
+            if len(finite):
+                parts.append(finite)
+        for ends, _preview, _diameter in self._visible_wheels():
+            arr = np.asarray(ends, dtype=np.float64).reshape(-1, 3)
+            finite = arr[np.all(np.isfinite(arr), axis=1)]
+            if len(finite):
+                parts.append(finite)
+        return np.vstack(parts) if parts else np.empty((0, 3), dtype=np.float64)
 
     @property
     def point_names(self) -> tuple[str, ...]:
@@ -1030,9 +1039,11 @@ class Tracking3DCanvas(QWidget):
         )
         labels = LabelLayout(painter, QRectF(4, 4, width - 8, height - 8), corners, backing=backing)
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        for label, positions, closed in visible_props:
-            surface_face = not label and closed and len(positions) == 4
-            mesh_line = surface_face or not label or len(positions) > 8
+        for step in visible_props:
+            label, positions, closed = step[0], step[1], step[2]
+            is_solid = bool(step[3]) if len(step) > 3 else bool(getattr(step, "is_solid", True))
+            surface_face = is_solid and not label and closed and len(positions) == 4
+            mesh_line = surface_face or not label or len(positions) > 8 or not is_solid
             screen: list[QPointF | None] = []
             for position in positions:
                 if position is None:
@@ -1047,12 +1058,15 @@ class Tracking3DCanvas(QWidget):
                 painter.setBrush(fill)
                 painter.drawPolygon(QPolygonF([point for point in screen if point is not None]))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(mesh_color if mesh_line else color, 1 if mesh_line else 2))
+            pen = QPen(mesh_color if mesh_line else color, 1 if mesh_line else 2)
+            if not is_solid:
+                pen.setStyle(Qt.PenStyle.DashLine)
+            painter.setPen(pen)
             half = 2 if len(screen) >= 2 and not closed else 4
             for index, point in enumerate(screen):
                 if point is None:
                     continue
-                if not mesh_line:
+                if not mesh_line and is_solid:
                     painter.drawRect(
                         QRect(round(point.x()) - half, round(point.y()) - half, half * 2, half * 2)
                     )

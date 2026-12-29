@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from avialsync.core.arena_props import ArenaProp
 from avialsync.core.physical_props import (
     BallProp,
     BeltProp,
@@ -37,6 +38,7 @@ from avialsync.core.prop_file import prop_kind
 from avialsync.ui.about import docs_url
 from avialsync.ui.action_button import ActionButton
 from avialsync.ui.arena_prop_controls import ArenaPropControls
+from avialsync.ui.ball_placement_controls import BallPlacementControls
 from avialsync.ui.belt_placement_controls import BeltPlacementControls
 from avialsync.ui.empty_note import WRAP_WIDTH_PX, EmptyNote
 from avialsync.ui.i18n import tr
@@ -165,6 +167,7 @@ class PropsPanel(QWidget):
         self._can_undo_click = False
         self._saving_available = False
         self._draft_new_record = False
+        self._arena_anchors_ready = False
         self.setAccessibleName(tr("Physical props inspector"))
         root_layout = QVBoxLayout(self)
         self.kind = QComboBox(self)
@@ -696,6 +699,8 @@ class PropsPanel(QWidget):
         form.addRow(tr("Radius"), self.ball_radius)
         form.addRow(tr("Units"), self.ball_units)
         layout.addLayout(form)
+        self.ball_placement = BallPlacementControls(self.ball_editor)
+        layout.addWidget(self.ball_placement)
         self.ball_motion_status = QLabel(
             tr("Orientation is unknown until surface landmarks or orientation evidence are bound."),
             self.ball_editor,
@@ -1150,11 +1155,13 @@ class PropsPanel(QWidget):
     def _refresh_empty_note(self) -> None:
         """Say what fills the page while it is empty; wheels have their own page."""
         kind = str(self.kind.currentData() or "ladder")
-        self.empty_note.setText(
-            tr("Enter a name and geometry, then choose Save.")
-            if kind in ("belt", "ball", "arena")
-            else tr("Name a ladder and choose Add ladder, then click its steps.")
-        )
+        if kind == "arena":
+            msg = tr("Name the arena, click anchors in the camera view(s), then Place.")
+        elif kind in ("belt", "ball"):
+            msg = tr("Enter a name and geometry, then choose Save.")
+        else:
+            msg = tr("Name a ladder and choose Add ladder, then click its steps.")
+        self.empty_note.setText(msg)
         self.empty_note.setVisible(kind != "wheel" and not any(True for _ in self._store))
 
     def _kind_changed(self) -> None:
@@ -1371,6 +1378,11 @@ class PropsPanel(QWidget):
         self._can_undo_click = bool(can_undo_click)
         self._update_step_enablement()
 
+    def set_arena_anchors_ready(self, ready: bool) -> None:
+        """Enable top Save for an unplaced Arena only once >= 2 anchors are clicked."""
+        self._arena_anchors_ready = bool(ready)
+        self._update_record_availability()
+
     def set_saving_available(self, available: bool) -> None:
         """Offer explicit saving only after a recording folder is available."""
         self._saving_available = available
@@ -1378,7 +1390,7 @@ class PropsPanel(QWidget):
 
     def _update_record_availability(self) -> None:
         kind = str(self.kind.currentData() or "ladder")
-        selected = self._store.get(self.current_prop())
+        selected = None if self._draft_new_record else self._store.get(self.current_prop())
         exists = selected is not None and prop_kind(selected) == kind
         self.rename_prop_button.setEnabled(exists)
         self.rename_prop_button.setToolTip(
@@ -1386,13 +1398,40 @@ class PropsPanel(QWidget):
             if exists
             else tr("Select a saved prop first.")
         )
-        self.new_prop_button.setEnabled(self.ladders.count() > 0 and not self._draft_new_record)
+        can_new = (
+            self.create_button.isEnabled()
+            if kind == "wheel"
+            else (self.ladders.count() > 0 and not self._draft_new_record)
+        )
+        self.new_prop_button.setEnabled(can_new)
+        self.new_prop_button.setToolTip(
+            self.new_prop_button.accessibleDescription()
+            if can_new
+            else tr("Already configuring a new prop.")
+            if self._draft_new_record
+            else tr("No saved props yet; enter details below to add the first one.")
+        )
+        if kind == "arena":
+            placed_arena = isinstance(selected, ArenaProp) and bool(
+                selected.clicks or selected.points_3d
+            )
+            can_save = self._saving_available and (placed_arena or self._arena_anchors_ready)
+            save_reason = (
+                tr("Open a camera video or 3D tracking recording before saving a prop.")
+                if not self._saving_available
+                else tr("Click arena anchors in the camera view(s) before saving.")
+            )
+        else:
+            can_save = self._saving_available and (exists or kind in ("belt", "ball"))
+            save_reason = (
+                tr("Open a camera video or 3D tracking recording before saving a prop.")
+                if not self._saving_available
+                else tr("Select a saved prop first.")
+            )
         self.records.set_available(
-            can_save=self._saving_available and (exists or kind in ("belt", "ball", "arena")),
+            can_save=can_save,
             can_remove=exists,
-            save_reason=tr("Open a camera video or 3D tracking recording before saving a prop.")
-            if not self._saving_available
-            else tr("Select a saved prop first."),
+            save_reason=save_reason,
         )
 
     def set_pattern_draft(self, pending: tuple[LadderPoint, ...], *, blocked: bool = False) -> None:
@@ -1480,6 +1519,19 @@ class PropsPanel(QWidget):
             ),
             (self.arena_editor.place_button, self._drafting, no_clicks),
             (self.arena_editor.cancel_button, self._busy, tr("Nothing is being clicked.")),
+            (
+                self.ball_placement.previous_point,
+                self._drafting and self._can_previous,
+                tr("Already on the first ball point.") if self._drafting else no_clicks,
+            ),
+            (self.ball_placement.next_point, self._drafting, no_clicks),
+            (
+                self.ball_placement.undo_click,
+                self._drafting and self._can_undo_click,
+                tr("No clicks to undo yet.") if self._drafting else no_clicks,
+            ),
+            (self.ball_placement.place, self._drafting, no_clicks),
+            (self.ball_placement.cancel, self._busy, tr("Nothing is being clicked.")),
         )
         for button, ready, reason in offers:
             button.setEnabled(ready)

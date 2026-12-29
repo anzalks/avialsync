@@ -22,7 +22,7 @@ from avialsync.core.analyzer_api import (
 )
 from avialsync.core.calibration import Calibration
 from avialsync.core.commands import SetPhysicalPropCommand, SetWheelCommand
-from avialsync.core.physical_props import BallProp, BeltProp, UnitQuaternion
+from avialsync.core.physical_props import BallBinding, BallProp, BeltProp, UnitQuaternion
 from avialsync.core.timeline import TimeMap
 from avialsync.core.triggers import TriggerKind, extract_pulses
 from avialsync.core.wheel import EncoderBinding, Wheel
@@ -34,6 +34,13 @@ from avialsync.ui.controllers import import_controller, rig_paths, wheel_display
 from avialsync.ui.i18n import tr
 from avialsync.ui.job_manager import on_ui_thread
 from avialsync.ui.menus.view import rebuild_overlays_menu
+from avialsync.ui.optical_prop_staging import (
+    ball_quaternion_columns,
+    cleanup_all_staged_optical_csvs,
+    discard_staged_optical_csv,
+    publish_accepted_optical_csv,
+    updated_belt_for_proposal,
+)
 from avialsync.ui.overlay_registry import register_plugin_layers
 
 if TYPE_CHECKING:
@@ -286,6 +293,7 @@ class AnalyzerHost:
             return
         times = df[time_col].to_numpy().astype(np.float64)
         trains = []
+        train_cfg: list[dict[str, Any]] = []
         for col, kind_name in trigger_channels.items():
             if col not in df.columns:
                 continue
@@ -296,8 +304,23 @@ class AnalyzerHost:
             train = extract_pulses([(times, vals)], source_id=f"{csv_path}:{col}", kind=kind)
             if train.count > 0:
                 trains.append(train)
+                train_cfg.append(
+                    {
+                        "id": col,
+                        "column": col,
+                        "kind": kind.value,
+                        "mode": "level",
+                        "threshold": 0.5,
+                    }
+                )
         if trains:
-            self.window._trigger_trains[str(csv_path)] = trains
+            key = str(csv_path)
+            self.window._trigger_trains[key] = trains
+            self.window._trigger_configs[key] = {
+                "time_column": time_col,
+                "time_unit": "s",
+                "trains": train_cfg,
+            }
             self.window._refresh_action_availability()
 
     def review_prop_proposals(
@@ -306,7 +329,25 @@ class AnalyzerHost:
         """Show a non-modal Rule 8 review window for proposed prop motion evidence."""
         if self.proposal_dialog is not None:
             self.proposal_dialog.close()
-        dlg = PropProposalReviewDialog(proposals, self.apply_prop_proposals, self.window)
+        queued = tuple(proposals)
+        applied_paths: set[Path] = set()
+
+        def _on_accept(chosen: tuple[PropMotionProposal, ...]) -> None:
+            for item in chosen:
+                if item.derived_csv_path is not None:
+                    applied_paths.add(Path(item.derived_csv_path).resolve())
+            self.apply_prop_proposals(chosen)
+
+        def _cleanup_unaccepted() -> None:
+            for item in queued:
+                if (
+                    item.derived_csv_path is not None
+                    and Path(item.derived_csv_path).resolve() not in applied_paths
+                ):
+                    discard_staged_optical_csv(item.derived_csv_path)
+
+        dlg = PropProposalReviewDialog(queued, _on_accept, self.window)
+        dlg.finished.connect(lambda _code: _cleanup_unaccepted())
         self.proposal_dialog = dlg
         dlg.show()
         dlg.raise_()
@@ -319,38 +360,52 @@ class AnalyzerHost:
 
     def _apply_one_proposal(self, proposal: PropMotionProposal) -> None:
         prop = self.window.props_app.store.get(proposal.prop_name)
-        if proposal.derived_csv_path is not None and Path(proposal.derived_csv_path).is_file():
+        published_csv = publish_accepted_optical_csv(proposal.derived_csv_path)
+        resolved_proposal = (
+            dataclasses.replace(proposal, derived_csv_path=published_csv)
+            if published_csv != proposal.derived_csv_path
+            else proposal
+        )
+        if published_csv is not None and published_csv.is_file():
             import_controller.start_data_import(
                 self.window,
-                Path(proposal.derived_csv_path),
+                published_csv,
                 pre_config={"auto_resolved": True},
             )
         if isinstance(prop, Wheel):
-            self._apply_wheel_proposal(prop, proposal)
-        elif isinstance(prop, BeltProp) and proposal.belt_visual_frames:
-            frames = tuple(proposal.belt_visual_frames)
-            ref_f = frames[0].frame
-            after_belt = dataclasses.replace(
-                prop,
-                binding=None,
-                visual_reference_frame=ref_f,
-                visual_frames=frames,
-                context=prop_context.with_reference_frame(self.window, prop, ref_f),
-            )
-            self.window.document.execute(
-                SetPhysicalPropCommand(prop.name, prop, after_belt, tr("Apply optical belt track")),
-                self.window._mutations,
-            )
+            self._apply_wheel_proposal(prop, resolved_proposal)
+        elif isinstance(prop, BeltProp):
+            self._apply_belt_proposal(prop, resolved_proposal)
         elif isinstance(prop, BallProp):
-            self._apply_ball_proposal(prop, proposal)
+            self._apply_ball_proposal(prop, resolved_proposal)
+
+    def _apply_belt_proposal(self, prop: BeltProp, proposal: PropMotionProposal) -> None:
+        frames = tuple(proposal.belt_visual_frames)
+        csv_sid = str(proposal.derived_csv_path) if proposal.derived_csv_path else ""
+        if not frames and not csv_sid:
+            return
+        ref_f = int(frames[0].frame) if frames else 0
+        ctx = prop_context.with_reference_frame(self.window, prop, ref_f)
+        after_belt = updated_belt_for_proposal(prop, frames, csv_sid, ctx)
+        self.window.document.execute(
+            SetPhysicalPropCommand(prop.name, prop, after_belt, tr("Apply optical belt track")),
+            self.window._mutations,
+        )
 
     def _apply_wheel_proposal(self, wheel: Wheel, proposal: PropMotionProposal) -> None:
         csv_sid = str(proposal.derived_csv_path) if proposal.derived_csv_path else ""
-        base_binding = wheel.binding or EncoderBinding(
-            source_id=csv_sid or "optical_wheel",
-            channel="turn_deg",
-            reference_angle=0.0,
-        )
+        if csv_sid:
+            base_binding = EncoderBinding(
+                source_id=csv_sid,
+                channel="turn_deg",
+                reference_angle=0.0,
+            )
+        else:
+            base_binding = wheel.binding or EncoderBinding(
+                source_id="optical_wheel",
+                channel="turn_deg",
+                reference_angle=0.0,
+            )
         obs_by_frame = {o.evidence_index: o for o in base_binding.rotation_observations}
         for obs in proposal.wheel_observations:
             obs_by_frame[obs.evidence_index] = obs
@@ -384,12 +439,11 @@ class AnalyzerHost:
                 visual_frames=frames,
             )
         elif proposal.derived_csv_path is not None:
-            from avialsync.core.physical_props import BallBinding
-
+            csv_path = Path(proposal.derived_csv_path)
             marks = ball.surface_marks or ((1.0, 0.0, 0.0),)
             binding = BallBinding(
-                str(proposal.derived_csv_path),
-                ("quat_w", "quat_x", "quat_y", "quat_z"),
+                str(csv_path),
+                ball_quaternion_columns(csv_path),
                 0,
                 UnitQuaternion.identity(),
             )
@@ -415,4 +469,5 @@ class AnalyzerHost:
         if self.proposal_dialog is not None:
             self.proposal_dialog.close()
             self.proposal_dialog = None
+        cleanup_all_staged_optical_csvs()
         self.window.video_grid.refresh_point_edits()

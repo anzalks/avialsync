@@ -16,6 +16,9 @@ from avialsync.core.optical_prop_kinematics import (
     OpticalWheelResult,
 )
 from avialsync.core.pose import split_channel
+from avialsync.core.rois import rasterize_roi
+from avialsync.core.timeline import TimeMap
+from avialsync.core.video_timing import frame_index_at
 from avialsync.core.visual_operant_detectors import OperantDetectionResult
 from avialsync.engine.optical_prop_worker import (
     OperantDetectionTask,
@@ -26,10 +29,18 @@ from avialsync.engine.optical_prop_worker import (
     OpticalWheelTask,
     PropInteractionTask,
 )
-from avialsync.ui import ethogram_bar
+from avialsync.ui import ethogram_bar, prop_context, roi_calibration_helpers
 from avialsync.ui.annotations import Marker
+from avialsync.ui.controllers import rig_paths
 from avialsync.ui.i18n import tr
 from avialsync.ui.mutation_target import marker_record
+from avialsync.ui.optical_prop_staging import (
+    articulated_templates_for,
+    operant_background_mask,
+    read_edited_2d_pose,
+    read_edited_3d_pose,
+    stage_optical_csv,
+)
 
 if TYPE_CHECKING:
     from avialsync.ui.main_window import MainWindow
@@ -37,7 +48,10 @@ if TYPE_CHECKING:
 __all__ = [
     "apply_proposed_markers_batch",
     "bound_task_to_preview_window",
+    "build_interaction_task",
+    "build_operant_task",
     "build_optical_prop_task",
+    "candidate_operant_rois",
     "collect_pose_trajectories",
     "format_preview_outcome",
     "optical_proposal_for",
@@ -59,9 +73,12 @@ def video_shape_hw(window: MainWindow, camera_path: str) -> tuple[int, int]:
 
 def collect_pose_trajectories(
     window: MainWindow,
+    source_id: str = "",
 ) -> tuple[np.ndarray, dict[str, np.ndarray], str, tuple[Path, ...]] | None:
-    """Snapshot 3D or 2D pose trajectories in master seconds."""
+    """Snapshot 3D or 2D pose trajectories in master seconds with active edits applied."""
     for src_id, readers in window._pose_3d_sources.items():
+        if source_id and src_id != source_id:
+            continue
         by_part: dict[str, dict[str, Any]] = {}
         for r in readers:
             sp = split_channel(r.channel_id)
@@ -70,35 +87,20 @@ def collect_pose_trajectories(
         complete = {p: ax for p, ax in by_part.items() if set(ax) == {"x", "y", "z"}}
         if not complete:
             continue
-        first_r = next(iter(complete.values()))["x"]
-        raw_t = np.asarray(first_r.mapped_columns()[0], dtype=np.float64)
-        times_s = np.asarray([first_r.time_map.to_master(float(t)) for t in raw_t])
-        parts = {
-            p: np.column_stack(
-                [np.asarray(ax[a].mapped_columns()[1], dtype=np.float64) for a in ("x", "y", "z")]
-            )
-            for p, ax in complete.items()
-        }
+        times_s, parts = read_edited_3d_pose(window, src_id, complete)
         return times_s, parts, "", (Path(src_id),)
 
     for cam_path, sources in window._overlay_sources.items():
         for src_id, entry in sources.items():
+            if source_id and src_id != source_id:
+                continue
             pts_map = entry.get("points") or {}
             if not pts_map:
                 continue
-            rx0, _ry0 = next(iter(pts_map.values()))
-            raw_t2 = np.asarray(rx0.mapped_columns()[0], dtype=np.float64)
-            times_2d = np.asarray([rx0.time_map.to_master(float(t)) for t in raw_t2])
-            parts_2d = {
-                name: np.column_stack(
-                    [
-                        np.asarray(rx.mapped_columns()[1], dtype=np.float64),
-                        np.asarray(ry.mapped_columns()[1], dtype=np.float64),
-                    ]
-                )
-                for name, (rx, ry) in pts_map.items()
-            }
+            times_2d, parts_2d = read_edited_2d_pose(window, src_id, pts_map)
             return times_2d, parts_2d, cam_path, (Path(src_id),)
+    if source_id:
+        return collect_pose_trajectories(window, "")
     return None
 
 
@@ -191,11 +193,17 @@ def bound_task_to_preview_window(
             sub_parts = {k: v[mask] for k, v in task.bodyparts.items()}
         return dataclasses.replace(task, times_s=sub_t, bodyparts=sub_parts, output_csv=None)
 
-    fps = float(window._video_fps.get(camera_path, 30.0) or 30.0)
     tmap = window.video_grid.time_map_for(camera_path)
-    src_t = float(tmap.to_source(now)) if tmap is not None else now
-    f0 = max(0, int(round(max(0.0, src_t) * fps)))
-    f1 = f0 + max(15, int(round(duration_s * fps)))
+    src_t = max(0.0, float(tmap.to_source(now)) if tmap is not None else now)
+    raw_ft = window._video_frame_times.get(camera_path)
+    if raw_ft is not None and len(raw_ft) > 0:
+        ft = np.asarray(raw_ft, dtype=np.float64)
+        f0 = max(0, int(frame_index_at(ft, src_t)))
+        f1 = max(f0 + 15, int(frame_index_at(ft, src_t + duration_s)) + 1)
+    else:
+        fps = float(window._video_fps.get(camera_path, 30.0) or 30.0)
+        f0 = max(0, int(round(src_t * fps)))
+        f1 = f0 + max(15, int(round(duration_s * fps)))
     if isinstance(task, (OpticalWheelTask, OpticalBeltTask, OpticalBallTask, OperantDetectionTask)):
         return dataclasses.replace(task, start_frame=f0, stop_frame=f1, output_csv=None)
     return task
@@ -217,17 +225,11 @@ def format_preview_outcome(outcome: OpticalPropJobResult) -> str:
 
 
 def build_optical_prop_task(
-    window: MainWindow,
-    prop: Any,
-    camera_path: str,
-    stride: int,
+    window: MainWindow, prop: Any, camera_path: str, stride: int
 ) -> tuple[OpticalPropTask | None, str]:
     """Construct an :class:`OpticalPropTask` or return ``(None, error_message)``."""
     from avialsync.core.physical_props import BallProp, BeltProp
-    from avialsync.core.timeline import TimeMap
     from avialsync.core.wheel import Wheel
-    from avialsync.ui import prop_context
-    from avialsync.ui.controllers import rig_paths
 
     media = Path(window.video_grid.media_path_for(camera_path))
     cam_name = rig_paths.camera_name(camera_path)
@@ -237,34 +239,23 @@ def build_optical_prop_task(
     if isinstance(prop, Wheel):
         if model is None:
             return None, tr("Optical wheel tracking needs a calibrated camera.")
+        csv_p = stage_optical_csv(out_dir / f"{prop.name}_optical_wheel.csv", sources=(media,))
         return (
             OpticalWheelTask(
-                prop,
-                cam_name,
-                model,
-                media,
-                time_map=tmap,
-                step=stride,
-                output_csv=out_dir / f"{prop.name}_optical_wheel.csv",
+                prop, cam_name, model, media, time_map=tmap, step=stride, output_csv=csv_p
             ),
             "",
         )
     if isinstance(prop, BeltProp):
+        csv_p = stage_optical_csv(out_dir / f"{prop.name}_optical_belt.csv", sources=(media,))
         return (
             OpticalBeltTask(
-                prop,
-                cam_name,
-                model,
-                media,
-                time_map=tmap,
-                step=stride,
-                output_csv=out_dir / f"{prop.name}_optical_belt.csv",
+                prop, cam_name, model, media, time_map=tmap, step=stride, output_csv=csv_p
             ),
             "",
         )
     if isinstance(prop, BallProp):
-        if model is None:
-            return None, tr("Optical ball tracking needs a calibrated camera.")
+        csv_p = stage_optical_csv(out_dir / f"{prop.name}_optical_ball.csv", sources=(media,))
         return (
             OpticalBallTask(
                 prop,
@@ -273,8 +264,110 @@ def build_optical_prop_task(
                 media,
                 time_map=tmap,
                 step=stride,
-                output_csv=out_dir / f"{prop.name}_optical_ball.csv",
+                output_csv=csv_p,
             ),
             "",
         )
     return None, tr("Optical kinematics apply to wheel, belt, or ball props.")
+
+
+def candidate_operant_rois(window: Any, camera_path: str) -> list[Any]:
+    """Return Operant ROIs first, followed by non-exclusion Arena/Zone ROIs."""
+    rois = list(window.roi_store.for_camera(camera_path))
+    operant = [r for r in rois if getattr(r, "role", "") == "operant"]
+    others = [r for r in rois if getattr(r, "role", "") not in ("operant", "exclusion")]
+    return operant + others
+
+
+def build_operant_task(
+    window: MainWindow,
+    camera_path: str,
+    detector: str,
+    mode: str,
+    controls: Any,
+    *,
+    roi_id: str = "",
+) -> tuple[OperantDetectionTask | None, str]:
+    """Build an :class:`OperantDetectionTask` for the selected ROI and detector mode."""
+    if not camera_path:
+        return None, tr("Open a camera video first.")
+    operant_rois = candidate_operant_rois(window, camera_path)
+    if not operant_rois:
+        return None, tr("Add an Operant or Arena ROI on this camera in Edit → Arena ROIs & Masks…")
+    chosen_id = roi_id or (str(controls.roi_combo.currentData() or "") if controls else "")
+    roi_obj = next((r for r in operant_rois if r.roi_id == chosen_id), operant_rois[0])
+    shape_hw = video_shape_hw(window, camera_path)
+    mask = rasterize_roi(roi_obj, shape_hw)
+    bg_mask = operant_background_mask(window, camera_path, roi_obj, shape_hw, mask)
+    c_tmpl, o_tmpl = (None, None)
+    if detector == "articulated":
+        c_tmpl, o_tmpl = articulated_templates_for(
+            window,
+            camera_path,
+            mask,
+            controls.closed_template if controls is not None else None,
+            controls.open_template if controls is not None else None,
+        )
+    media = Path(window.video_grid.media_path_for(camera_path))
+    tmap = window.video_grid.time_map_for(camera_path) or TimeMap()
+    slug = (
+        "".join(ch if ch.isalnum() else "_" for ch in roi_obj.label.lower()).strip("_") or "operant"
+    )
+    debounce = int(controls.min_pulse_spin.value()) if controls is not None else 2
+    stride = int(controls.frame_step_spin.value()) if controls is not None else 1
+    return (
+        OperantDetectionTask(
+            roi_mask=mask,
+            detector=detector,
+            mode=mode,
+            bg_mask=bg_mask,
+            min_pulse_frames=debounce,
+            closed_template=c_tmpl,
+            open_template=o_tmpl,
+            channel_prefix=slug,
+            camera_id=camera_path,
+            video_path=media,
+            time_map=tmap,
+            step=stride,
+            output_csv=media.parent / f"{media.stem}_{slug}_operant_ttl.csv",
+        ),
+        "",
+    )
+
+
+def build_interaction_task(
+    window: MainWindow, prop_name: str, controls: Any, *, pose_source_id: str = ""
+) -> tuple[PropInteractionTask | None, str]:
+    """Build a :class:`PropInteractionTask` using the chosen pose source and active edits."""
+    prop = window.props_app.store.get(prop_name)
+    if prop is None:
+        return None, tr("Select a saved physical prop first.")
+    chosen_pose = pose_source_id or (
+        str(controls.pose_combo.currentData() or "") if controls is not None else ""
+    )
+    sampled = collect_pose_trajectories(window, source_id=chosen_pose)
+    if sampled is None:
+        return None, tr("Import a 3D or 2D pose tracking source first.")
+    times_s, bodyparts, cam_path, src_paths = sampled
+    cam_model = (
+        roi_calibration_helpers.camera_model_for(window, cam_path)
+        or prop_context.camera_for(prop, cam_path, window)
+        if cam_path
+        else None
+    )
+    out_dir = rig_paths.pose3d_dir(window.rig_paths) or (
+        src_paths[0].parent if src_paths else Path.cwd()
+    )
+    thresh = float(controls.slip_threshold_spin.value()) if controls is not None else 5.0
+    return (
+        PropInteractionTask(
+            prop=prop,
+            times_s=times_s,
+            bodyparts=bodyparts,
+            camera_model=cam_model,
+            slip_drop_threshold=thresh,
+            output_csv=out_dir / f"{prop.name}_interactions.csv",
+            provenance_sources=src_paths,
+        ),
+        "",
+    )

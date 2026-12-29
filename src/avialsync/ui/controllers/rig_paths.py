@@ -40,6 +40,13 @@ def open_videos(context: RigPathsContext) -> list[str]:
     return context.video_paths()
 
 
+def _has_existing_prop_or_calib(folder: Path) -> bool:
+    """Whether *folder* already holds a calibration or saved physical-prop sidecar."""
+    if not folder.is_dir():
+        return False
+    return (folder / "calibration.toml").is_file() or any(folder.glob("*_prop.toml"))
+
+
 def pose3d_dir(context: RigPathsContext) -> Path | None:
     """The recording's pose folder, shared by video-only and tracked imports."""
     videos = open_videos(context)
@@ -52,7 +59,15 @@ def pose3d_dir(context: RigPathsContext) -> Path | None:
         if video_root is None or source == video_root or video_root in source.parents:
             return (video_root or owned) / calibration_ref.POSE_3D_DIR
         return owned
-    return video_root / calibration_ref.POSE_3D_DIR if video_root is not None else None
+    if video_root is None:
+        return None
+    shared_pose3d = video_root / calibration_ref.POSE_3D_DIR
+    if len({Path(v).parent for v in videos}) > 1 and not _has_existing_prop_or_calib(shared_pose3d):
+        for video in videos:
+            candidate = Path(video).parent / calibration_ref.POSE_3D_DIR
+            if _has_existing_prop_or_calib(candidate):
+                return candidate
+    return shared_pose3d
 
 
 def _video_root(videos: list[str]) -> Path | None:

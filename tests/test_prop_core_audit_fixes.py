@@ -616,12 +616,17 @@ def test_sparse_visual_keyframes_vfr_lagrange_atan2_and_hemisphere_across_nan() 
         ev_belt.derived["sparsebelt_travel"], [0.0, 5.0, 10.0, 15.0, 20.0], atol=1e-2
     )
     np.testing.assert_allclose(ev_belt.derived["sparsebelt_speed"], 50.0, atol=5e-2)
-    assert np.all(np.isnan(ev_belt.features_xyz["surface_mark"][1:4]))
+    np.testing.assert_allclose(
+        ev_belt.features_xyz["surface_mark"][1:4],
+        [[10.0, 0.0, 50.0], [15.0, 0.0, 50.0], [20.0, 0.0, 50.0]],
+        atol=5e-2,
+    )
 
     # Inter-trial timestamp gap between frames 0 and 4 blocks interpolation across the gap
     gapped_times = np.array([0.0, 0.1, 120.0, 120.1, 120.2], dtype=np.float64)
     ev_gapped = evaluate_prop_3d(vis_belt, frames, gapped_times, cameras=CAMERAS)
     assert np.all(np.isnan(ev_gapped.derived["sparsebelt_travel"][1:4]))
+    assert np.all(np.isnan(ev_gapped.features_xyz["surface_mark"][1:4]))
 
     # Sparse visual Ball keyframes at frames 0 and 4 produce finite SLERP angular speed
     surf = BallSurface((0.0, 0.0, 50.0), 30.0)
@@ -641,7 +646,11 @@ def test_sparse_visual_keyframes_vfr_lagrange_atan2_and_hemisphere_across_nan() 
     )
     ev_vball = evaluate_prop_3d(vis_ball, frames, times, cameras=CAMERAS)
     np.testing.assert_allclose(ev_vball.derived["sparseball_angular_speed_deg_s"], 100.0, atol=0.5)
-    assert np.all(np.isnan(ev_vball.features_xyz["landmark_0"][1:4]))
+    for mid_i, deg_i in ((1, 10.0), (2, 20.0), (3, 30.0)):
+        exp_pt = surf.material_point(
+            dirs[0], UnitQuaternion.about_axis((0.0, 0.0, 1.0), math.radians(deg_i))
+        )
+        np.testing.assert_allclose(ev_vball.features_xyz["landmark_0"][mid_i], exp_pt, atol=0.15)
 
     # VFR 2nd-order Lagrange finite-difference exactness on quadratic v(t) = 3*t^2 + 2*t + 1
     vfr_t = np.array([0.0, 0.02, 0.09, 0.11, 0.20], dtype=np.float64)

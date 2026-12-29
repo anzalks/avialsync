@@ -22,35 +22,24 @@ from avialsync.core.physical_props import (
 from avialsync.core.wheel import Wheel
 
 __all__ = [
-    "DERIVED_CHANNEL_UNITS",
-    "PropFeatureSpec",
-    "derived_specs_for_prop",
-    "disambiguated_derived_prefix",
-    "generated_ladder_rungs",
-    "is_derived_prop_channel",
-    "ladder_2d_feature_pixels",
-    "ladder_feature_points",
-    "prop_features_for",
-    "prop_has_3d_geometry",
-    "sanitize_feature_token",
+    "DERIVED_CHANNEL_UNITS", "PropFeatureSpec", "derived_specs_for_prop",
+    "disambiguated_derived_prefix", "generated_ladder_rungs", "is_derived_prop_channel",
+    "ladder_2d_feature_pixels", "ladder_feature_points", "prop_features_for",
+    "prop_has_3d_geometry", "resolve_derived_channel_unit", "sanitize_feature_token",
     "unique_feature_id",
-]
+]  # fmt: skip
 
 #: Known derived kinematic channel suffixes and their default units when imported via AOLEksLoader.
 DERIVED_CHANNEL_UNITS: dict[str, str] = {
-    "turn_deg": "deg",
-    "angular_velocity_deg_s": "deg/s",
-    "rim_speed": "",
-    "travel": "",
-    "speed": "",
-    "quat_w": "",
-    "quat_qx": "",
-    "quat_qy": "",
-    "quat_qz": "",
-    "angular_speed_deg_s": "deg/s",
-    "rpm": "rpm",
-    "surface_speed": "",
-}
+    "turn_deg": "deg", "angular_velocity_deg_s": "deg/s", "rim_speed": "", "travel": "",
+    "speed": "", "quat_w": "", "quat_qx": "", "quat_qy": "", "quat_qz": "",
+    "angular_speed_deg_s": "deg/s", "omega_deg_s": "deg/s", "rpm": "rpm", "surface_speed": "",
+    "angle_deg": "deg", "bob_speed": "", "quality": "", "snr": "", "lap": "",
+    "body_length": "", "body_width": "", "body_area": "", "body_form_area": "",
+    "spine_length": "", "nose_to_tail_distance": "", "elongation_ratio": "",
+    "spine_bend_deg": "deg", "heading_arena_deg": "deg", "cumulative_distance": "",
+    "animal_speed": "", "animal_accel": "", "active_zone_id": "",
+}  # fmt: skip
 
 
 def is_derived_prop_channel(
@@ -65,7 +54,27 @@ def is_derived_prop_channel(
     for suffix, unit in DERIVED_CHANNEL_UNITS.items():
         if lowered == suffix or lowered.endswith(f"_{suffix}"):
             return unit
+    if lowered.startswith(("in_zone_", "entries_zone_", "attending_")) or lowered.endswith("_slip"):
+        return ""
+    if lowered.startswith("dwell_zone_") and lowered.endswith("_s"):
+        return "s"
+    if lowered.endswith(("_bearing_deg", "_gaze_angle_deg")):
+        return "deg"
+    if (
+        lowered.startswith(("dist_to_", "stance_width_", "com_", "vel_", "speed"))
+        or "_dist_to_" in lowered
+    ):
+        return ""
     return None
+
+
+def resolve_derived_channel_unit(
+    col: str, declared: str, xyz_unit: str, overrides: Mapping[str, str]
+) -> str:
+    """Resolve physical unit string for a derived kinematic or morphometry column."""
+    from avialsync.core.prop_optical_helpers import resolve_derived_channel_unit as _res
+
+    return _res(col, declared, xyz_unit, overrides)
 
 
 def sanitize_feature_token(
@@ -195,6 +204,14 @@ def derived_specs_for_prop(
         return (
             (f"{resolved}_rpm", "Rotarod speed (rpm)", "rpm"),
             (f"{resolved}_surface_speed", f"Rotarod surface speed ({speed_unit})", speed_unit),
+        )
+    if isinstance(prop, ArenaProp) and prop.shape == "pendulum":
+        unit = prop.units
+        speed_unit = f"{unit}/s" if unit else "units/s"
+        return (
+            (f"{resolved}_angle_deg", "Pendulum angle (deg)", "deg"),
+            (f"{resolved}_angular_velocity_deg_s", "Pendulum angular velocity (deg/s)", "deg/s"),
+            (f"{resolved}_bob_speed", f"Pendulum bob speed ({speed_unit})", speed_unit),
         )
     return ()
 
@@ -442,7 +459,7 @@ def _ball_features(ball: BallProp) -> tuple[PropFeatureSpec, ...]:
 
 def _arena_features(arena: ArenaProp) -> tuple[PropFeatureSpec, ...]:
     specs: list[PropFeatureSpec] = []
-    anchor_count = len(arena.points_3d) if arena.has_3d() else len(arena.clicks)
+    anchor_count = len(arena.points_3d) if arena.has_3d() else len(arena.grouped_anchor_clicks())
     for idx in range(anchor_count):
         specs.append(
             PropFeatureSpec(

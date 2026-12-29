@@ -10,7 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from PySide6.QtCore import QThread
@@ -23,6 +23,7 @@ from avialsync.core.arena_props import (
 )
 from avialsync.core.calibration import CameraModel
 from avialsync.core.commands import (
+    BatchCommand,
     MoveLadderStepCommand,
     SetLadderLayoutCommand,
     SetLadderStepCommand,
@@ -86,9 +87,19 @@ from avialsync.engine.prop_file_worker import (
 )
 from avialsync.ui import belt_placement, prop_context, prop_motion
 from avialsync.ui.arena_prop_controls import (
+    SceneStep,
     arena_camera_drawings,
     arena_placement_prompt,
     arena_scene_steps,
+    merge_arena_params,
+)
+from avialsync.ui.ball_placement_controls import (
+    ball_mark_visible_2d,
+    ball_placement_prompt,
+    fit_ball_from_draft_points,
+    is_uncalibrated_2d_ball,
+    make_uncalibrated_ball_context,
+    project_lens_point,
 )
 from avialsync.ui.belt_placement_controls import placement_prompt
 from avialsync.ui.controllers import (
@@ -102,6 +113,7 @@ from avialsync.ui.i18n import tr
 from avialsync.ui.job_manager import on_ui_thread
 from avialsync.ui.ladder_pattern_controls import pattern_readiness, seed_steps
 from avialsync.ui.optical_prop_controls import OpticalPropController
+from avialsync.ui.prop_click_modes import refresh_undo_actions
 from avialsync.ui.prop_overlay import UNNAMED, PropDrawing, PropPixel
 from avialsync.ui.prop_rename import rename_saved_prop
 from avialsync.ui.prop_support_drawing import (
@@ -133,8 +145,9 @@ class StepDraft:
     before: LadderStep | None = None
     rung: bool = False
     purpose: str = "step"
-    """``"step"`` for a ladder step; ``"belt_rollers"`` or ``"belt_side"`` for belt placement."""
+    """``"step"``, ``"belt_rollers"``, ``"belt_side"``, ``"arena_*"``, or ``"ball_*"``."""
     history: list[tuple[int, str, StepClick | None]] = field(default_factory=list)
+    reclicking_active: bool = False
 
 
 def _ball_rings(ball: BallProp) -> tuple[tuple[str, tuple[Point3, ...]], ...]:
@@ -250,6 +263,7 @@ class PropsApp:
         self._display_key: tuple[tuple[str, int], ...] | None = None
         self._display_ladders: tuple[Ladder, ...] = ()
         self._pending_placement: belt_placement.Placement | None = None
+        self._pending_ball_camera: str = ""
         self._motion_fitting: set[str] = set()
         self._motion_proposals: dict[
             str, BeltMotionCalibrationProposal | BallMotionCalibrationProposal
@@ -290,12 +304,19 @@ class PropsApp:
     def _show_activity(self) -> None:
         if self.panel is not None:
             draft = self._draft
+            arena_ready = (
+                draft is not None
+                and draft.purpose.startswith("arena_")
+                and sum(1 for pt in draft.points if pt.clicks) >= 2
+            )
+            self.panel.set_arena_anchors_ready(arena_ready)
             self.panel.set_activity(
                 draft is not None,
                 self._checking is not None or self._visual_tracking is not None,
                 can_previous=draft is not None and draft.active > 0,
                 can_undo_click=draft is not None and bool(draft.history),
             )
+        refresh_undo_actions(self.window)
 
     def make_panel(self, wheel_tab: QWidget | None = None) -> PropsTab:
         """Create the one inspector and connect its controls."""
@@ -336,6 +357,12 @@ class PropsApp:
         panel.arena_editor.undo_click_requested.connect(self.undo_draft_click)
         panel.arena_editor.place_requested.connect(self.save_step)
         panel.arena_editor.cancel_requested.connect(self.cancel_step)
+        panel.ball_placement.start_requested.connect(self.start_ball_placement)
+        panel.ball_placement.previous_point_requested.connect(self.previous_point)
+        panel.ball_placement.next_point_requested.connect(self.next_point)
+        panel.ball_placement.undo_click_requested.connect(self.undo_draft_click)
+        panel.ball_placement.place_requested.connect(self.save_step)
+        panel.ball_placement.cancel_requested.connect(self.cancel_step)
         panel.optical_controls.run_requested.connect(
             lambda: self.optical_controller.run_from_controls(
                 panel.optical_controls, panel.current_prop()
@@ -358,6 +385,7 @@ class PropsApp:
 
     def _on_kind_switched(self) -> None:
         """Clear competing drafts/checks and gate visual tracking to its own kind."""
+        self._pending_ball_camera = ""
         if self.draft is not None or self.checking is not None:
             self.draft = None
             self.checking = None
@@ -383,13 +411,46 @@ class PropsApp:
 
     def _after_calibration_acquired(self) -> None:
         self._update_create_availability()
-        self.refresh()
-        wheel_display.refresh(self.window)
+        self.dependencies_changed()
+
+    def _re_resolve_calibrated_props(self) -> None:
+        """Re-triangulate saved 3D props when camera calibration updates."""
+        cameras = wheel_display.camera_models(self.window)
+        if not cameras:
+            return
+        from avialsync.core import prop_file as core_prop_file
+
+        resolver = getattr(core_prop_file, "resolve_with_calibration", None)
+        self._display_key = None
+        for prop in list(self.store):
+            updated: PropRecord | None = None
+            if callable(resolver):
+                candidate = resolver(prop, cameras)
+                if isinstance(candidate, (Ladder, BeltProp, BallProp, Wheel, ArenaProp)):
+                    updated = candidate
+            elif isinstance(prop, Ladder):
+                updated = dataclasses.replace(
+                    prop, steps=tuple(s.resolved(cameras) for s in prop.steps)
+                )
+            if updated is not None and updated != prop:
+                self.store.set(prop.name, updated)
 
     def dependencies_changed(self) -> None:
-        """Refresh cached wheel motion when imported channel readers become available."""
+        """Refresh wheel, belt, and ball motion/overlays and re-resolve calibrated props."""
+        self._re_resolve_calibrated_props()
+        self._refresh_motion_channels()
         if self.wheels:
             wheel_display.refresh(self.window)
+        if any(isinstance(p, (BeltProp, BallProp, ArenaProp, Ladder)) for p in self.store):
+            self.window.video_grid.refresh_point_edits()
+            self.window.tracking_3d_pane.canvas.set_cursor(self.window.clock.state.t)
+            for prop in self.store:
+                if isinstance(prop, (BeltProp, BallProp)):
+                    schedule_derived_prop_refresh(self.window, prop.name)
+            if self.panel is not None:
+                cur = self.store.get(self.panel.current_prop())
+                if isinstance(cur, (BeltProp, BallProp)):
+                    self._saved_visual_feedback(cur)
 
     def show(self, kind: str | None = None) -> None:
         """Show the inspector from the live Edit action."""
@@ -461,11 +522,52 @@ class PropsApp:
             return
         self.cancel_step()
         self._pending_placement = None
+        self._pending_ball_camera = ""
         if self.panel.kind.currentData() == "wheel":
             wheel_controller.toggled(self.window, True)
             return
         self.panel.begin_new_prop_draft()
-        self._status(tr("Enter a name and geometry for the new prop, then choose Save."))
+        if self.panel.kind.currentData() == "arena":
+            self._status(tr("Enter a name, click arena anchors, then choose Place."))
+        else:
+            self._status(tr("Enter a name and geometry for the new prop, then choose Save."))
+
+    def _selected_for_edit(self, expected_type: type) -> Any:
+        if self.panel is None or self.panel._draft_new_record:
+            return None
+        cur_name = self.panel.current_prop()
+        cur = self.store.get(cur_name) if cur_name else None
+        return cur if isinstance(cur, expected_type) else None
+
+    def _accept_or_rename_prop(
+        self,
+        before: PropRecord | None,
+        prop: PropRecord,
+        label: str,
+    ) -> None:
+        if before is None or before.name == prop.name:
+            self._accept_prop(prop, label)
+            return
+        if not prop.context.cameras:
+            ctx = before.context if before.context.cameras else prop_context.capture(self.window)
+            prop = dataclasses.replace(prop, context=ctx)
+        before_sel = self.window.prop_tracking_selection.snapshot()
+        after_sel = dict(before_sel)
+        if before.name in after_sel:
+            after_sel[prop.name] = after_sel.pop(before.name)
+        changed_sel = after_sel != before_sel
+        cmds = (
+            SetPhysicalPropCommand(before.name, before, None, label),
+            SetPhysicalPropCommand(
+                prop.name,
+                None,
+                prop,
+                label,
+                before_prop_selection=before_sel if changed_sel else None,
+                after_prop_selection=after_sel if changed_sel else None,
+            ),
+        )
+        self.window.document.execute(BatchCommand(cmds, label=label), self.window._mutations)
 
     def rename_prop(self, _kind: str, name: str) -> bool:
         """Prompt and rename a saved prop undoably."""
@@ -476,6 +578,7 @@ class PropsApp:
         calibration_controller.calibration_quietly(self.window)
         if self.panel is None or not name or self.panel._draft_new_record:
             return
+        self._pending_ball_camera = ""
         prop = self.store.get(name)
         self._refresh_motion_channels()
         self.panel.name.setText(name)
@@ -510,7 +613,8 @@ class PropsApp:
         panel = self.panel
         if panel is None:
             return
-        name = panel.name.text().strip() or panel.current_prop()
+        selected = self._selected_for_edit(BeltProp)
+        name = panel.name.text().strip() or (selected.name if selected is not None else "")
         try:
             folder = rig_paths.pose3d_dir(self.window.rig_paths)
             if folder is None:
@@ -519,10 +623,11 @@ class PropsApp:
                 )
                 return
             prop_path(folder, name)
-            before = self.store.get(name)
-            if before is None and name.casefold() in {
-                used.casefold() for used in self.store.names()
-            }:
+            before = selected if selected is not None else self.store.get(name)
+            taken = {u.casefold() for u in self.store.names()}
+            if before is not None:
+                taken.discard(before.name.casefold())
+            if name.casefold() in taken:
                 self._status(tr("That prop name is already used in this recording."))
                 return
             if before is not None and not isinstance(before, BeltProp):
@@ -596,7 +701,7 @@ class PropsApp:
             if before
             else tr("Add belt {name}").format(name=name)
         )
-        self._accept_prop(belt, label)
+        self._accept_or_rename_prop(before, belt, label)
         self._pending_placement = None
         panel.select_prop(name, "belt")
         self._status(
@@ -611,7 +716,8 @@ class PropsApp:
         panel = self.panel
         if panel is None:
             return
-        name = panel.name.text().strip() or panel.current_prop()
+        selected = self._selected_for_edit(BallProp)
+        name = panel.name.text().strip() or (selected.name if selected is not None else "")
         try:
             folder = rig_paths.pose3d_dir(self.window.rig_paths)
             if folder is None:
@@ -620,10 +726,11 @@ class PropsApp:
                 )
                 return
             prop_path(folder, name)
-            before = self.store.get(name)
-            if before is None and name.casefold() in {
-                used.casefold() for used in self.store.names()
-            }:
+            before = selected if selected is not None else self.store.get(name)
+            taken = {u.casefold() for u in self.store.names()}
+            if before is not None:
+                taken.discard(before.name.casefold())
+            if name.casefold() in taken:
                 self._status(tr("That prop name is already used in this recording."))
                 return
             if before is not None and not isinstance(before, BallProp):
@@ -643,6 +750,20 @@ class PropsApp:
             ):
                 if binding is not None:
                     binding = dataclasses.replace(binding, checks=())
+            if self._pending_ball_camera:
+                vid_src = next(
+                    (
+                        v
+                        for v in rig_paths.open_videos(self.window.rig_paths)
+                        if rig_paths.camera_name(v) == self._pending_ball_camera
+                    ),
+                    self._pending_ball_camera,
+                )
+                ball_ctx = make_uncalibrated_ball_context(vid_src, self._pending_ball_camera)
+            else:
+                ball_ctx = (
+                    before.context if isinstance(before, BallProp) else prop_context.PropContext()
+                )
             ball = BallProp(
                 name,
                 BallSurface(centre, radius),
@@ -651,16 +772,18 @@ class PropsApp:
                 binding,
                 visual_reference,
                 visual_frames,
+                context=ball_ctx,
             )
         except PropModelError:
             self._status(tr("Check the ball dimensions and choose a filename-safe prop name."))
             return
+        self._pending_ball_camera = ""
         label = (
             tr("Edit ball {name}").format(name=name)
             if before
             else tr("Add ball {name}").format(name=name)
         )
-        self._accept_prop(ball, label)
+        self._accept_or_rename_prop(before, ball, label)
         panel.select_prop(name, "ball")
         self._status(
             tr("Ball geometry saved; orientation binding kept.")
@@ -1272,22 +1395,62 @@ class PropsApp:
             return
         self._begin_arena_placement(is_3d)
 
+    def _seed_arena_points(
+        self,
+        saved: ArenaProp | None,
+        shape: str,
+        is_3d: bool,
+    ) -> list[LadderPoint]:
+        if saved is None or saved.shape != shape or not saved.clicks:
+            return [LadderPoint()]
+        expected = 2 if shape == "operant_lever" else arena_expected_clicks(shape)
+        cameras = wheel_display.camera_models(self.window)
+        grouped = getattr(saved, "anchor_clicks", None)
+        if grouped:
+            pts = [LadderPoint(tuple(grp)).resolved(cameras) for grp in grouped if grp]
+            return pts if pts else [LadderPoint()]
+        if not is_3d and not saved.has_3d():
+            pts = [LadderPoint((c,)) for c in saved.clicks[:expected]]
+            return pts if pts else [LadderPoint()]
+        if is_3d and saved.has_3d():
+            buckets: list[list[StepClick]] = []
+            current: list[StepClick] = []
+            seen_cams: set[str] = set()
+            for clk in saved.clicks:
+                if clk.camera in seen_cams:
+                    buckets.append(current)
+                    current = [clk]
+                    seen_cams = {clk.camera}
+                else:
+                    current.append(clk)
+                    seen_cams.add(clk.camera)
+            if current:
+                buckets.append(current)
+            pts = [LadderPoint(tuple(b)).resolved(cameras) for b in buckets[:expected]]
+            return pts if pts else [LadderPoint()]
+        return [LadderPoint()]
+
     def _begin_arena_placement(self, is_3d: bool) -> None:
         panel = self.panel
         if panel is None:
             return
         shape = panel.arena_editor.current_shape()
+        selected = self._selected_for_edit(ArenaProp)
+        seeded = self._seed_arena_points(selected, shape, is_3d)
         self._update_create_availability()
         self.window._cancel_competing_placement("prop")
         if self.window.clock.state.playing:
             self.window.transport.play_toggled.emit(False)
         self.checking = None
         self.visual_tracking = None
+        expected = 2 if shape == "operant_lever" else arena_expected_clicks(shape)
         self.draft = StepDraft(
-            panel.current_prop(),
+            selected.name if selected is not None else "",
             tr("arena anchor"),
-            minimum_points=arena_expected_clicks(shape),
+            points=seeded,
+            minimum_points=expected,
             purpose="arena_3d" if is_3d else "arena_2d",
+            reclicking_active=bool(seeded[0].clicks),
         )
         self.window.video_grid.set_marker_place_mode(True)
         self._status(arena_placement_prompt(shape, 0, is_3d))
@@ -1298,7 +1461,12 @@ class PropsApp:
         panel = self.panel
         if panel is None:
             return False
-        name = panel.name.text().strip() or draft.ladder or panel.current_prop()
+        selected = self._selected_for_edit(ArenaProp)
+        name = (
+            panel.name.text().strip()
+            or draft.ladder
+            or (selected.name if selected is not None else "")
+        )
         if not name:
             name = panel.arena_editor.current_shape()
             panel.name.setText(name)
@@ -1319,8 +1487,15 @@ class PropsApp:
             flat_clicks = tuple(pt.clicks[0] for pt in non_empty if pt.clicks)
             cam_name = flat_clicks[0].camera if flat_clicks else ""
             pts_3d = ()
+        anchor_groups = tuple(tuple(pt.clicks) for pt in non_empty)
         self.cancel_step()
-        return self._commit_arena(name, clicks=flat_clicks, points_3d=pts_3d, camera=cam_name)
+        return self._commit_arena(
+            name,
+            clicks=flat_clicks,
+            points_3d=pts_3d,
+            camera=cam_name,
+            anchor_clicks=anchor_groups,
+        )
 
     def save_arena(self) -> None:
         """Save or update an ArenaProp's parameters and geometry."""
@@ -1330,15 +1505,58 @@ class PropsApp:
         if self.draft is not None and self.draft.purpose.startswith("arena_"):
             self._finish_arena_placement(self.draft)
             return
-        name = panel.name.text().strip() or panel.current_prop()
+        selected = self._selected_for_edit(ArenaProp)
+        name = panel.name.text().strip() or (selected.name if selected is not None else "")
         if not name:
             self._status(tr("Enter an arena name first."))
             return
-        before = self.store.get(name)
+        before = selected if selected is not None else self.store.get(name)
         clicks = before.clicks if isinstance(before, ArenaProp) else ()
         pts_3d = before.points_3d if isinstance(before, ArenaProp) else ()
         camera = before.camera if isinstance(before, ArenaProp) else ""
-        self._commit_arena(name, clicks=clicks, points_3d=pts_3d, camera=camera)
+        if not clicks and not pts_3d:
+            self._status(tr("Click arena anchors in the camera view(s) before saving."))
+            return
+        anchor_groups = (
+            getattr(before, "anchor_clicks", ()) if isinstance(before, ArenaProp) else ()
+        )
+        self._commit_arena(
+            name,
+            clicks=clicks,
+            points_3d=pts_3d,
+            camera=camera,
+            anchor_clicks=anchor_groups,
+        )
+
+    def _build_arena_instance(
+        self,
+        name: str,
+        before: ArenaProp | None,
+        clicks: tuple[StepClick, ...],
+        points_3d: tuple[Point3, ...],
+        camera: str,
+        anchor_clicks: tuple[tuple[StepClick, ...], ...],
+    ) -> ArenaProp:
+        assert self.panel is not None
+        active_params = self.panel.arena_editor.current_params()
+        merged_params = (
+            merge_arena_params(before.params, active_params)
+            if before is not None
+            else active_params
+        )
+        kwargs: dict[str, Any] = {
+            "name": name,
+            "shape": self.panel.arena_editor.current_shape(),
+            "clicks": clicks,
+            "points_3d": points_3d,
+            "params": merged_params,
+            "units": self.panel.arena_editor.current_units(),
+            "camera": camera,
+            "context": before.context if before is not None else prop_context.capture(self.window),
+        }
+        if anchor_clicks and "anchor_clicks" in ArenaProp.__dataclass_fields__:
+            kwargs["anchor_clicks"] = anchor_clicks
+        return ArenaProp(**kwargs)
 
     def _commit_arena(
         self,
@@ -1347,10 +1565,15 @@ class PropsApp:
         clicks: tuple[StepClick, ...],
         points_3d: tuple[Point3, ...],
         camera: str,
+        anchor_clicks: tuple[tuple[StepClick, ...], ...] = (),
     ) -> bool:
         panel = self.panel
         if panel is None:
             return False
+        if not clicks and not points_3d:
+            self._status(tr("Click arena anchors in the camera view(s) before saving."))
+            return False
+        selected = self._selected_for_edit(ArenaProp)
         try:
             folder = rig_paths.pose3d_dir(self.window.rig_paths)
             if folder is None:
@@ -1359,33 +1582,101 @@ class PropsApp:
                 )
                 return False
             prop_path(folder, name)
-            before = self.store.get(name)
-            if before is None and name.casefold() in {
-                used.casefold() for used in self.store.names()
-            }:
+            before = selected if selected is not None else self.store.get(name)
+            taken = {u.casefold() for u in self.store.names()}
+            if before is not None:
+                taken.discard(before.name.casefold())
+            if name.casefold() in taken:
                 self._status(tr("That prop name is already used in this recording."))
                 return False
             if before is not None and not isinstance(before, ArenaProp):
                 self._status(tr("That name belongs to a different prop kind."))
                 return False
-            arena = ArenaProp(
-                name=name,
-                shape=panel.arena_editor.current_shape(),
-                clicks=clicks,
-                points_3d=points_3d,
-                params=panel.arena_editor.current_params(),
-                units=panel.arena_editor.current_units(),
-                camera=camera,
-                context=before.context
-                if isinstance(before, ArenaProp)
-                else prop_context.capture(self.window),
+            arena = self._build_arena_instance(
+                name, before, clicks, points_3d, camera, anchor_clicks
             )
         except PropModelError as err:
             self._status(str(err))
             return False
-        self._accept_prop(arena, tr("Save arena {name}").format(name=name))
+        self._accept_or_rename_prop(before, arena, tr("Save arena {name}").format(name=name))
         panel.select_prop(name, "arena")
         self._status(tr("Saved arena {name}.").format(name=name))
+        return True
+
+    def start_ball_placement(self) -> None:
+        """Start collecting 3D surface clicks or 1-camera 2D silhouette rim clicks for Ball."""
+        panel = self.panel
+        if panel is None:
+            return
+        open_vids = rig_paths.open_videos(self.window.rig_paths)
+        is_3d = panel.ball_placement.is_3d_mode()
+        if is_3d:
+            if len(open_vids) < 2:
+                self._status(
+                    tr(
+                        "Load at least two camera videos for 3D ball placement, "
+                        "or use single-camera 2D rim mode."
+                    )
+                )
+                return
+            if self.window._calibration_state is None:
+                calibration_controller.acquire_calibration(
+                    self.window, lambda: self._begin_ball_placement(True), lambda: None
+                )
+                return
+        elif not open_vids:
+            self._status(tr("Open a camera video before clicking the ball rim."))
+            return
+        self._begin_ball_placement(is_3d)
+
+    def _begin_ball_placement(self, is_3d: bool) -> None:
+        panel = self.panel
+        if panel is None:
+            return
+        selected = self._selected_for_edit(BallProp)
+        self._update_create_availability()
+        self.window._cancel_competing_placement("prop")
+        if self.window.clock.state.playing:
+            self.window.transport.play_toggled.emit(False)
+        self.checking = None
+        self.visual_tracking = None
+        self.draft = StepDraft(
+            selected.name if selected is not None else "",
+            tr("ball point"),
+            minimum_points=2 if is_3d else 3,
+            purpose="ball_3d" if is_3d else "ball_2d",
+        )
+        self.window.video_grid.set_marker_place_mode(True)
+        self._status(ball_placement_prompt(is_3d, 0))
+        self.refresh()
+
+    def _finish_ball_placement(self, draft: StepDraft) -> bool:
+        panel = self.panel
+        if panel is None:
+            return False
+        is_3d = draft.purpose == "ball_3d"
+        cameras = wheel_display.camera_models(self.window)
+        outcome = fit_ball_from_draft_points(
+            draft.points,
+            is_3d=is_3d,
+            cameras=cameras,
+            nominal_radius=panel.ball_radius.value(),
+        )
+        if isinstance(outcome, str):
+            self._status(outcome)
+            return False
+        surface, uncal_cam = outcome
+        for field_spin, val in zip(panel.ball_centre_fields, surface.centre, strict=True):
+            field_spin.setValue(float(val))
+        panel.ball_radius.setValue(float(surface.radius))
+        self._pending_ball_camera = uncal_cam
+        self.cancel_step()
+        selected = self._selected_for_edit(BallProp)
+        target_name = panel.name.text().strip() or (selected.name if selected is not None else "")
+        if target_name:
+            self.save_ball()
+        else:
+            self._status(tr("Ball fitted from clicks; enter a name and choose Save."))
         return True
 
     def start_belt_placement(self, mode: str) -> None:
@@ -1413,6 +1704,17 @@ class PropsApp:
     def _begin_belt_placement(self, mode: str) -> None:
         if self.panel is None:
             return
+        selected = self._selected_for_edit(BeltProp)
+        seeded: list[LadderPoint] = [LadderPoint()]
+        if selected is not None:
+            cameras = prop_context.models(self.window, selected)
+            if mode == "rollers" and selected.corners:
+                seeded = [pt.resolved(cameras) for pt in selected.corners]
+            elif mode == "side" and selected.side_view is not None:
+                seeded = [
+                    LadderPoint((StepClick(selected.side_view.camera, 0, px, py),))
+                    for px, py in selected.side_view.pixels
+                ]
         self._update_create_availability()
         self.window._cancel_competing_placement("prop")
         if self.window.clock.state.playing:
@@ -1420,10 +1722,12 @@ class PropsApp:
         self.checking = None
         self.visual_tracking = None
         self.draft = StepDraft(
-            self.panel.current_prop(),
+            selected.name if selected is not None else "",
             tr("belt placement"),
+            points=seeded,
             minimum_points=4,
             purpose=f"belt_{mode}",
+            reclicking_active=bool(seeded[0].clicks),
         )
         self.window.video_grid.set_marker_place_mode(True)
         self._status(placement_prompt(mode, 0))
@@ -1607,40 +1911,53 @@ class PropsApp:
         self._status(tr("Click this point in each camera where it is visible."))
         self.refresh()
 
+    def _draft_point_prompt(self, draft: StepDraft) -> str:
+        if draft.purpose.startswith("belt_"):
+            return placement_prompt(draft.purpose.removeprefix("belt_"), draft.active)
+        if draft.purpose.startswith("arena_"):
+            shape = (
+                self.panel.arena_editor.current_shape()
+                if self.panel is not None
+                else "open_field_box"
+            )
+            return arena_placement_prompt(shape, draft.active, draft.purpose == "arena_3d")
+        if draft.purpose.startswith("ball_"):
+            return ball_placement_prompt(draft.purpose == "ball_3d", draft.active)
+        return tr("Click point {number} in its visible cameras.").format(number=draft.active + 1)
+
     def previous_point(self) -> None:
-        """Return to the previous point on the active step or belt placement draft."""
+        """Return to the previous point on the active placement draft for single-point re-click."""
         draft = self.draft
         if draft is None or draft.active <= 0:
             return
         draft.active -= 1
+        draft.reclicking_active = bool(draft.points[draft.active].clicks)
         self._show_activity()
-        placing = draft.purpose.startswith("belt_")
-        self._status(
-            placement_prompt(draft.purpose.removeprefix("belt_"), draft.active)
-            if placing
-            else tr("Click point {number} in its visible cameras.").format(number=draft.active + 1)
-        )
+        self._status(self._draft_point_prompt(draft))
         self.refresh()
 
     def next_point(self) -> None:
-        """Advance to another independently clicked point on this step."""
+        """Advance to another independently clicked point on the active placement draft."""
         draft = self.draft
         if draft is None or not draft.points[draft.active].clicks:
             self._status(tr("Click the current point in at least one camera first."))
             return
-        placing = draft.purpose.startswith("belt_")
-        if placing and draft.active >= 3:
+        if draft.purpose.startswith("belt_") and draft.active >= 3:
             self._status(tr("All four points are started; choose Place belt from clicks."))
+            return
+        if draft.purpose.startswith("arena_") and draft.active + 1 >= draft.minimum_points:
+            self._status(
+                tr("All {n} arena anchors are started; choose Place arena from clicks.").format(
+                    n=draft.minimum_points
+                )
+            )
             return
         if draft.active + 1 == len(draft.points):
             draft.points.append(LadderPoint())
         draft.active += 1
+        draft.reclicking_active = bool(draft.points[draft.active].clicks)
         self._show_activity()
-        self._status(
-            placement_prompt(draft.purpose.removeprefix("belt_"), draft.active)
-            if placing
-            else tr("Click point {number} in its visible cameras.").format(number=draft.active + 1)
-        )
+        self._status(self._draft_point_prompt(draft))
         self.refresh()
 
     def undo_draft_click(self) -> None:
@@ -1722,13 +2039,15 @@ class PropsApp:
         frame = int(pane.frame_record_at(self.window.clock.state.t)[0])
         click = StepClick(rig_paths.camera_name(video), frame, float(x), float(y))
         if (
-            draft.purpose == "arena_2d"
+            draft.purpose in ("arena_2d", "ball_2d")
+            and not draft.reclicking_active
             and any(c.camera == click.camera for c in draft.points[draft.active].clicks)
-            and draft.active + 1 < draft.minimum_points
+            and (draft.purpose == "ball_2d" or draft.active + 1 < draft.minimum_points)
         ):
             if draft.active + 1 == len(draft.points):
                 draft.points.append(LadderPoint())
             draft.active += 1
+        draft.reclicking_active = False
         prev_click = next(
             (c for c in draft.points[draft.active].clicks if c.camera == click.camera),
             None,
@@ -1743,10 +2062,36 @@ class PropsApp:
         )
         draft.points[draft.active] = point.resolved(cameras)
         self._show_activity()
-        if draft.points[draft.active].xyz is not None:
+        if draft.purpose == "arena_2d":
+            shape = (
+                self.panel.arena_editor.current_shape()
+                if self.panel is not None
+                else "open_field_box"
+            )
+            detail = (
+                arena_placement_prompt(shape, draft.active + 1, False)
+                if draft.active + 1 < draft.minimum_points
+                else tr("Ready to choose Place arena from clicks.")
+            )
+        elif draft.purpose == "belt_side":
+            detail = (
+                placement_prompt("side", draft.active + 1)
+                if draft.active < 3
+                else tr("Ready to choose Place belt from clicks.")
+            )
+        elif draft.purpose == "ball_2d":
+            clicked_count = sum(1 for pt in draft.points if pt.clicks)
+            detail = (
+                tr("Ready to choose Place ball from clicks (or click more rim points).")
+                if clicked_count >= 3
+                else ball_placement_prompt(False, draft.active + 1)
+            )
+        elif draft.points[draft.active].xyz is not None:
             detail = tr("3D fit error {error:.1f} px.").format(
                 error=draft.points[draft.active].error_px or 0.0
             )
+        elif len(cameras) < 2:
+            detail = tr("Recorded in single-camera 2D view.")
         else:
             detail = tr("Still 2D; click this point in another calibrated camera.")
         self._status(
@@ -1766,6 +2111,8 @@ class PropsApp:
             return self._finish_belt_placement(draft)
         if draft.purpose.startswith("arena_"):
             return self._finish_arena_placement(draft)
+        if draft.purpose.startswith("ball_"):
+            return self._finish_ball_placement(draft)
         if len(draft.points) < draft.minimum_points or any(not p.clicks for p in draft.points):
             self._status(tr("Click every point in at least one camera before saving."))
             return False
@@ -2070,12 +2417,9 @@ class PropsApp:
         camera = rig_paths.camera_name(video)
         cameras = wheel_display.camera_models(self.window)
         ref_t: float | None = None
-        model = cameras.get(camera)
-        depth_axis = model.rotation_matrix()[2] if model is not None else None
         drawings: list[PropDrawing] = []
         for ladder in self._resolved_for_display(cameras):
             model = prop_context.camera_for(ladder, video, self.window)
-            depth_axis = model.rotation_matrix()[2] if model is not None else None
             step_pixels: list[list[PropPixel]] = []
             to_project: list[Point3] = []
             proj_slots: list[tuple[list[PropPixel], int]] = []
@@ -2093,17 +2437,11 @@ class PropsApp:
                     else:
                         pixels.append(None)
             if to_project and model is not None:
-                assert depth_axis is not None
-                xyz_arr = np.asarray(to_project, dtype=np.float64)
-                depths = xyz_arr @ depth_axis + float(model.translation[2])
-                valid_indices = np.flatnonzero(np.isfinite(depths) & (depths > 0.0))
-                if len(valid_indices) > 0:
-                    projected = model.project(xyz_arr[valid_indices])
-                    for proj_i, slot_idx in enumerate(valid_indices):
-                        xy = projected[proj_i]
-                        if np.isfinite(xy[0]) and np.isfinite(xy[1]):
-                            target_list, pos = proj_slots[int(slot_idx)]
-                            target_list[pos] = (float(xy[0]), float(xy[1]), False)
+                for slot_idx, pt_xyz in enumerate(to_project):
+                    projected_px = self._project_declared(model, pt_xyz)
+                    if projected_px is not None:
+                        target_list, pos = proj_slots[slot_idx]
+                        target_list[pos] = projected_px
             for step, pixels in zip(ladder.steps, step_pixels, strict=True):
                 if any(pixel is not None for pixel in pixels):
                     drawings.append((_step_label(step), tuple(pixels), step.closed))
@@ -2201,16 +2539,32 @@ class PropsApp:
                     if reference is not None
                     else (() if prop.visual_frames else self._motion_at(prop, -1, sample_t))
                 )
-                for ring_index, (_plane, points) in enumerate(_ball_rings(prop)):
-                    ball_pixels = tuple(self._project_declared(model, point) for point in points)
-                    if any(pixel is not None for pixel in ball_pixels):
-                        drawings.append(
+                if is_uncalibrated_2d_ball(prop, cameras):
+                    if prop.context.cameras[0].name == camera:
+                        cx, cy, _cz = prop.surface.centre
+                        rad = prop.surface.radius
+                        circle_px: tuple[PropPixel, ...] = tuple(
                             (
-                                _short_prop_name(prop.name) if ring_index == 0 else "",
-                                ball_pixels,
-                                True,
+                                cx + rad * math.cos(math.tau * i / 36),
+                                cy + rad * math.sin(math.tau * i / 36),
+                                False,
                             )
+                            for i in range(36)
                         )
+                        drawings.append((_short_prop_name(prop.name), circle_px, True))
+                else:
+                    for ring_index, (_plane, points) in enumerate(_ball_rings(prop)):
+                        ball_pixels = tuple(
+                            self._project_declared(model, point) for point in points
+                        )
+                        if any(pixel is not None for pixel in ball_pixels):
+                            drawings.append(
+                                (
+                                    _short_prop_name(prop.name) if ring_index == 0 else "",
+                                    ball_pixels,
+                                    True,
+                                )
+                            )
                 observed_ball = next(
                     (
                         item
@@ -2229,7 +2583,7 @@ class PropsApp:
                         )
                     ):
                         continue
-                    pixel = self._project_declared(model, mark)
+                    pixel = ball_mark_visible_2d(prop, mark, camera, model, cameras)
                     if pixel is not None:
                         drawings.append(
                             (
@@ -2283,8 +2637,14 @@ class PropsApp:
                     for point in step.points
                 )
                 if any(position is not None for position in positions):
-                    steps.append((_step_label(step), positions, step.closed))
-            steps.extend(rung_positions(ladder))
+                    steps.append(
+                        SceneStep(_step_label(step), positions, step.closed, is_solid=True)
+                    )
+            steps.extend(
+                SceneStep(lbl, pts, closed, is_solid=False)
+                for lbl, pts, closed in rung_positions(ladder)
+            )
+        cameras_3d = wheel_display.camera_models(self.window)
         for prop in self.store:
             if isinstance(prop, BeltProp) and prop.side_view is None:
                 reference = (
@@ -2318,7 +2678,7 @@ class PropsApp:
                             False,
                         )
                     )
-            elif isinstance(prop, BallProp):
+            elif isinstance(prop, BallProp) and not is_uncalibrated_2d_ball(prop, cameras_3d):
                 reference = (
                     prop_context.frame_and_time(self.window, prop, _time)
                     if prop.binding or prop.visual_frames
@@ -2372,17 +2732,8 @@ class PropsApp:
 
     @staticmethod
     def _project_declared(camera: CameraModel | None, point: Point3) -> PropPixel | None:
-        """Project declared 3D geometry as a guide, not a clicked observation."""
-        if camera is None:
-            return None
-        xyz = np.asarray(point, dtype=np.float64)
-        camera_point = camera.rotation_matrix() @ xyz + camera.translation
-        if not np.isfinite(camera_point).all() or camera_point[2] <= 0.0:
-            return None
-        pixel = camera.project(xyz)[0]
-        if not np.isfinite(pixel).all():
-            return None
-        return (float(pixel[0]), float(pixel[1]), False)
+        """Project declared 3D geometry as a guide, honoring depth and distortion cone."""
+        return project_lens_point(camera, point)
 
     def reset(self) -> None:
         """Forget this session's props and discovery state."""

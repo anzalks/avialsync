@@ -2,23 +2,24 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
-import math
 from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-from PySide6.QtCore import QObject, Signal, Slot
 
 from avialsync.core import calibration_ref
 from avialsync.core.analyzer_api import OverlayPolyline, OverlayVector, PluginFrameOverlay
 from avialsync.core.arena_props import ArenaProp
-from avialsync.core.calibration import write_calibration
+from avialsync.core.artifact_provenance import companion_path
+from avialsync.core.calibration import read_calibration, write_calibration
 from avialsync.ui import prop_context
 from avialsync.ui.controllers import calibration_controller, rig_paths
 from avialsync.ui.i18n import tr
 from avialsync.ui.reprojected_pose_export import _quiet_calibration_state
+from avialsync.ui.roi_handles import ROIReadWorker
 
 if TYPE_CHECKING:
     from avialsync.ui.main_window import MainWindow
@@ -39,33 +40,6 @@ __all__ = [
     "seed_anchors_for",
     "video_image_size",
 ]
-
-
-class ROIReadWorker(QObject):
-    """Read an existing ``_avialroi.toml`` sidecar (ROIs + physical calibration) off-thread."""
-
-    finished = Signal(str, object)
-    error = Signal(str, str)
-
-    def __init__(self, video_path: str) -> None:
-        super().__init__()
-        self._video_path = video_path
-
-    @Slot()
-    def run(self) -> None:
-        from avialsync.core import rois as core_rois
-
-        try:
-            if not core_rois.roi_sidecar_path(self._video_path).is_file():
-                self.finished.emit(self._video_path, ((), None))
-                return
-            rois = core_rois.read_rois(self._video_path)
-            read_cal = getattr(core_rois, "read_roi_calibration", None)
-            cal = read_cal(self._video_path) if callable(read_cal) else None
-        except Exception as exc:  # noqa: BLE001
-            self.error.emit(self._video_path, str(exc))
-        else:
-            self.finished.emit(self._video_path, (rois, cal))
 
 
 def parse_part_heights(text: str) -> tuple[tuple[str, float], ...]:
@@ -178,7 +152,8 @@ def seed_anchors_for(window: MainWindow, camera_id: str, source_kind: str, ident
 
     if source_kind == "roi":
         roi = next((r for r in window.roi_store.for_camera(camera_id) if r.roi_id == ident), None)
-        return _anchors_from_roi(roi, CalibrationAnchor) if roi is not None else []
+        img_size = video_image_size(window, camera_id)
+        return _anchors_from_roi(roi, CalibrationAnchor, img_size) if roi is not None else []
     prop = window.props_app.store.get(ident)
     return (
         _anchors_from_arena(window, camera_id, prop, CalibrationAnchor)
@@ -187,7 +162,11 @@ def seed_anchors_for(window: MainWindow, camera_id: str, source_kind: str, ident
     )
 
 
-def _anchors_from_roi(roi: Any, anchor_cls: Any) -> list[Any]:
+def _anchors_from_roi(
+    roi: Any, anchor_cls: Any, image_size: tuple[int, int] = (640, 480)
+) -> list[Any]:
+    img_span = max(1.0, float(max(image_size[0], image_size[1])))
+    scale_phys = 100.0 / img_span
     if hasattr(roi, "corners") and len(roi.corners) >= 4:
         w = max(9.0, float(getattr(roi, "cols", 12) - 1) * 9.0)
         h = max(9.0, float(getattr(roi, "rows", 8) - 1) * 9.0)
@@ -197,39 +176,38 @@ def _anchors_from_roi(roi: Any, anchor_cls: Any) -> list[Any]:
             for i, (px, py) in enumerate(roi.corners[:4])
         ]
     if hasattr(roi, "width") and hasattr(roi, "height"):
-        x0, y0, x1, y1 = (
-            float(roi.x),
-            float(roi.y),
-            float(roi.x + roi.width),
-            float(roi.y + roi.height),
-        )
+        x0, y0 = float(roi.x), float(roi.y)
+        x1, y1 = float(roi.x + roi.width), float(roi.y + roi.height)
+        w_p = round(max(1.0, float(roi.width) * scale_phys), 3)
+        h_p = round(max(1.0, float(roi.height) * scale_phys), 3)
         pxs = ((x0, y0), (x1, y0), (x1, y1), (x0, y1))
-        wld = ((0.0, 0.0, 0.0), (100.0, 0.0, 0.0), (100.0, 100.0, 0.0), (0.0, 100.0, 0.0))
+        wld = ((0.0, 0.0, 0.0), (w_p, 0.0, 0.0), (w_p, h_p, 0.0), (0.0, h_p, 0.0))
         return [anchor_cls(f"a{i + 1}", f"C{i + 1}", pxs[i], wld[i]) for i in range(4)]
     if hasattr(roi, "cx") and hasattr(roi, "radius"):
         cx, cy, r = float(roi.cx), float(roi.cy), float(roi.radius)
+        r_p = round(max(1.0, r * scale_phys), 3)
         pxs = ((cx - r, cy), (cx, cy - r), (cx + r, cy), (cx, cy + r))
-        wld = ((-50.0, 0.0, 0.0), (0.0, 50.0, 0.0), (50.0, 0.0, 0.0), (0.0, -50.0, 0.0))
+        wld = ((-r_p, 0.0, 0.0), (0.0, r_p, 0.0), (r_p, 0.0, 0.0), (0.0, -r_p, 0.0))
         return [anchor_cls(f"a{i + 1}", f"R{i + 1}", pxs[i], wld[i]) for i in range(4)]
     verts = getattr(roi, "vertices", ())
     n = len(verts)
-    return (
-        [
-            anchor_cls(
-                f"a{i + 1}",
-                f"V{i + 1}",
-                (float(vx), float(vy)),
-                (
-                    round(50.0 * math.cos(2.0 * math.pi * i / n), 3),
-                    round(50.0 * math.sin(2.0 * math.pi * i / n), 3),
-                    0.0,
-                ),
-            )
-            for i, (vx, vy) in enumerate(verts)
-        ]
-        if n >= 4
-        else []
-    )
+    if n < 4:
+        return []
+    cx_p = sum(float(vx) for vx, _vy in verts) / n
+    cy_p = sum(float(vy) for _vx, vy in verts) / n
+    return [
+        anchor_cls(
+            f"a{i + 1}",
+            f"V{i + 1}",
+            (float(vx), float(vy)),
+            (
+                round((float(vx) - cx_p) * scale_phys, 3),
+                round((float(vy) - cy_p) * scale_phys, 3),
+                0.0,
+            ),
+        )
+        for i, (vx, vy) in enumerate(verts)
+    ]
 
 
 def _anchors_from_arena(
@@ -328,11 +306,16 @@ def can_build_multi_camera_calibration(window: MainWindow, pending: Any = None) 
 
 @dataclasses.dataclass
 class _SetMultiCameraCalibrationCommand:
-    """Undoable live ``CalibrationState`` update for multi-camera 3D box promotion."""
+    """Undoable live ``CalibrationState`` and ``calibration.toml`` promotion command."""
 
     window: Any
     before_state: Any
     after_state: Any
+    folder: Path | None = None
+    calib_path: Path | None = None
+    prev_calibration: Any = None
+    after_calibration: Any = None
+    had_file: bool = False
     command_id: str = "calibration.multicam_roi"
 
     @property
@@ -343,11 +326,49 @@ class _SetMultiCameraCalibrationCommand:
         self.window._calibration_state = self.after_state
         self.window._refresh_action_availability()
         self.window.video_grid.refresh_point_edits()
+        if self.folder is not None and self.calib_path is not None and self.after_calibration:
+            cpath, folder, cal = self.calib_path, self.folder, self.after_calibration
+
+            def _write_apply() -> Path:
+                folder.mkdir(parents=True, exist_ok=True)
+                if cpath.exists():
+                    calibration_ref.keep_aside(cpath)
+                return write_calibration(cpath, cal)
+
+            self.window.artifact_writes.enqueue(
+                cpath,
+                label=tr("Saving multi-camera 3D calibration"),
+                write=_write_apply,
+                success=lambda _p: None,
+                failure=lambda err: self.window.notifications.show_warning(
+                    tr("Multi-camera calibration file could not be saved."), details=err
+                ),
+            )
 
     def revert(self, _target: Any) -> None:
         self.window._calibration_state = self.before_state
         self.window._refresh_action_availability()
         self.window.video_grid.refresh_point_edits()
+        if self.folder is None or self.calib_path is None:
+            return
+        cpath, prev_cal, had = self.calib_path, self.prev_calibration, self.had_file
+
+        def _write_revert() -> Path:
+            if prev_cal is not None:
+                return write_calibration(cpath, prev_cal)
+            if not had:
+                with contextlib.suppress(OSError):
+                    cpath.unlink(missing_ok=True)
+                    companion_path(cpath).unlink(missing_ok=True)
+            return cpath
+
+        self.window.artifact_writes.enqueue(
+            cpath,
+            label=tr("Restoring multi-camera 3D calibration"),
+            write=_write_revert,
+            success=lambda _p: None,
+            failure=lambda _err: None,
+        )
 
 
 def apply_multi_camera_box_calibration(window: MainWindow, pending: Any = None) -> bool:
@@ -363,31 +384,27 @@ def apply_multi_camera_box_calibration(window: MainWindow, pending: Any = None) 
     )
     folder = rig_paths.pose3d_dir(window.rig_paths)
     calib_path = (folder / "calibration.toml") if folder is not None else Path("calibration.toml")
-    if folder is not None:
-
-        def _write_calib() -> Path:
-            folder.mkdir(parents=True, exist_ok=True)
-            if calib_path.exists():
-                calibration_ref.keep_aside(calib_path)
-            write_calibration(calib_path, combined)
-            return calib_path
-
-        window.artifact_writes.enqueue(
-            calib_path,
-            label=tr("Saving multi-camera 3D calibration"),
-            write=_write_calib,
-            success=lambda _p: None,
-            failure=lambda err: window.notifications.show_warning(
-                tr("Multi-camera calibration file could not be saved."), details=err
-            ),
-        )
+    had_file = bool(folder is not None and calib_path.is_file())
+    prev_cal = None
+    if had_file:
+        with contextlib.suppress(Exception):
+            prev_cal = read_calibration(calib_path)
     cameras = {
         v: model
         for v in window.video_grid.pane_paths()
         if (model := combined.camera(rig_paths.camera_name(v)) or combined.camera(v)) is not None
     }
     after_state = calibration_controller.CalibrationState(path=calib_path, cameras=cameras)
-    state_cmd = _SetMultiCameraCalibrationCommand(window, window._calibration_state, after_state)
+    state_cmd = _SetMultiCameraCalibrationCommand(
+        window,
+        window._calibration_state,
+        after_state,
+        folder,
+        calib_path,
+        prev_cal,
+        combined,
+        had_file,
+    )
     cmds: list[Any] = []
     if pending is not None and pending.camera_id in by_video:
         before_cal = window.roi_store.calibration_for(pending.camera_id)

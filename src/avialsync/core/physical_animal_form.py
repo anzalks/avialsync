@@ -16,10 +16,12 @@ from avialsync.core.arena_props import ArenaProp
 from avialsync.core.calibration import CameraModel
 from avialsync.core.physical_props import PhysicalProp, Point3
 from avialsync.core.pose import split_channel
+from avialsync.core.prop_eval_helpers import map_1cam_prop_to_physical, transform_3d_locus_for_pose
 from avialsync.core.prop_feature_catalog import sanitize_feature_token as _san
+from avialsync.core.prop_kinematics_helpers import arena_uv_to_physical, roi_polygons_xy
 from avialsync.core.prop_tracking_kinematics import finite_gradient
 from avialsync.core.roi_calibration import PhysicalROICalibration
-from avialsync.core.rois import CircleROI, PolygonROI, RectROI, ROISpec, WellGridROI
+from avialsync.core.rois import ROISpec
 
 __all__ = [
     "PhysicalBodyFormSpec", "PhysicalMappedPoseResult",
@@ -315,43 +317,21 @@ def _populate_morphometry(
             cus[ch] = units
 
 
-def _roi_polys(roi: ROISpec) -> list[tuple[str, np.ndarray]]:
-    tag = _san(roi.label or roi.roi_id) or "zone"
-    if isinstance(roi, RectROI):
-        x0, x1 = min(roi.x, roi.x + roi.width), max(roi.x, roi.x + roi.width)
-        y0, y1 = min(roi.y, roi.y + roi.height), max(roi.y, roi.y + roi.height)
-        return [(tag, np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], dtype=np.float64))]
-    if isinstance(roi, CircleROI):
-        return [(tag, _circ_xy(roi.cx, roi.cy, roi.radius, 32))]
-    if isinstance(roi, PolygonROI) and len(roi.vertices) >= 3:
-        return [(tag, np.asarray(roi.vertices, dtype=np.float64))]
-    if isinstance(roi, WellGridROI):
-        return [
-            (_san(f"{tag}_{w.label}") or "well", _circ_xy(w.cx, w.cy, w.radius, 24))
-            for w in roi.well_circles()
-        ]
-    return []
-
-
-def _arena_uv_to_phys(uv: np.ndarray, arena: ArenaProp, calib: CalOpt, cam: CamOpt) -> np.ndarray:
-    if calib is not None and calib.mode != "arena_frame_3d" and arena.clicks:
-        c = calib.camera_id or arena.camera
-        ps = [p for u, v in uv if (p := arena.plane_to_pixel(float(u), float(v), c, cam))]
-        if len(ps) == len(uv):
-            return _rc.map_pixels_to_physical(calib, np.asarray(ps, float), camera_model=cam)[:, :2]
-    if calib is not None and calib.rigid_3d_transform is not None and arena.has_3d():
-        p3 = [arena.plane_to_3d(float(u), float(v), 0.0) for u, v in uv]
-        return _rc.map_3d_to_arena(calib, np.asarray(p3, dtype=np.float64))[:, :2]
-    return uv
+ZoneEntry = tuple[str, tuple[Pair2, ...], tuple[tuple[Pair2, ...], ...]]
 
 
 def _collect_zones(
     calib: CalOpt, arena: ArenaProp | None, rois: Sequence[ROISpec], cam: CamOpt
-) -> tuple[list[tuple[str, tuple[Pair2, ...]]], list[tuple[Pair2, ...]]]:
-    zones: list[tuple[str, tuple[Pair2, ...]]] = []
-    walls, seen = list[tuple[Pair2, ...]](), set[str]()
+) -> tuple[list[ZoneEntry], list[tuple[Pair2, ...]]]:
+    zones, walls, seen = list[ZoneEntry](), list[tuple[Pair2, ...]](), set[str]()
 
-    def _add(nm: str, arr: np.ndarray, wall: bool = False, zone: bool = True) -> None:
+    def _add(
+        nm: str,
+        arr: np.ndarray,
+        wall: bool = False,
+        zone: bool = True,
+        holes: Sequence[np.ndarray] = (),
+    ) -> None:
         fin = arr[np.all(np.isfinite(arr), axis=1)] if len(arr) else arr
         if len(fin) >= 3:
             poly = tuple((float(p[0]), float(p[1])) for p in fin)
@@ -360,23 +340,31 @@ def _collect_zones(
             if zone:
                 base = _san(nm) or "zone"
                 seen.add(tok := base if base not in seen else f"{base}_{len(seen) + 1}")
-                zones.append((tok, poly))
+                h_t = tuple(
+                    tuple((float(q[0]), float(q[1])) for q in hf)
+                    for h in holes
+                    if len(hf := h[np.all(np.isfinite(h), axis=1)]) >= 3
+                )
+                zones.append((tok, poly, h_t))
 
     if arena is not None:
         for az in arena.zones():
-            uv = _arena_uv_to_phys(np.asarray(az.polygon, dtype=np.float64), arena, calib, cam)
-            _add(az.zone_id, uv, az.zone_id in ("pool", "deck", "rod"))
+            uv = arena_uv_to_physical(np.asarray(az.polygon, float), arena, calib, cam)
+            hs = [arena_uv_to_physical(np.asarray(h, float), arena, calib, cam) for h in az.holes]
+            _add(az.zone_id, uv, az.zone_id in ("pool", "deck", "rod"), holes=hs)
         w, ln, r = arena._dims()
+        box_uv = np.array([[0, 0], [w, 0], [w, ln], [0, ln]], float)
         is_circ = arena.shape in ("circular_arena", "barnes", "water_maze")
-        outer = (
-            np.array([[0.0, 0.0], [w, 0.0], [w, ln], [0.0, ln]]) if arena.shape == "open_field_box"
-            else (_circ_xy(0.0, 0.0, r, 48) if is_circ else np.empty((0, 2)))
-        )  # fmt: skip
-        if len(outer) >= 3:
-            _add("outer", _arena_uv_to_phys(outer, arena, calib, cam), wall=True, zone=False)
+        out_uv = (
+            box_uv
+            if arena.shape == "open_field_box"
+            else (_circ_xy(0, 0, r, 48) if is_circ else None)
+        )
+        if out_uv is not None:
+            _add("outer", arena_uv_to_physical(out_uv, arena, calib, cam), wall=True, zone=False)
     for roi in rois:
         if roi.role in ("arena", "zone", "operant"):
-            for rtag, px_p in _roi_polys(roi):
+            for rtag, px_p in roi_polygons_xy(roi):
                 if calib is not None and calib.mode != "arena_frame_3d":
                     phys = _rc.map_pixels_to_physical(calib, px_p, camera_model=cam)[:, :2]
                 elif arena and (uv_r := arena.pixels_to_plane(px_p, camera_model=cam)) is not None:
@@ -392,7 +380,7 @@ def _collect_zones(
 
 
 def _populate_spatial(
-    com: np.ndarray, units: str, calib: CalOpt, arena: ArenaProp | None,
+    com: np.ndarray, units: str, in_3d: bool, calib: CalOpt, arena: ArenaProp | None,
     rois: Sequence[ROISpec], props: Sequence[PhysicalProp], cam: CamOpt,
     chs: dict[str, np.ndarray], cus: dict[str, str],
 ) -> tuple[str, ...]:  # fmt: skip
@@ -400,16 +388,19 @@ def _populate_spatial(
     fin_xy = np.all(np.isfinite(com_xy), axis=1)
     zones, walls = _collect_zones(calib, arena, rois, cam)
     active, best_a, z_names = np.where(fin_xy, 0.0, np.nan), np.full(n, np.inf), list[str]()
-    for idx1, (ztok, poly) in enumerate(zones, 1):
+    for idx1, (ztok, poly, holes) in enumerate(zones, 1):
         z_names.append(ztok)
         occ = np.full(n, np.nan)
         if np.any(fin_xy):
-            ins, _ = _pai._winding_and_edge_dist(com_xy[fin_xy], poly)
+            ins, _ = _pai._winding_and_edge_dist(com_xy[fin_xy], poly, holes)
             occ[fin_xy] = ins.astype(np.float64)
             pa, nxt = np.asarray(poly), np.roll(np.asarray(poly), -1, axis=0)
             ap = max(0.5 * abs(float((pa[:, 0] * nxt[:, 1] - nxt[:, 0] * pa[:, 1]).sum())), 1e-9)
+            wins = (ap < best_a[fin_xy] - 1e-6) | (
+                (np.abs(ap - best_a[fin_xy]) <= 1e-6) & (ztok == "target_hole")
+            )
             sel = np.zeros(n, dtype=bool)
-            sel[fin_xy] = ins & (ap < best_a[fin_xy])
+            sel[fin_xy] = ins & wins
             active[sel], best_a[sel] = float(idx1), ap
         ch_z = f"{c}_ch" if split_channel(c := f"in_zone_{ztok}") else c
         chs[ch_z], cus[ch_z] = occ, ""
@@ -423,11 +414,13 @@ def _populate_spatial(
         ch_p = f"{c}_ch" if split_channel(c := f"dist_to_{_san(prop.name) or 'prop'}") else c
         loc3, rad = _pai._sample_prop_locus_3d(prop)
         if len(loc3) > 0:
-            lu = _rc.map_3d_to_arena(calib, loc3) if (calib and calib.rigid_3d_transform) else loc3
-            d_p, _ = _pai._nearest_locus(com, lu, rad)
+            tr_l = transform_3d_locus_for_pose(prop, loc3, rad, units, in_3d, calib, arena, cam)
+            d_p = _pai._nearest_locus(com, tr_l[0], tr_l[1])[0] if tr_l else np.full(n, np.nan)
         elif isinstance(prop, ArenaProp):
             loc2, rad2 = _pai._sample_arena_locus_2d(prop)
-            d_p, _ = _pai._nearest_locus(com_xy, _arena_uv_to_phys(loc2, prop, calib, cam), rad2)
+            d_p, _ = _pai._nearest_locus(com_xy, arena_uv_to_physical(loc2, prop, calib, cam), rad2)
+        elif calib is not None and (p1 := map_1cam_prop_to_physical(prop, calib, cam)) is not None:
+            d_p, _ = _pai._nearest_locus(com, p1, 0.0)
         else:
             d_p = np.full(n, np.nan)
         chs[ch_p], cus[ch_p] = d_p, units
@@ -472,6 +465,14 @@ def evaluate_physical_mapped_pose(
         ("heading_arena_deg", hd, "deg"), ("angular_velocity_deg_s", omg, "deg/s"),
     ):  # fmt: skip
         chs[k], cus[k] = v, u
+    smp = np.asarray(next(iter(raw_tracks.values()), np.empty((0, 3))))
+    in_3d = (
+        smp.ndim == 2
+        and smp.shape[1] >= 3
+        and (calibration is None or calibration.mode == "arena_frame_3d")
+    )
     _populate_morphometry(n_rows, units, mapped, spec, hd, chs, cus)
-    z_names = _populate_spatial(com, units, calibration, arena, rois, props, camera_model, chs, cus)
+    z_names = _populate_spatial(
+        com, units, in_3d, calibration, arena, rois, props, camera_model, chs, cus
+    )
     return PhysicalMappedPoseResult(frames, times, units, mapped, p_spd, chs, cus, z_names, spec)
