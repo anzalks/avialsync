@@ -239,7 +239,7 @@ class ShowTimeSweeper(QObject):
     """
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        if isinstance(watched, QDialog) and event.type() == QEvent.Type.Show:
+        if event.type() == QEvent.Type.Show and isinstance(watched, QDialog):
             apply_accessibility(watched)
         # Never consume it: this observes, and the dialog must still be shown.
         return False

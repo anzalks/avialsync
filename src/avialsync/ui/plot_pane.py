@@ -1129,16 +1129,48 @@ class PlotPane(QWidget):
         self._start_page_job()
 
     def _request_uncull_page(self) -> None:
-        """Load page data only for newly scrolled-into-view rows lacking the current page."""
+        """Load page data only for newly visible/unculled rows lacking the current page."""
         if self.sweep_start is None or not self.channels or self._closed:
             return
-        if self._page_worker is None:
-            self._scroll_only_pending = True
+        if self._page_worker is not None and self._page_worker.generation != self._page_generation:
+            return
+        self._scroll_only_pending = True
         self._page_generation += 1
         if self._page_worker is not None:
             self._page_worker.cancel()
             return
         self._start_page_job()
+
+    def _any_visible_row_needs_page(self, *, stacked_unculled_only: bool = True) -> bool:
+        """Return True if any visible row lacks the current page and is not already in flight."""
+        if self.sweep_start is None or self._closed or not self.channels:
+            return False
+        if self._page_worker is not None and self._page_worker.generation != self._page_generation:
+            return False
+        budget = point_budget_for_width(int(self.graphics_layout.viewport().width()))
+        in_flight = (
+            {
+                id(row): key
+                for row, key in zip(self._requested_rows, self._requested_keys, strict=False)
+            }
+            if self._page_worker is not None
+            else {}
+        )
+        check_cull = (
+            stacked_unculled_only
+            and self._view_mode == PLOT_MODE_STACKED
+            and not self._draw_every_row
+            and self.isVisible()
+        )
+        for ch in self.channels:
+            if not ch.visible:
+                continue
+            if check_cull and ch.culled:
+                continue
+            key = self._channel_page_key(ch, budget)
+            if getattr(ch, "_loaded_page_key", None) != key and in_flight.get(id(ch)) != key:
+                return True
+        return False
 
     def _hold_rows_at_their_times(self) -> None:
         """Keep each row's samples at their true time until its new page arrives.
@@ -1497,7 +1529,7 @@ class PlotPane(QWidget):
         want = bool(visible)
         any_shown = False
         for ch in matched:
-            if want and (not ch.visible or getattr(ch, "_loaded_page_key", None) is None):
+            if want and not ch.visible:
                 any_shown = True
             ch.visible = want
             if not want:
@@ -1505,9 +1537,9 @@ class PlotPane(QWidget):
             apply_channel_visibility(ch)
         overlays_redrawn = self._relayout_rows()
         self._link_x_axes()
-        if any_shown and self.sweep_start is not None:
+        if any_shown and self._any_visible_row_needs_page(stacked_unculled_only=False):
             # The shown row's page comes from the worker like any other.
-            self.update_plots()
+            self._request_uncull_page()
         else:
             self._refresh_mode_view()
         if not overlays_redrawn:
@@ -1545,8 +1577,8 @@ class PlotPane(QWidget):
                 apply_channel_visibility(ch)
             overlays_redrawn = self._relayout_rows()
             self._link_x_axes()
-            if any_shown and self.sweep_start is not None:
-                self.update_plots()
+            if any_shown and self._any_visible_row_needs_page(stacked_unculled_only=False):
+                self._request_uncull_page()
             else:
                 self._refresh_mode_view()
             if not overlays_redrawn:
@@ -1567,8 +1599,8 @@ class PlotPane(QWidget):
             self._pinned_layout.setUpdatesEnabled(True)
             if not self._pending_rows:
                 self.graphics_layout.setUpdatesEnabled(True)
-        if any_shown and self.sweep_start is not None:
-            self.update_plots()
+        if any_shown and self._any_visible_row_needs_page(stacked_unculled_only=False):
+            self._request_uncull_page()
         else:
             self._refresh_mode_view()
         if not overlays_redrawn:
@@ -1879,16 +1911,12 @@ class PlotPane(QWidget):
         ``QResizeEvent`` arrives when rows come back; pushing ``resizeEvent``
         and ``activate`` here restores full viewport width and height at once.
         """
-        prev_min_h = self.graphics_layout.minimumHeight()
-        prev_h = self.graphics_layout.height()
         self._apply_stack_height()
+        ci_geom = self.graphics_layout.ci.geometry()
         if (
-            (
-                self.graphics_layout.minimumHeight() == prev_min_h
-                and self.graphics_layout.height() == prev_h
-            )
-            or self._plot_scroll.viewport().width() <= 0
-            or round(self.graphics_layout.ci.geometry().width()) != self.graphics_layout.width()
+            self._plot_scroll.viewport().width() <= 0
+            or round(ci_geom.width()) != self.graphics_layout.width()
+            or round(ci_geom.height()) != self.graphics_layout.height()
         ):
             self.graphics_layout.resizeEvent(None)
         if not self.graphics_layout.ci.layout.isActivated():
@@ -1930,15 +1958,8 @@ class PlotPane(QWidget):
         changed = bool(changed_p or changed_u)
         if changed:
             self._redraw_sweep_overlays()
-            if self.sweep_start is not None and not self._closed:
-                budget = point_budget_for_width(int(self.graphics_layout.viewport().width()))
-                if any(
-                    ch.visible
-                    and not ch.culled
-                    and getattr(ch, "_loaded_page_key", None) != self._channel_page_key(ch, budget)
-                    for ch in self.channels
-                ):
-                    self._request_uncull_page()
+            if self._any_visible_row_needs_page(stacked_unculled_only=True):
+                self._request_uncull_page()
         return changed
 
     @contextmanager

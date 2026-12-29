@@ -259,3 +259,45 @@ def test_a_page_whose_reads_stall_never_stalls_the_ui(
     assert page_s > CHANNELS * 0.015
     assert heartbeat.longest < PAGE_CALLBACK_S, f"UI held {heartbeat.longest * 1000:.0f} ms"
     _assert_rows_show_page(pane)
+
+
+def test_visibility_toggles_do_not_cancel_in_flight_page_or_requery_loaded_rows(
+    qtbot, ramp_cache: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Visibility toggles must not livelock an active page worker or re-read current rows."""
+    from avialsync.core.channel_reader import MappedChannelReader
+
+    pane = PlotPane()
+    qtbot.addWidget(pane)
+    pane.resize(1280, 320)
+    pane.show()
+    pane.load_channels(ramp_cache, [f"ch{index}" for index in range(CHANNELS)])
+    pane.wait_for_pending_rows()
+    pane.set_timeline_bounds(0.0, DURATION_S)
+    qtbot.waitUntil(lambda: _settled(pane), timeout=20_000)
+
+    original = MappedChannelReader.query
+
+    def paced(self: MappedChannelReader, *args: object, **kwargs: object):
+        time.sleep(0.004)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(MappedChannelReader, "query", paced)
+    pane.set_cursor(60.0, immediate=True)
+    gen_in_flight = pane._page_generation
+    assert pane._page_worker is not None
+
+    # No-op visible call and hiding rows (which unculls rows below the fold)
+    # must not cancel a page worker that already covers all 48 rows.
+    pane.set_channel_visible("ch0", True)
+    pane.set_channel_visible("ch1", False)
+    pane.set_channel_visible("ch3", False)
+    assert pane._page_generation == gen_in_flight
+
+    qtbot.waitUntil(lambda: _settled(pane), timeout=20_000)
+
+    # Re-showing a row that already holds the current sweep's page needs no worker.
+    pane.set_channel_visible("ch1", True)
+    assert pane._page_generation == gen_in_flight
+    assert pane._page_worker is None
+    _assert_rows_show_page(pane)
