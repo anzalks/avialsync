@@ -122,15 +122,18 @@ def _look_at_camera(name: str, az_deg: float, el_deg: float, distance_mm: float)
     forward = (target - cam_pos) / np.linalg.norm(target - cam_pos)
     right_raw = np.cross(forward, np.array([0.0, 0.0, 1.0], dtype=np.float64))
     right = right_raw / np.linalg.norm(right_raw)
-    r_world_to_cam = np.vstack((right, np.cross(forward, right), forward))
+    r_world_to_cam = np.ascontiguousarray(
+        np.vstack((right, np.cross(forward, right), forward)), dtype=np.float64
+    )
+    rotvec = np.array(Rotation.from_matrix(r_world_to_cam).as_rotvec(), dtype=np.float64, copy=True)
     matrix = np.array([[780.0, 0.0, 320.0], [0.0, 780.0, 180.0], [0.0, 0.0, 1.0]])
     return CameraModel(
         name=name,
         size=DEMO_CAMERA_SIZE,
         matrix=matrix,
         distortions=np.zeros(5, dtype=np.float64),
-        rotation=np.asarray(Rotation.from_matrix(r_world_to_cam).as_rotvec(), dtype=np.float64),
-        translation=np.asarray(-(r_world_to_cam @ cam_pos), dtype=np.float64),
+        rotation=rotvec,
+        translation=np.array(-(r_world_to_cam @ cam_pos), dtype=np.float64, copy=True),
     )
 
 
@@ -379,11 +382,6 @@ def _px2(point: np.ndarray) -> tuple[float, float]:
     return (float(point[0]), float(point[1]))
 
 
-RGB = tuple[int, int, int]
-Px2 = tuple[float, float]
-CapsuleItem = tuple[float, Px2, Px2, float, RGB, RGB]
-
-
 class DemoCameraRenderer:
     """Fast vectorized 3D-to-2D frame renderer for one calibrated demo camera."""
 
@@ -398,7 +396,9 @@ class DemoCameraRenderer:
         self, points: np.ndarray | Sequence[Sequence[float] | np.ndarray]
     ) -> tuple[np.ndarray, np.ndarray]:
         pts = np.atleast_2d(np.asarray(points, dtype=np.float64))
-        return self.camera.project(pts), (pts @ self._rot.T + self._trans)[:, 2]
+        cam_pts = pts @ self._rot.T + self._trans
+        px = self.camera.project_normalised(cam_pts[:, :2] / cam_pts[:, 2:3])
+        return px, cam_pts[:, 2]
 
     def _radius_px(self, radius_mm: float, depth_mm: float) -> float:
         return max(1.2, self._fx * radius_mm / max(depth_mm, 50.0))
@@ -442,13 +442,8 @@ class DemoCameraRenderer:
     def render_frame(self, t_master: float) -> np.ndarray:
         """Render one ``(360, 640, 3)`` RGB ``uint8`` frame at *t_master*."""
         frame = self._backdrop.copy()
-        p = world_pose_at(t_master)
-        v = visual_hindlimbs_at(t_master)
+        p, v = world_pose_at(t_master), visual_hindlimbs_at(t_master)
         sh_mid = 0.5 * (p["left_shoulder"] + p["right_shoulder"])
-        sh_pts, _ = self._project_depth([[v["pelvis_mid"][0], 0.0, 0.0], [p["head"][0], 0.0, 0.0]])
-        _draw_capsule(
-            frame, _px2(sh_pts[0]), _px2(sh_pts[1]), 10.5, (14, 18, 24), (14, 18, 24), 0.35
-        )
         paw_hi, paw_lo = (228, 188, 178), (150, 114, 106)
         body_specs = (
             (v["tail_base"], v["tail_mid1"], 2.5, (192, 162, 154), (122, 98, 92)),
@@ -475,11 +470,19 @@ class DemoCameraRenderer:
             (p["right_elbow"], p["right_paw"], 2.5, (242, 206, 168), (162, 128, 94)),
             (p["right_paw"], p["right_toe"], 2.0, (236, 196, 186), (156, 120, 112)),
         )
-        items: list[CapsuleItem] = []
-        for a3, b3, r_mm, hi, lo in body_specs:
-            seg, dep = self._project_depth([a3, b3])
-            dm = float(np.mean(dep))
-            items.append((dm, _px2(seg[0]), _px2(seg[1]), self._radius_px(r_mm, dm), hi, lo))
-        for _d, p0, p1, r_px, hi, lo in sorted(items, key=lambda it: -it[0]):
-            _draw_capsule(frame, p0, p1, r_px, hi, lo)
+        sh0 = (float(v["pelvis_mid"][0]), 0.0, 0.0)
+        sh1 = (float(p["head"][0]), 0.0, 0.0)
+        pts3d = np.array(
+            [sh0, sh1, *(pt for a3, b3, *_ in body_specs for pt in (a3, b3))], dtype=np.float64
+        )
+        px_all, dep_all = self._project_depth(pts3d)
+        _draw_capsule(
+            frame, _px2(px_all[0]), _px2(px_all[1]), 10.5, (14, 18, 24), (14, 18, 24), 0.35
+        )
+        dep_seg = 0.5 * (dep_all[2::2] + dep_all[3::2])
+        for idx in np.argsort(-dep_seg):
+            i = int(idx)
+            _a, _b, r_mm, hi, lo = body_specs[i]
+            p0, p1 = _px2(px_all[2 + 2 * i]), _px2(px_all[3 + 2 * i])
+            _draw_capsule(frame, p0, p1, self._radius_px(r_mm, float(dep_seg[i])), hi, lo)
         return frame

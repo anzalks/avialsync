@@ -22,8 +22,35 @@ from avialsync.core.prop_file import read_prop_records
 from avialsync.core.timeline import TimeMap
 from avialsync.loaders.video_standard import VideoStandardLoader
 from avialsync.ui import recovery
+from avialsync.ui.accessibility import unnamed_widgets
+from avialsync.ui.app_settings import app_settings
 from avialsync.ui.controllers import calibration_controller
 from avialsync.ui.main_window import MainWindow
+
+_GEOMETRY_SETTINGS_KEYS = (
+    "window/geometry",
+    "window/dock_state",
+    "inspector/page",
+    "splitter/horizontal",
+    "splitter/vertical",
+    "splitter/content",
+    "splitter/media",
+    "splitter/right_media",
+    "splitter/proportions_v2",
+    "splitter/proportions_v3",
+)
+
+
+@pytest.fixture(autouse=True)
+def _preserve_geometry_settings() -> Any:
+    settings = app_settings()
+    saved = {k: settings.value(k) for k in _GEOMETRY_SETTINGS_KEYS if settings.contains(k)}
+    yield
+    for key in _GEOMETRY_SETTINGS_KEYS:
+        if key in saved:
+            settings.setValue(key, saved[key])
+        else:
+            settings.remove(key)
 
 
 def test_demo_command_is_accepted() -> None:
@@ -270,18 +297,22 @@ def test_demo_quadruped_hindlimb_diagonal_gait_and_camera_bounds() -> None:
 
 
 def test_demo_progress_dialog_shows_status_and_log(qtbot: Any) -> None:
-    """First-run preparation is visible rather than appearing as a frozen window."""
+    """First-run preparation is visible, accessible, and inspectable."""
     parent = QWidget()
     qtbot.addWidget(parent)
     dialog = demo.DemoProgressDialog(parent)
     qtbot.addWidget(dialog)
-
-    dialog.update_progress(42, "Generating camera_2.mp4…")
-
-    assert dialog._progress.value() == 42
-    assert dialog._status.text() == "Generating camera_2.mp4…"
-    assert "camera_2.mp4" in dialog._log.toPlainText()
-    assert dialog.metaObject().indexOfSlot("update_progress(int,QString)") >= 0
+    dialog.show()
+    qtbot.waitExposed(dialog)
+    try:
+        dialog.update_progress(42, "Generating camera_2.mp4…")
+        assert unnamed_widgets(dialog) == []
+        assert dialog._progress.value() == 42
+        assert dialog._status.text() == "Generating camera_2.mp4…"
+        assert "camera_2.mp4" in dialog._log.toPlainText()
+        assert dialog.metaObject().indexOfSlot("update_progress(int,QString)") >= 0
+    finally:
+        dialog.close()
 
 
 def test_demo_launch_generates_first_run_inputs_in_a_worker(
@@ -412,6 +443,7 @@ def test_mainwindow_demo_load_enables_fix_tracker_original_tracking_and_props(
         )
         assert win._act_fix_tracker.isEnabled() is True
         assert win._act_show_original_tracker.isEnabled() is True
+        assert demo.demo_rig_settled(win) is True
         assert win.overlay_state.is_visible("tracking.points") is True
         assert win.overlay_state.is_visible("tracking.point_labels") is False
         assert win.overlay_state.is_visible("tracking.skeleton_2d") is False

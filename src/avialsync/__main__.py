@@ -144,7 +144,12 @@ def _launch_gui(args: argparse.Namespace) -> int:
     from PySide6.QtGui import QFileOpenEvent, QIcon
     from PySide6.QtWidgets import QApplication
 
-    from avialsync.demo import DEMO_CHANNEL_COUNT, DEMO_VIDEO_COUNT, DemoLaunch
+    from avialsync.demo import (
+        DEMO_CHANNEL_COUNT,
+        DEMO_VIDEO_COUNT,
+        DemoLaunch,
+        demo_rig_settled,
+    )
     from avialsync.ui.i18n import install_translator
     from avialsync.ui.main_window import MainWindow
     from avialsync.ui.theme import load_saved_font_size, load_saved_theme
@@ -215,9 +220,7 @@ def _launch_gui(args: argparse.Namespace) -> int:
             data_ready = (
                 len(win.plot_pane.channels) == DEMO_CHANNEL_COUNT
                 and len(win._pose_schemas) >= DEMO_VIDEO_COUNT
-                and not win.import_state.pending
-                and win.import_state.active_thread is None
-                and not win._job_manager.jobs()
+                and demo_rig_settled(win)
             )
             if videos_ready and data_ready:
                 if demo_launch is not None:
@@ -225,10 +228,18 @@ def _launch_gui(args: argparse.Namespace) -> int:
                 win.close()
                 return
             if time.monotonic() - smoke_started >= smoke_deadline:
+                cal = getattr(win, "_calibration_state", None)
+                n_cal = len(getattr(cal, "cameras", ())) if cal is not None else 0
+                n_props = len(win.props_app.store) if hasattr(win, "props_app") else 0
+                jobs = [job.label for job in win._job_manager.jobs()]
                 print(
                     "Demo smoke timed out: "
                     f"videos={len(panes)}/{DEMO_VIDEO_COUNT}, "
-                    f"channels={len(win.plot_pane.channels)}/{DEMO_CHANNEL_COUNT}",
+                    f"channels={len(win.plot_pane.channels)}/{DEMO_CHANNEL_COUNT}, "
+                    f"poses={len(win._pose_schemas)}/{DEMO_VIDEO_COUNT}, "
+                    f"cal={n_cal}/{DEMO_VIDEO_COUNT}, "
+                    f"props={n_props}/1, "
+                    f"jobs={jobs}",
                     file=sys.stderr,
                 )
                 app.exit(2)

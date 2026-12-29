@@ -14,6 +14,7 @@ from avialsync import demo
 from avialsync.ui import demo_splash, theme
 from avialsync.ui.about import project_urls
 from avialsync.ui.accessibility import unnamed_widgets
+from avialsync.ui.app_settings import app_settings
 from avialsync.ui.demo_splash import (
     DemoModeBadge,
     DemoSplashDialog,
@@ -29,6 +30,31 @@ from avialsync.ui.demo_splash_layout import (
 from avialsync.ui.design_tokens import ControlRole, role_of
 from avialsync.ui.i18n import untranslated_calls
 from avialsync.ui.main_window import MainWindow
+
+_GEOMETRY_SETTINGS_KEYS = (
+    "window/geometry",
+    "window/dock_state",
+    "inspector/page",
+    "splitter/horizontal",
+    "splitter/vertical",
+    "splitter/content",
+    "splitter/media",
+    "splitter/right_media",
+    "splitter/proportions_v2",
+    "splitter/proportions_v3",
+)
+
+
+@pytest.fixture(autouse=True)
+def _preserve_geometry_settings():
+    settings = app_settings()
+    saved = {k: settings.value(k) for k in _GEOMETRY_SETTINGS_KEYS if settings.contains(k)}
+    yield
+    for key in _GEOMETRY_SETTINGS_KEYS:
+        if key in saved:
+            settings.setValue(key, saved[key])
+        else:
+            settings.remove(key)
 
 
 @pytest.fixture

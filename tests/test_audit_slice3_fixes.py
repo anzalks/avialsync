@@ -53,6 +53,31 @@ from avialsync.ui.transport import TimelineEvidence, Transport, _EventLane
 from avialsync.ui.video_grid import VideoGrid
 from avialsync.ui.video_overlay import OverlayTrack
 
+_GEOMETRY_SETTINGS_KEYS = (
+    "window/geometry",
+    "window/dock_state",
+    "inspector/page",
+    "splitter/horizontal",
+    "splitter/vertical",
+    "splitter/content",
+    "splitter/media",
+    "splitter/right_media",
+    "splitter/proportions_v2",
+    "splitter/proportions_v3",
+)
+
+
+@pytest.fixture(autouse=True)
+def _preserve_geometry_settings():
+    settings = app_settings()
+    saved = {k: settings.value(k) for k in _GEOMETRY_SETTINGS_KEYS if settings.contains(k)}
+    yield
+    for key in _GEOMETRY_SETTINGS_KEYS:
+        if key in saved:
+            settings.setValue(key, saved[key])
+        else:
+            settings.remove(key)
+
 
 def _mouse(
     widget: QWidget,
@@ -478,40 +503,46 @@ def test_s3_layout_proportions_v2_and_empty_note_buttons(qtbot, monkeypatch) -> 
     settings.remove("splitter/proportions_v3")
     donor = MainWindow()
     qtbot.addWidget(donor)
-    donor._v_splitter.setSizes([116, 190])
-    settings.setValue("splitter/vertical", donor._v_splitter.saveState())
-    donor.close()
+    try:
+        donor._v_splitter.setSizes([116, 190])
+        settings.setValue("splitter/vertical", donor._v_splitter.saveState())
+    finally:
+        donor.close()
     win = MainWindow()
     qtbot.addWidget(win)
-    win.resize(1280, 800)
-    win.show()
-    QApplication.processEvents()
-    assert win.readout_panel.empty_note.button.isHidden()
-    assert win.message_panel._empty.button.isHidden()
-    assert win.readout_panel.empty_note.button.action is win._act_open_sensor
-    monkeypatch.setattr(win.video_grid, "pane_paths", lambda: ["/rec/cam.mp4"])
-    win._refresh_empty_state()
-    win._pane_proportions.reapply()
-    assert not win.readout_panel.empty_note.button.isHidden()
-    assert not win.message_panel._empty.button.isHidden()
-    videos, plots = win._v_splitter.sizes()
-    assert videos > 1.8 * plots
-    win._pane_resize_timer.stop()
-    win._pane_proportions.set_fractions(win._v_splitter, (0.58, 0.42))
-    win._pane_proportions.reapply()
-    session_controller.save_geometry(win)
-    win.close()
+    try:
+        win.resize(1280, 800)
+        win.show()
+        QApplication.processEvents()
+        assert win.readout_panel.empty_note.button.isHidden()
+        assert win.message_panel._empty.button.isHidden()
+        assert win.readout_panel.empty_note.button.action is win._act_open_sensor
+        monkeypatch.setattr(win.video_grid, "pane_paths", lambda: ["/rec/cam.mp4"])
+        win._refresh_empty_state()
+        win._pane_proportions.reapply()
+        assert not win.readout_panel.empty_note.button.isHidden()
+        assert not win.message_panel._empty.button.isHidden()
+        videos, plots = win._v_splitter.sizes()
+        assert videos > 1.8 * plots
+        win._pane_resize_timer.stop()
+        win._pane_proportions.set_fractions(win._v_splitter, (0.58, 0.42))
+        win._pane_proportions.reapply()
+        session_controller.save_geometry(win)
+    finally:
+        win.close()
     win2 = MainWindow()
     qtbot.addWidget(win2)
-    win2.resize(1280, 800)
-    win2.show()
-    QApplication.processEvents()
-    monkeypatch.setattr(win2.video_grid, "pane_paths", lambda: ["/rec/cam.mp4"])
-    win2._refresh_empty_state()
-    win2._pane_proportions.reapply()
-    v2, p2 = win2._v_splitter.sizes()
-    assert v2 / (v2 + p2) == pytest.approx(0.58, abs=0.02)
-    win2.close()
+    try:
+        win2.resize(1280, 800)
+        win2.show()
+        QApplication.processEvents()
+        monkeypatch.setattr(win2.video_grid, "pane_paths", lambda: ["/rec/cam.mp4"])
+        win2._refresh_empty_state()
+        win2._pane_proportions.reapply()
+        v2, p2 = win2._v_splitter.sizes()
+        assert v2 / (v2 + p2) == pytest.approx(0.58, abs=0.02)
+    finally:
+        win2.close()
 
 
 class _StubVideoLoader(VideoSource):

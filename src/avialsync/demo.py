@@ -48,9 +48,7 @@ SENSOR_CHANNEL_NAMES = ("Accel_X", "Accel_Y", "Gyro_Z", "Steering_Angle")
 EPHYS_CHANNEL_NAMES = ("Electrode_1", "TTL")
 SENSOR_HEADER = ",".join(("time", *SENSOR_CHANNEL_NAMES))
 EPHYS_HEADER = ",".join(("time", *EPHYS_CHANNEL_NAMES))
-TRACKING_COLUMN_COUNT = len(demo_scene.TRACKING_PART_NAMES) * len(
-    demo_scene.TRACKING_3D_PART_FIELDS
-)
+TRACKING_COLUMN_COUNT = len(demo_scene.TRACKING_PART_NAMES) * 4
 TRACKING_HEADER = ",".join(["scorer"] + [demo_scene.TRACKING_SCORER] * TRACKING_COLUMN_COUNT)
 DEMO_CHANNEL_COUNT = len(SENSOR_CHANNEL_NAMES) + len(EPHYS_CHANNEL_NAMES)
 _SENSOR_UNITS = {"Accel_X": "m/s²", "Accel_Y": "m/s²", "Gyro_Z": "deg/s", "Steering_Angle": "deg"}
@@ -229,7 +227,8 @@ def ensure_demo_data(
     return DemoData(vids, sensors, ephys, tracking, pose_2d)
 
 
-def _demo_rig_settled(window: Any) -> bool:
+def demo_rig_settled(window: Any) -> bool:
+    """Return whether demo calibration, physical props, imports, and jobs have settled."""
     cal = getattr(window, "_calibration_state", None)
     imp, jm = getattr(window, "import_state", None), getattr(window, "_job_manager", None)
     cal_ok = cal is not None and len(getattr(cal, "cameras", ())) >= DEMO_VIDEO_COUNT
@@ -249,8 +248,7 @@ def _activate_demo_rig_overlays(window: Any, video_count: int = DEMO_VIDEO_COUNT
     from avialsync.ui.controllers import calibration_controller, rig_paths
 
     gen = getattr(getattr(window, "session_runtime", None), "generation", None)
-    started, adopted_once = time.perf_counter(), False
-    timer = QTimer(window)
+    started, adopted_once, timer = time.perf_counter(), False, QTimer(window)
     timer.setInterval(50)
 
     def _poll() -> None:
@@ -266,7 +264,7 @@ def _activate_demo_rig_overlays(window: Any, video_count: int = DEMO_VIDEO_COUNT
             if hasattr(window, "props_app"):
                 window.props_app.adopt()
                 window.props_app.refresh()
-        settled = _demo_rig_settled(window)
+        settled = demo_rig_settled(window)
         if settled and hasattr(window, "props_app"):
             window.props_app.refresh()
         if hasattr(window, "_refresh_action_availability"):
@@ -318,7 +316,9 @@ class DemoProgressDialog(QtWidgets.QDialog):
         layout = QtWidgets.QVBoxLayout(self)
         self._status = QtWidgets.QLabel(tr("Starting demo preparation…"))
         self._progress = QtWidgets.QProgressBar()
+        self._progress.setAccessibleName(tr("Demo preparation progress"))
         self._log = QtWidgets.QTextEdit(readOnly=True)
+        self._log.setAccessibleName(tr("Demo preparation log"))
         self._log.setMinimumHeight(120)
         self._cancel = QtWidgets.QPushButton(tr("Cancel"))
         buttons = QtWidgets.QHBoxLayout()
@@ -461,7 +461,7 @@ class DemoLaunch(QObject):
             return
         poses_ok = len(getattr(self._window, "_pose_schemas", ())) >= DEMO_VIDEO_COUNT
         ws_ok = demo_workspace_ready(self._window, DEMO_VIDEO_COUNT, DEMO_CHANNEL_COUNT)
-        ready = ws_ok and poses_ok and _demo_rig_settled(self._window)
+        ready = ws_ok and poses_ok and demo_rig_settled(self._window)
         if ready or (time.perf_counter() - self._ready_started) >= _SPLASH_READY_DEADLINE_S:
             self._ready_timer.stop()
             if (props := getattr(self._window, "_pane_proportions", None)) is not None:
@@ -470,12 +470,13 @@ class DemoLaunch(QObject):
 
     @Slot()
     def _present_splash(self) -> None:
-        if not self._cancelled and not self._shutting_down and not _window_closing(self._window):
-            self._close_splash()
-            notifications = getattr(self._window, "notifications", None)
-            if notifications is not None and not getattr(notifications, "is_sticky", False):
-                notifications.clear()
-            self._splash_dialog = show_demo_splash(self._window)
+        if self._cancelled or self._shutting_down or _window_closing(self._window):
+            return
+        self._close_splash()
+        n = getattr(self._window, "notifications", None)
+        if n is not None and not getattr(n, "is_sticky", False):
+            n.clear()
+        self._splash_dialog = show_demo_splash(self._window)
 
     @Slot()
     def _close_splash(self) -> None:
