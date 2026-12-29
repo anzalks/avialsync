@@ -1232,18 +1232,26 @@ class PlotPane(QWidget):
             self.graphics_layout.setUpdatesEnabled(False)
             self._pinned_layout.setUpdatesEnabled(False)
         try:
+            stacked_live = (
+                self._view_mode == PLOT_MODE_STACKED
+                and not self._draw_every_row
+                and self.isVisible()
+            )
             for index, x, y in page.rows:
                 if index >= len(self._requested_rows):
                     continue
                 channel = self._requested_rows[index]
                 if id(channel) not in alive:
                     continue
-                channel.curve.setData(x, y)
                 if channel.curve.pos().x() != 0.0:
                     channel.curve.setPos(0.0, 0.0)
                 channel.page_t0 = page.t0
                 if index < len(self._requested_keys):
                     channel._loaded_page_key = self._requested_keys[index]  # type: ignore[attr-defined]
+                if stacked_live and channel.culled:
+                    channel.curve.set_deferred_data(x, y)
+                    continue
+                channel.curve.setData(x, y)
                 if channel.y_mode == Y_AUTO or (
                     channel.y_mode == Y_FIT_ONCE and channel.y_range is None
                 ):
@@ -1486,22 +1494,24 @@ class PlotPane(QWidget):
         matched = self._matching(channel)
         if not matched:
             return
+        want = bool(visible)
         any_shown = False
         for ch in matched:
-            if visible and (not ch.visible or getattr(ch, "_loaded_page_key", None) is None):
+            if want and (not ch.visible or getattr(ch, "_loaded_page_key", None) is None):
                 any_shown = True
-            ch.visible = visible
-            if not visible:
+            ch.visible = want
+            if not want:
                 ch.plot_item.setXLink(None)
             apply_channel_visibility(ch)
-        self._relayout_rows()
+        overlays_redrawn = self._relayout_rows()
         self._link_x_axes()
         if any_shown and self.sweep_start is not None:
             # The shown row's page comes from the worker like any other.
             self.update_plots()
         else:
             self._refresh_mode_view()
-        self._redraw_sweep_overlays()
+        if not overlays_redrawn:
+            self._redraw_sweep_overlays()
         self._emit_visible_sources()
 
     def set_channels_visible(
@@ -1533,13 +1543,14 @@ class PlotPane(QWidget):
                 if not visible:
                     ch.plot_item.setXLink(None)
                 apply_channel_visibility(ch)
-            self._relayout_rows()
+            overlays_redrawn = self._relayout_rows()
             self._link_x_axes()
             if any_shown and self.sweep_start is not None:
                 self.update_plots()
             else:
                 self._refresh_mode_view()
-            self._redraw_sweep_overlays()
+            if not overlays_redrawn:
+                self._redraw_sweep_overlays()
             self._emit_visible_sources()
             return
         self.graphics_layout.setUpdatesEnabled(False)
@@ -1550,9 +1561,7 @@ class PlotPane(QWidget):
                 if not visible:
                     ch.plot_item.setXLink(None)
                 apply_channel_visibility(ch)
-            self._relayout_rows()
-            self._cull_timer.stop()
-            self._cull_offscreen_rows()
+            overlays_redrawn = self._relayout_rows()
             self._link_x_axes()
         finally:
             self._pinned_layout.setUpdatesEnabled(True)
@@ -1562,7 +1571,8 @@ class PlotPane(QWidget):
             self.update_plots()
         else:
             self._refresh_mode_view()
-        self._redraw_sweep_overlays()
+        if not overlays_redrawn:
+            self._redraw_sweep_overlays()
         self._emit_visible_sources()
 
     def set_center_playhead(self, enabled: bool) -> None:
@@ -1856,7 +1866,7 @@ class PlotPane(QWidget):
         if master_changed or any_linked:
             self._configure_shared_x_range()
 
-    def _relayout_rows(self) -> None:
+    def _relayout_rows(self) -> bool:
         """Re-apply everything that depends on which rows are visible.
 
         The visible set changes in exactly four places -- a load finishing, a
@@ -1881,19 +1891,24 @@ class PlotPane(QWidget):
             or round(self.graphics_layout.ci.geometry().width()) != self.graphics_layout.width()
         ):
             self.graphics_layout.resizeEvent(None)
-        self.graphics_layout.ci.layout.activate()
+        if not self.graphics_layout.ci.layout.isActivated():
+            self.graphics_layout.ci.layout.activate()
         if self._pinned_layout.isVisible():
             self._pinned_layout.resizeEvent(None)
             self._pinned_layout.ci.layout.activate()
         self._update_axis_visibility()
         self._cull_timer.stop()
-        self._cull_offscreen_rows()
+        return self._cull_offscreen_rows_now()
 
     @Slot()
     def _cull_offscreen_rows(self) -> None:
         """Hide the data items of rows more than a viewport out of view."""
+        self._cull_offscreen_rows_now()
+
+    def _cull_offscreen_rows_now(self) -> bool:
+        """Synchronously cull offscreen rows and return whether overlays were redrawn."""
         if self._pending_rows and not self._draw_every_row:
-            return
+            return False
         height = self._plot_scroll.viewport().height()
         if self._draw_every_row or not self.isVisible() or height <= 0:
             top, bottom = -math.inf, math.inf
@@ -1912,7 +1927,8 @@ class PlotPane(QWidget):
         changed_u = cull_offscreen_rows(
             unpinned, top, bottom, phase=position.phase, sweep_start=self.sweep_start
         )
-        if changed_p or changed_u:
+        changed = bool(changed_p or changed_u)
+        if changed:
             self._redraw_sweep_overlays()
             if self.sweep_start is not None and not self._closed:
                 budget = point_budget_for_width(int(self.graphics_layout.viewport().width()))
@@ -1923,6 +1939,7 @@ class PlotPane(QWidget):
                     for ch in self.channels
                 ):
                     self._request_uncull_page()
+        return changed
 
     @contextmanager
     def every_row_drawn(self) -> Iterator[None]:

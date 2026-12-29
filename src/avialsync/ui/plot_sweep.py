@@ -41,6 +41,31 @@ class SweepCurveItem(pg.PlotCurveItem):
         super().__init__(**kwargs)
         self._sweep_position = 0.0
         self._reveal_enabled = True
+        self._pending_xy: tuple[Any, Any] | None = None
+
+    def setData(self, *args: Any, **kwargs: Any) -> None:  # noqa: N802
+        """Clear any deferred off-screen payload when installing curve data directly."""
+        self._pending_xy = None
+        super().setData(*args, **kwargs)
+
+    def set_deferred_data(self, x: Any, y: Any) -> None:
+        """Stage ``(x, y)`` without building a ``QPainterPath`` while culled off-screen."""
+        self._pending_xy = (x, y)
+
+    def flush_deferred_data(self) -> bool:
+        """Materialize staged off-screen curve data into PyQtGraph's path item."""
+        if self._pending_xy is None:
+            return False
+        x, y = self._pending_xy
+        self._pending_xy = None
+        super().setData(x, y)
+        return True
+
+    def getData(self) -> Any:  # noqa: N802
+        """Return staged ``(x, y)`` immediately even before the curve is unculled."""
+        if self._pending_xy is not None:
+            return self._pending_xy
+        return super().getData()
 
     def set_sweep_position(self, position: float) -> None:
         """Move the paint clip without rebuilding or re-querying curve data."""
@@ -58,6 +83,7 @@ class SweepCurveItem(pg.PlotCurveItem):
 
     def paint(self, painter: Any, option: Any, widget: Any = None) -> None:
         """Paint only data at or left of the sweep edge."""
+        self.flush_deferred_data()
         if not self._reveal_enabled:
             super().paint(painter, option, widget)
             return

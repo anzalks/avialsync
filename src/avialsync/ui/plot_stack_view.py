@@ -3,8 +3,9 @@
 from collections.abc import Callable
 
 import pyqtgraph as pg
+from PySide6.QtCore import QRectF
 from PySide6.QtGui import QResizeEvent
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QGraphicsView, QWidget
 from shiboken6 import isValid
 
 
@@ -35,7 +36,22 @@ class PlotStackView(pg.GraphicsLayoutWidget):
         for view, _blocked in states:
             view.blockLink(True)
         try:
-            super().resizeEvent(event)
+            if (
+                event is not None
+                and event.oldSize().isValid()
+                and event.oldSize().width() == event.size().width()
+                and bool(getattr(self, "autoPixelRange", False))
+                and self.transform().isIdentity()
+            ):
+                new_rect = QRectF(0.0, 0.0, float(self.size().width()), float(self.size().height()))
+                self.range = new_rect
+                self.setSceneRect(new_rect)
+                central = getattr(self, "centralWidget", None)
+                if central is not None:
+                    central.setGeometry(new_rect)
+                QGraphicsView.resizeEvent(self, event)
+            else:
+                super().resizeEvent(event)
         finally:
             for view, blocked in states:
                 view.blockLink(blocked)

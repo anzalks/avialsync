@@ -259,6 +259,13 @@ def cull_offscreen_rows(
         if was_culled != channel.culled:
             changed = True
         if near:
+            if channel.curve.flush_deferred_data() and (
+                channel.y_mode == Y_AUTO
+                or (channel.y_mode == Y_FIT_ONCE and channel.y_range is None)
+            ):
+                fit_channel_y(channel)
+                if channel.y_mode == Y_FIT_ONCE and channel.y_range is not None:
+                    channel.y_mode = Y_MANUAL
             if was_culled and sweep_start is not None and channel.page_t0 is not None:
                 channel.curve.setPos(channel.page_t0 - sweep_start, 0.0)
             if phase is not None:

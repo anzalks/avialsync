@@ -151,7 +151,11 @@ class ReadoutPanel(QWidget):
         self._scroll.setWidget(self._content)
         self._content.setAutoFillBackground(False)
 
-        self._rows: dict[ChannelKey, tuple[MappedChannelReader, _ChannelReadout | None]] = {}
+        self._mounted_rows: dict[
+            ChannelKey, tuple[MappedChannelReader, _ChannelReadout | None]
+        ] = {}
+        self._flat_pool: dict[ChannelKey, _ChannelReadout] = {}
+        self._flat_order: list[ChannelKey] = []
         self._labels: dict[ChannelKey, str] = {}
         self._compact_labels: dict[ChannelKey, str] = {}
         self._units: dict[ChannelKey, str] = {}
@@ -161,6 +165,7 @@ class ReadoutPanel(QWidget):
         self._signal_headers: list[QWidget] = []
         self._cursor_time: float | None = None
         self._cursor_dirty = False
+        self._sources_dirty = False
 
         self._overflow_lbl = QLabel(self._signals_box)
         self._overflow_lbl.setWordWrap(True)
@@ -191,8 +196,22 @@ class ReadoutPanel(QWidget):
 
         self._refresh_empty()
 
+    @property
+    def _rows(self) -> dict[ChannelKey, tuple[MappedChannelReader, _ChannelReadout | None]]:
+        if self._sources_dirty:
+            self._rebuild_sources()
+        return self._mounted_rows
+
+    @_rows.setter
+    def _rows(
+        self, value: dict[ChannelKey, tuple[MappedChannelReader, _ChannelReadout | None]]
+    ) -> None:
+        self._mounted_rows = value
+
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
+        if self._sources_dirty:
+            self._rebuild_sources()
         if self._cursor_dirty:
             self._flush_cursor()
 
@@ -203,20 +222,99 @@ class ReadoutPanel(QWidget):
         readers: list[MappedChannelReader],
         units: dict[ChannelKey, str] | None = None,
     ) -> None:
-        """Rebuild grouped signal sections from the active *readers*."""
-        self._readers = list(readers)
+        """Rebuild grouped signal sections from the active *readers* (deferred while hidden)."""
+        new_readers = list(readers)
+        units_changed = units is not None and dict(units) != self._units
         if units is not None:
             self._units = dict(units)
-        labels = disambiguate([reader.key for reader in readers])
-        self._labels = labels
-        previous = self._rows
+        if (
+            not self._sources_dirty
+            and not units_changed
+            and len(new_readers) == len(self._readers)
+            and all(a is b for a, b in zip(new_readers, self._readers, strict=False))
+        ):
+            return
+        self._readers = new_readers
+        if self.parentWidget() is not None and self.window().isVisible() and not self.isVisible():
+            self._sources_dirty = True
+            self._labels = disambiguate([r.key for r in new_readers])
+            self._cursor_dirty = self._cursor_time is not None
+            self._refresh_empty()
+            return
+        if not units_changed and self._try_fast_flat_visibility_update(new_readers):
+            return
+        self._rebuild_sources()
+
+    def _try_fast_flat_visibility_update(self, new_readers: list[MappedChannelReader]) -> bool:
+        """Toggle visibility in place when *new_readers* is an ordered flat subset."""
+        if not self._flat_pool or self._sources_dirty:
+            return False
+        new_keys = [reader.key for reader in new_readers]
+        key_set = set(new_keys)
+        if not (key_set <= set(self._flat_pool)):
+            return False
+        if new_keys != [key for key in self._flat_order if key in key_set]:
+            return False
+
+        prev_mounted = self._mounted_rows
+        self._labels = disambiguate(new_keys)
+        self._filter_edit.setVisible(len(new_readers) > _FILTER_THRESHOLD)
+        query = self._filter_edit.text().strip()
+        for key, row in self._flat_pool.items():
+            want_vis = key in key_set and (not query or matches_filter(key.channel_id, query))
+            if row.isHidden() == want_vis:
+                row.setVisible(want_vis)
+        self._mounted_rows = {
+            reader.key: (reader, self._flat_pool[reader.key]) for reader in new_readers
+        }
+        if self._cursor_time is not None:
+            if self.parentWidget() is not None and not self.isVisible():
+                self._cursor_dirty = True
+            elif self._cursor_dirty:
+                self._flush_cursor()
+            else:
+                self._sample_changed_flat_rows(new_readers, prev_mounted, self._cursor_time)
+        self._refresh_empty()
+        return True
+
+    def _sample_changed_flat_rows(
+        self,
+        new_readers: list[MappedChannelReader],
+        prev_mounted: dict[ChannelKey, tuple[MappedChannelReader, _ChannelReadout | None]],
+        cursor_time: float,
+    ) -> None:
+        for reader in new_readers:
+            prev_entry = prev_mounted.get(reader.key)
+            if prev_entry is not None and prev_entry[0] is reader:
+                continue
+            row = self._flat_pool[reader.key]
+            try:
+                sample = _display_sample(reader, cursor_time)
+                if sample is None:
+                    row.set_value(None)
+                else:
+                    row.set_value(sample[1], sample[0])
+            except Exception:
+                row.set_value(None)
+
+    def _rebuild_sources(self) -> None:
+        """Mount grouped signal rows for ``self._readers`` immediately."""
+        self._sources_dirty = False
+        readers = self._readers
+        self._labels = disambiguate([reader.key for reader in readers])
+        previous_widgets: dict[ChannelKey, _ChannelReadout] = dict(self._flat_pool)
+        for key, (_prev_reader, old_row) in self._mounted_rows.items():
+            if old_row is not None:
+                previous_widgets[key] = old_row
+        self._flat_pool.clear()
+        self._flat_order.clear()
         next_rows: dict[ChannelKey, tuple[MappedChannelReader, _ChannelReadout | None]] = {}
 
         self._content.setUpdatesEnabled(False)
         try:
-            self._teardown_signal_widgets(previous)
+            self._teardown_signal_widgets(previous_widgets)
             self._filter_edit.setVisible(len(readers) > _FILTER_THRESHOLD)
-            mounted = self._build_grouped_signals(readers, previous, next_rows)
+            mounted = self._build_grouped_signals(readers, previous_widgets, next_rows)
             if len(readers) > _MAX_WIDGET_ROWS and mounted >= _MAX_WIDGET_ROWS:
                 extra = len(readers) - mounted
                 self._overflow_lbl.setText(
@@ -224,10 +322,21 @@ class ReadoutPanel(QWidget):
                 )
                 self._overflow_lbl.setVisible(True)
                 self._signals_layout.addWidget(self._overflow_lbl)
-            for _, stale_row in previous.values():
-                if stale_row is not None:
-                    stale_row.deleteLater()
-            self._rows = next_rows
+            for stale_row in previous_widgets.values():
+                stale_row.deleteLater()
+            self._mounted_rows = next_rows
+            if (
+                next_rows
+                and not self._group_sections
+                and not self._signal_headers
+                and not self._overflow_lbl.isVisible()
+                and len({key.source_id for key in next_rows}) == 1
+                and all(row is not None for _r, row in next_rows.values())
+            ):
+                self._flat_pool = {
+                    key: row for key, (_r, row) in next_rows.items() if row is not None
+                }
+                self._flat_order = list(next_rows)
             if self._filter_edit.text().strip():
                 self._apply_filter(self._filter_edit.text())
             self._cursor_dirty = self._cursor_time is not None
@@ -239,13 +348,12 @@ class ReadoutPanel(QWidget):
 
     def _teardown_signal_widgets(
         self,
-        previous: dict[ChannelKey, tuple[MappedChannelReader, _ChannelReadout | None]],
+        previous_widgets: dict[ChannelKey, _ChannelReadout],
     ) -> None:
         self._signals_layout.removeWidget(self._overflow_lbl)
         self._overflow_lbl.setVisible(False)
-        for _, old_row in previous.values():
-            if old_row is not None:
-                old_row.setParent(None)
+        for old_row in previous_widgets.values():
+            old_row.setParent(None)
         for section, _keys in self._group_sections:
             self._signals_layout.removeWidget(section)
             section.deleteLater()
@@ -259,7 +367,7 @@ class ReadoutPanel(QWidget):
     def _build_grouped_signals(
         self,
         readers: list[MappedChannelReader],
-        previous: dict[ChannelKey, tuple[MappedChannelReader, _ChannelReadout | None]],
+        previous_widgets: dict[ChannelKey, _ChannelReadout],
         next_rows: dict[ChannelKey, tuple[MappedChannelReader, _ChannelReadout | None]],
     ) -> int:
         by_source: dict[str, list[MappedChannelReader]] = {}
@@ -302,7 +410,7 @@ class ReadoutPanel(QWidget):
                         r,
                         parts[-1],
                         self._signals_layout,
-                        previous,
+                        previous_widgets,
                         next_rows,
                         mounted,
                         indent_px=0,
@@ -338,7 +446,7 @@ class ReadoutPanel(QWidget):
                         r,
                         parts[-1],
                         section.body_layout,
-                        previous,
+                        previous_widgets,
                         next_rows,
                         mounted,
                         indent_px=10,
@@ -350,7 +458,7 @@ class ReadoutPanel(QWidget):
         reader: MappedChannelReader,
         leaf_name: str,
         target_layout: QVBoxLayout,
-        previous: dict[ChannelKey, tuple[MappedChannelReader, _ChannelReadout | None]],
+        previous_widgets: dict[ChannelKey, _ChannelReadout],
         next_rows: dict[ChannelKey, tuple[MappedChannelReader, _ChannelReadout | None]],
         mounted_so_far: int,
         *,
@@ -359,12 +467,10 @@ class ReadoutPanel(QWidget):
         key = reader.key
         unit = self._unit_for(key)
         summary_name = self._labels.get(key, key.channel_id)
-        reused = previous.pop(key, None)
-        old_widget = reused[1] if reused is not None else None
+        old_widget = previous_widgets.pop(key, None)
         if mounted_so_far < _MAX_WIDGET_ROWS:
             if old_widget is not None:
                 row = old_widget
-                row.setParent(self._signals_box)
                 row.configure(leaf_name, unit, summary_name=summary_name, indent_px=indent_px)
             else:
                 row = _ChannelReadout(
@@ -375,6 +481,8 @@ class ReadoutPanel(QWidget):
                     indent_px=indent_px,
                 )
             target_layout.addWidget(row)
+            if old_widget is not None:
+                row.setVisible(True)
             next_rows[key] = (reader, row)
             return 1
         if old_widget is not None:
@@ -462,6 +570,8 @@ class ReadoutPanel(QWidget):
 
     def textual_summary(self) -> str:
         """Return a screen-reader-friendly and copyable text view of current values."""
+        if self._sources_dirty:
+            self._rebuild_sources()
         if self._cursor_dirty:
             self._flush_cursor()
         if self._cursor_time is None:
@@ -522,7 +632,8 @@ class ReadoutPanel(QWidget):
 
     def _refresh_empty(self) -> None:
         has_values = bool(
-            self._rows
+            self._readers
+            or self._mounted_rows
             or self._cam_rows
             or self._delta_rows
             or self._stats_rows
@@ -612,6 +723,8 @@ class ReadoutPanel(QWidget):
         camera_states: list[tuple[str, float, float]] | None = None,
     ) -> None:
         """Show Δt and Δvalue per channel between measure points A and B."""
+        if self._sources_dirty:
+            self._rebuild_sources()
         self._content.setUpdatesEnabled(False)
         self._extras_box.setVisible(False)
         try:
