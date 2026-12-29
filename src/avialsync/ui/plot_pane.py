@@ -1486,14 +1486,17 @@ class PlotPane(QWidget):
         matched = self._matching(channel)
         if not matched:
             return
+        any_shown = False
         for ch in matched:
+            if visible and (not ch.visible or getattr(ch, "_loaded_page_key", None) is None):
+                any_shown = True
             ch.visible = visible
             if not visible:
                 ch.plot_item.setXLink(None)
             apply_channel_visibility(ch)
         self._relayout_rows()
         self._link_x_axes()
-        if visible and self.sweep_start is not None:
+        if any_shown and self.sweep_start is not None:
             # The shown row's page comes from the worker like any other.
             self.update_plots()
         else:
@@ -1822,30 +1825,36 @@ class PlotPane(QWidget):
             scene.prepareForPaint()
 
     def _link_x_axes(self) -> None:
-        self._master_plot = next(
+        prev_master = self._master_plot
+        new_master = next(
             (ch.plot_item for ch in self.channels if ch.visible),
             None,
         )
-        if self._master_plot is None:
+        self._master_plot = new_master
+        if new_master is None:
             for ch in self.channels:
-                ch.plot_item.setXLink(None)
+                if ch.plot_item.vb.linkedView(0) is not None:
+                    ch.plot_item.setXLink(None)
             return
-        self._master_plot.layout.activate()
-        if self.window_duration > 0:
-            self._master_plot.setXRange(0.0, self.window_duration, padding=0)
+        master_changed = new_master is not prev_master
+        if master_changed:
+            new_master.layout.activate()
+            if self.window_duration > 0:
+                new_master.setXRange(0.0, self.window_duration, padding=0)
+        any_linked = False
         for ch in self.channels:
-            if not ch.visible:
-                ch.plot_item.setXLink(None)
+            if not ch.visible or ch.plot_item == new_master:
+                if ch.plot_item.vb.linkedView(0) is not None:
+                    ch.plot_item.setXLink(None)
                 continue
-            if ch.plot_item == self._master_plot:
-                ch.plot_item.setXLink(None)
-                continue
-            if ch.plot_item.vb.linkedView(0) is not self._master_plot.vb:
+            if ch.plot_item.vb.linkedView(0) is not new_master.vb:
                 ch.plot_item.layout.activate()
                 if self.window_duration > 0:
                     ch.plot_item.setXRange(0.0, self.window_duration, padding=0)
-                ch.plot_item.setXLink(self._master_plot)
-        self._configure_shared_x_range()
+                ch.plot_item.setXLink(new_master)
+                any_linked = True
+        if master_changed or any_linked:
+            self._configure_shared_x_range()
 
     def _relayout_rows(self) -> None:
         """Re-apply everything that depends on which rows are visible.
@@ -1860,14 +1869,25 @@ class PlotPane(QWidget):
         ``QResizeEvent`` arrives when rows come back; pushing ``resizeEvent``
         and ``activate`` here restores full viewport width and height at once.
         """
+        prev_min_h = self.graphics_layout.minimumHeight()
+        prev_h = self.graphics_layout.height()
         self._apply_stack_height()
-        self.graphics_layout.resizeEvent(None)
+        if (
+            (
+                self.graphics_layout.minimumHeight() == prev_min_h
+                and self.graphics_layout.height() == prev_h
+            )
+            or self._plot_scroll.viewport().width() <= 0
+            or round(self.graphics_layout.ci.geometry().width()) != self.graphics_layout.width()
+        ):
+            self.graphics_layout.resizeEvent(None)
         self.graphics_layout.ci.layout.activate()
         if self._pinned_layout.isVisible():
             self._pinned_layout.resizeEvent(None)
             self._pinned_layout.ci.layout.activate()
         self._update_axis_visibility()
-        self._cull_timer.start()
+        self._cull_timer.stop()
+        self._cull_offscreen_rows()
 
     @Slot()
     def _cull_offscreen_rows(self) -> None:
@@ -1937,7 +1957,13 @@ class PlotPane(QWidget):
         wanted = sum(channel.row_height for channel in visible)
         if visible:
             wanted += spacing * (len(visible) - 1) + top + bottom
-        self.graphics_layout.setMinimumHeight(math.ceil(wanted))
+        min_h = math.ceil(wanted)
+        self.graphics_layout.setMinimumHeight(min_h)
+        vp_h = self._plot_scroll.viewport().height()
+        if vp_h > 0 and self.graphics_layout.width() > 0:
+            target_h = max(vp_h, min_h)
+            if self.graphics_layout.height() != target_h:
+                self.graphics_layout.resize(self.graphics_layout.width(), target_h)
 
         pinned_vis = [
             channel for channel in self.channels if channel.visible and channel.pinned_in_layout
@@ -1964,8 +1990,11 @@ class PlotPane(QWidget):
         pinned_vis = [ch for ch in self.channels if ch.visible and ch.pinned_in_layout]
         bottom = unpinned_vis[-1] if unpinned_vis else (pinned_vis[-1] if pinned_vis else None)
         for channel in self.channels:
-            axis = channel.plot_item.getAxis("bottom")
             show = channel is bottom
+            if getattr(channel, "_bottom_axis_shown", None) == show:
+                continue
+            channel._bottom_axis_shown = show  # type: ignore[attr-defined]
+            axis = channel.plot_item.getAxis("bottom")
             axis.setStyle(showValues=show)
             axis.showLabel(show)
             # Recomputing the SI prefix rewrites the axis label's HTML on every

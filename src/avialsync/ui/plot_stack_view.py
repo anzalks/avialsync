@@ -25,6 +25,8 @@ class PlotStackView(pg.GraphicsLayoutWidget):
 
     def resizeEvent(self, event: QResizeEvent | None) -> None:
         """Restore pre-existing link blocks even if the layout raises."""
+        ci_before = getattr(self, "ci", None)
+        prev_ci_width = ci_before.geometry().width() if ci_before is not None else -1.0
         states = [
             (view, view.linksBlocked)
             for view in self._views()
@@ -37,10 +39,12 @@ class PlotStackView(pg.GraphicsLayoutWidget):
         finally:
             for view, blocked in states:
                 view.blockLink(blocked)
+        ci_after = getattr(self, "ci", None)
+        curr_ci_width = ci_after.geometry().width() if ci_after is not None else 0.0
         width_changed = (
-            event is None
-            or not event.oldSize().isValid()
-            or event.oldSize().width() != event.size().width()
+            round(prev_ci_width) != round(curr_ci_width)
+            if event is None
+            else (not event.oldSize().isValid() or event.oldSize().width() != event.size().width())
         )
         try:
             for view, blocked in states:
