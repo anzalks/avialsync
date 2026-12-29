@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from avialsync.demo import DemoData, _has_header, _write_tracking, ensure_demo_data
+from avialsync.demo import TRACKING_HEADER, DemoData, _has_header, _write_tracking, ensure_demo_data
 
 
 def _make_pose_csv(path: Path) -> None:
@@ -12,7 +12,7 @@ def _make_pose_csv(path: Path) -> None:
 
 def _is_dlc_pose_csv(path: Path) -> bool:
     """Return whether a pose file satisfies the demo's DLC header contract."""
-    return _has_header(path, ",".join(["scorer"] + ["DLC"] * 36))
+    return _has_header(path, TRACKING_HEADER)
 
 
 def main() -> DemoData:

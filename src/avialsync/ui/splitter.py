@@ -22,7 +22,7 @@ move control metrics, which is the thing that rule exists to prevent.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, QSize, Qt
 from PySide6.QtGui import QEnterEvent, QPainter, QPaintEvent, QPalette
 from PySide6.QtWidgets import QSplitter, QSplitterHandle
 
@@ -81,3 +81,7 @@ class PaneSplitter(QSplitter):
     def createHandle(self) -> QSplitterHandle:
         """Return the drawn handle in place of the style's own."""
         return _PaneHandle(self.orientation(), self)
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        """Expand to fill workspace_scroll without forcing scrollbars above pane minimums."""
+        return self.minimumSizeHint()

@@ -61,6 +61,8 @@ class VideoGrid(GridOverlayMixin, QWidget):
     custom_point_moved = Signal(str, str, int, float, float)
     #: ``(before, after)``: camera panes were reordered by drag or menu.
     panes_reordered = Signal(tuple, tuple)
+    #: Emitted when the grid's NxN vs horizontal-strip arrangement changes.
+    grid_mode_changed = Signal(bool)
     #: Emitted when the grid's left-drag pan mode changes.
     pan_mode_changed = Signal(bool)
     #: Emitted when fullscreen/double-click targets a detached camera window.
@@ -81,6 +83,7 @@ class VideoGrid(GridOverlayMixin, QWidget):
         self._pending_header_drag: tuple[str, QPoint] | None = None
         self._hidden_bodyparts: set[str] = set()
         self._grid_mode: bool = False
+        self._grid_user_overridden: bool = False
         self._pan_mode: bool = False
         self._suspended_place_mode: bool = False
         self._batch_depth: int = 0
@@ -287,8 +290,16 @@ class VideoGrid(GridOverlayMixin, QWidget):
                 surface.reset_view()
 
     def clear_camera_views(self) -> None:
-        """Forget deferred camera view transforms on session reset."""
+        """Forget deferred camera view transforms and grid override on session reset."""
         self._pending_camera_views.clear()
+        self._grid_user_overridden = False
+
+    def clear(self) -> None:
+        """Remove all camera panes and reset per-session grid state."""
+        for path in list(self._paths):
+            self.remove_pane(path)
+        self.clear_camera_views()
+        self.set_grid_mode(False)
 
     def _is_pane_enabled(self, index: int) -> bool:
         """Treat panes added without an enabled flag as visible."""
@@ -325,6 +336,19 @@ class VideoGrid(GridOverlayMixin, QWidget):
             return
         self._grid_mode = enabled
         self._relayout()
+        self.grid_mode_changed.emit(enabled)
+
+    def set_user_grid_mode(self, enabled: bool) -> None:
+        """Apply an explicit user Grid View choice so auto-grid respects it."""
+        self._grid_user_overridden = True
+        self.set_grid_mode(enabled)
+
+    def auto_enable_grid_for_multi_camera(self) -> bool:
+        """Switch to NxN grid once 4+ cameras load unless the user chose otherwise."""
+        if not self._grid_user_overridden and not self._grid_mode and len(self._paths) >= 4:
+            self.set_grid_mode(True)
+            return True
+        return False
 
     @property
     def pan_mode(self) -> bool:
@@ -478,6 +502,7 @@ class VideoGrid(GridOverlayMixin, QWidget):
         self._paths.clear()
         self._detached_paths.clear()
         self._pending_camera_views.clear()
+        self._grid_user_overridden = False
         self._fullscreen_pane = None
         self._pane_enabled.clear()
         self._overlay_tracks.clear()

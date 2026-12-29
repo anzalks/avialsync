@@ -4,6 +4,17 @@ Notable changes to AvialSync, newest first. Each entry summarises the commits be
 tags; the reasoning behind each change is in `DECISIONS.md` under the decision numbers given, and the
 full history is in git. Versions follow the tags in the repository.
 
+## Unreleased
+
+### Added
+- **Calibrated 4-angle 3D-to-2D demo with synced horizontal ladder, quadrupedal mouse gait, and 11-region `Welcome to Demo Mode` guide (`D-268`):** `avialsync demo` (`demo_scene.py`, `demo.py`) generates a 3D mouse walking in a diagonal quadrupedal gait (9 tracked forelimb-and-head keypoints plus untracked rung-planted hindlimbs and balancing tail) across a solved 11-rung `Horizontal Ladder` prop (`pose-3d/Horizontal Ladder_prop.toml`) and projects it through four calibrated pinhole cameras (`pose-3d/calibration.toml`: front-left 3/4 CFR, side-oblique CFR with `+1.234 s` offset, overhead-right CFR with `3600 ms/h` clock drift, and rear-right 3/4 VFR) into `640×360` `.mp4` videos and four frame-matched editable 2D tracking tables (`pose_camera_*.csv`), enabling `Fix Tracker` and `Show Original Tracking` out of the box alongside 6 plotted sensor and ephys channels. `DemoSplashDialog` (`ui/demo_splash.py`, `ui/demo_splash_layout.py`) adds `Status Bar` and `Cache & Tasks` callouts for 11 non-overlapping workspace regions under a plain `Welcome to Demo Mode` heading.
+
+### Changed
+- **Uncluttered 3D/prop label defaults, visual-media workspace dominance, and 4-camera `2 × 2` auto-grid (`D-268`):** `3D body-part names` (`tracking.3d_point_labels`) now defaults to off (matching 2D `Body-part names`), and generic auto-numbered `"Rung N"` / `"Step N"` captions are omitted on 2D and 3D ladder overlays while custom step names and irregularity tags remain visible. `WorkspaceLayout` (`splitter/proportions_v3`) rejects saved plot-heavy vertical splits (`< 55 %` media share) so `Video + 3D` or `Imaging` keeps the dominant `68:32` height, expands `ImagingPane` across 100 % of the top visual width when no videos are loaded, and auto-enables `2 × 2` `Grid View` when four or more cameras open in `MainWindow` (preserving manual `View → Grid View` toggles).
+
+### Fixed
+- **Values tab channel-toggle latency and cross-platform demo file publication (`D-268`):** `ReadoutPanel` (`ui/readout_panel.py`) pools single-source flat channel readout rows in place across channel hide/show toggles and defers source rebuilds while the `Values` tab is hidden, eliminating UI-thread reparenting spikes during rapid channel visibility changes. Demo video, CSV, and prop generation stages UTF-8 partial writes and publishes through `artifact_io.replace_atomic` with post-close timer/job shutdown guards.
+
 ## 0.1.19 — 2026-12-28
 
 ### Added

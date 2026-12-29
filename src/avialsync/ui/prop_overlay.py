@@ -74,17 +74,20 @@ def draw_props(
             painter.setBrush(_FACE)
             painter.drawPolygon(QPolygonF(screen))
             painter.setBrush(Qt.BrushStyle.NoBrush)
+        sleek_rung = not label.strip() and len(points) == 2 and not closed
+        half = 2 if sleek_rung else 4
         for index, point in enumerate(points):
             if point is None:
                 continue
             x, y = round(screen[index].x()), round(screen[index].y())
-            pen = QPen(_MESH if mesh_line else _COLOR, 1 if mesh_line else 2)
+            width = 1 if mesh_line else (1.5 if sleek_rung else 2)
+            pen = QPen(_MESH if mesh_line else _COLOR, width)
             if not point[2]:
                 pen.setStyle(Qt.PenStyle.DashLine)
             painter.setPen(pen)
             painter.setBrush(Qt.BrushStyle.NoBrush)
             if not mesh_line:
-                painter.drawRect(x - 4, y - 4, 8, 8)
+                painter.drawRect(x - half, y - half, half * 2, half * 2)
                 labels.mark(screen[index])
             next_index = index + 1 if index + 1 < len(points) else 0 if closed else -1
             if next_index < 0 or points[next_index] is None:

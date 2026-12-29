@@ -45,13 +45,20 @@ delegates to `avialsync demo`, so both paths behave identically.
 
 ## The demo session
 
-`avialsync demo` creates three 30 fps CFR cameras, one VFR camera, a four-channel sensor trace, a
-dense ephys/TTL trace with gaps, and DLC-style tracking in your platform application-data folder.
-Camera 2 has a known +1.234 s mapping and camera 3 a known 3600 ms/h (3.6 s per hour) drift mapping, so alignment
-tools have a verifiable answer. First-run generation is shown in the progress-and-log dialog; later
-runs validate and reuse the cached files. Once the demo workspace populates, a non-modal **Demo
-Mode** workspace guide highlights each window region and links to Read the Docs (suppressed under
-`--smoke-test`).
+`avialsync demo` creates four calibrated camera angles (`pose-3d/calibration.toml`: three 30 fps CFR
+views and one VFR view, arranged in a `2 × 2` grid) of a mouse walking in a diagonal quadrupedal
+gait across an 11-rung horizontal ladder prop (`pose-3d/Horizontal Ladder_prop.toml`), together with
+one 9-point 3D forelimb-and-head pose table (`pose.csv`), four per-camera editable 2D tracking
+tables (`pose_camera_*.csv`), a four-channel sensor trace, and a two-channel ephys/TTL trace with
+gaps (6 plotted channels in all) in your platform application-data folder. Camera 2 carries a
+`+1.234 s` offset and camera 3 carries a `3600 ms/h` (`3.6 s` per hour) clock drift across both its
+video frames and its 2D tracking table, giving alignment and proofreading tools (**Fix Tracker** and
+**Show Original Tracking**) a verifiable answer out of the box while keeping **3D reprojection**,
+**Body-part names**, and **2D skeleton** off by default for interactive toggling. First-run
+generation appears in a non-modal progress-and-log dialog, and later runs validate the schema header
+and reuse the cached files. Once the demo workspace populates, a non-modal **Welcome to Demo Mode**
+workspace guide marks all 11 window regions (including **Status Bar** and **Cache & Tasks**) and
+links to Read the Docs (suppressed under `--smoke-test`).
 
 The demo and guide screenshot tools generate short synthetic camera, signal, and frame-strobe files
 in a temporary directory. They do not depend on ignored test fixtures, touch acquisition data, or
@@ -77,10 +84,11 @@ viewer. It also captures the Props editors, wheel fit review and acceptance, **E
 ethogram bar), **Exports**, **Values** (with grouped bank summaries), **Grouped** and **Heatmap** plot
 modes, 2P **Imaging** colormaps, **Stimulus blinker** circles, **Export Annotation Grid…**, the `3×`
 precision loupe and epipolar guides, dual-mode **3D reprojection skeleton**, **Pick Reprojection
-Markers…**, **Pick Prop Tracking Features…**, **Export Changes…**, the **Demo Mode** workspace guide,
-Tasks, File → Cache, View → Overlays, the command palette, Preferences, and Light theme. It pins
-the appearance without changing saved preferences. The screenshots are reproducible from the
-script; their mesh and bar geometry comes from the accepted app models, not image annotations.
+Markers…**, **Pick Prop Tracking Features…**, **Export Changes…**, the **Welcome to Demo Mode**
+workspace guide (captured over a live 4-camera horizontal-ladder demo window), Tasks, File → Cache,
+View → Overlays, the command palette, Preferences, and Light theme. It pins the appearance without
+changing saved preferences. The screenshots are reproducible from the script, and their mesh and bar
+geometry comes from the accepted app models, not image annotations.
 
 ```bash
 conda run -n avialsync python tools/generate_feature_screenshots.py
@@ -96,7 +104,7 @@ conda run -n avialsync python tools/generate_stimulus_grid_demo.py
 It writes the event-selection and slow-motion screenshots, the exported-frame still, and the demo
 MP4 under `docs/_static/screenshots/`.
 
-Showcase clips of your own recordings are a separate, local-only tool. It opens one recording per
+Preview clips of your own recordings are a separate, local-only tool. It opens one recording per
 folder under `data/` through the real drop-and-open path, plays 20 seconds over the span every
 loaded source covers, and writes an MP4, a preview PNG and a JSON report for each:
 

@@ -1048,11 +1048,14 @@ class Tracking3DCanvas(QWidget):
                 painter.drawPolygon(QPolygonF([point for point in screen if point is not None]))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.setPen(QPen(mesh_color if mesh_line else color, 1 if mesh_line else 2))
+            half = 2 if len(screen) >= 2 and not closed else 4
             for index, point in enumerate(screen):
                 if point is None:
                     continue
                 if not mesh_line:
-                    painter.drawRect(QRect(round(point.x()) - 4, round(point.y()) - 4, 8, 8))
+                    painter.drawRect(
+                        QRect(round(point.x()) - half, round(point.y()) - half, half * 2, half * 2)
+                    )
                     labels.mark(point)
                 following = index + 1 if index + 1 < len(screen) else 0 if closed else -1
                 other = screen[following] if following >= 0 else None

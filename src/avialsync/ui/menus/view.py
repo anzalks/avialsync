@@ -429,7 +429,14 @@ def _view_video_tools(window: MainWindow, view_menu: QMenu, _reg: Register) -> N
     grid_act.setCheckable(True)
     grid_act.setChecked(window.video_grid.grid_mode)
     grid_act.setToolTip(tr("Arrange camera videos in an NxN grid instead of a horizontal strip"))
-    grid_act.toggled.connect(window.video_grid.set_grid_mode)
+    grid_act.toggled.connect(
+        lambda checked: (
+            window.video_grid.set_user_grid_mode(checked)
+            if checked != window.video_grid.grid_mode
+            else None
+        )
+    )
+    window.video_grid.grid_mode_changed.connect(grid_act.setChecked)
     _reg(grid_act, "View")
     window.__dict__["_act_grid_view"] = grid_act
     window.view_toolbar.install_grid_view_action(grid_act)

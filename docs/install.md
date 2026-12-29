@@ -30,10 +30,12 @@ not look.
 That is the whole installation. Video decoding, proxy generation, and clip export all run inside the
 Python packages `pip` installs, so there is no second step and no system package manager involved.
 
-**Next:** run `avialsync demo`. It generates and opens a complete sample session — four cameras,
-sensor and ephys traces, tracking — so you can confirm the install works before pointing it at your
-own recordings. See [Check the installation](#check-the-installation) below. **Help → Diagnostics**
-reports what was found if you want to see it directly.
+**Next:** run `avialsync demo`. It generates and opens a complete sample session — four calibrated
+camera angles in a `2 × 2` grid, an 11-rung horizontal ladder prop, 3D and editable 2D pose
+tracking, and six sensor and ephys traces — with an 11-callout **Welcome to Demo Mode** workspace
+guide so you can confirm the install works before pointing it at your own recordings. See
+[Check the installation](#check-the-installation) below. **Help → Diagnostics** reports what was
+found if you want to see it directly.
 
 ### One note about Linux
 
@@ -196,11 +198,12 @@ avialsync --version
 avialsync demo
 ```
 
-`avialsync --version` (`-V`) prints the installed version, `avialsync demo` generates and opens a
-complete sample session so you can confirm video, plots, and synchronization work before adding
-your own recordings, `avialsync open <path>` opens a `.avv` session or recording folder directly,
-and `avialsync plugin-check` lists active loaders and session scanners. **Help → Diagnostics**
-shows what the decoder reported.
+`avialsync --version` (`-V`) prints the installed version. `avialsync demo` generates and opens a
+four-camera calibrated horizontal-ladder session with editable 2D tracking, 3D pose, and six sensor
+and ephys channels so you can confirm video, plots, and synchronization work before adding your own
+recordings. `avialsync open <path>` opens a `.avv` session or recording folder directly, and
+`avialsync plugin-check` lists active loaders, session scanners, and video analyzers. **Help →
+Diagnostics** shows what the decoder reported.
 
 Running from a Git checkout instead? See
 [development setup](technical/development.md).

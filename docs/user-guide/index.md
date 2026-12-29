@@ -2,12 +2,16 @@
 
 ## Main areas of the window
 
-- **Videos** show each available camera at the selected experiment time. Each pane shows the camera
-  name, current time and frame number, resolution, and bit depth; switching **Preferences → Overlays
-  → Video timecode detail** to **Full** adds timestamp-derived CFR/VFR rates, nominal container rate,
+- **Videos** show each available camera at the selected experiment time in the dominant upper media
+  area (`68:32` default height above **Plots**). Four or more cameras open automatically in a
+  `2 × 2` **Grid View**, while fewer cameras share a single row. Each pane shows the camera name,
+  current time and frame number, resolution, and bit depth. Switching **Preferences → Overlays →
+  Video timecode detail** to **Full** adds timestamp-derived CFR/VFR rates, nominal container rate,
   codec, pixel format, and file size.
-- **3D Tracking** shows complete XYZ tracking points beside the videos at the same experiment time.
-  Drag the vertical splitter handle to give either view more space.
+- **3D Tracking** shows complete XYZ tracking points and physical props beside the videos at the
+  same experiment time. Drag the vertical splitter handle to give either view more space. When an
+  imaging stack is open with no camera videos, the empty video column hides so the imaging viewer
+  expands across the full upper media width.
 - **Plots** show sensor, electrode, and tracking values in a fixed oscilloscope-style time window.
   The trace grows from left to right and starts again at the left edge when the window completes.
   Set **Time span** in `ms`, `s`, `min`, or `h` (scaling the spinbox step), or drag the logarithmic
@@ -192,7 +196,9 @@ Streams areas stay small. The layout you had comes back when the first recording
   narrow pane the readout wraps rather than running off the edge. **Preferences → Overlays →
   Video timecode detail** switches to the full block with rate, codec, pixel format and size, and
   **View → Overlays** hides either. One or two cameras are sized to their picture's shape instead
-  of sitting in a black field.
+  of sitting in a black field, and opening four or more cameras switches **Grid View** on
+  automatically so a `2 × 2` grid fills the upper media area (toggling **Grid View** manually keeps
+  your choice).
 - A camera's properties (container, codec, resolution, bit depth, pixel format, rates, frame
   count, duration) open from its card's quality badge, from **Properties** in the card's **⋯**
   menu, or by right-clicking the picture and choosing **Properties…**; the import report follows
@@ -372,8 +378,9 @@ in the session.
 - Select the **Fit View** inward-arrow icon, or double-click the view, to frame the current pose again, or choose **Top**, **Side**, or **Front** to snap the 3D camera to an orthographic axis view. All controls sit below the scene, aligned with the video tools, and use the same icon style. Reprojection uses a cube-to-flat-frame icon.
 - Select the **Display** sliders icon to open the display controls. **Skeleton** chooses Auto, Detected, or Off. **Drawing** chooses Lines or Tubes, and tubes use the numeric **Thickness** as their diameter in the calibration's 3D coordinate units (saved in `.avv` sessions). Use the same units as physical props. Detected bones remain dashed so they cannot be mistaken for anatomy declared by the recording, and switching back to Tubes restores the last positive thickness entered.
 - Toggle **3D body-part names** in Display or **View → Overlays** to show or hide tracked point
-  labels in the 3D view and snapshots. This choice is undoable and saved in the session; video
-  body-part labels have their own independent switch.
+  labels in the 3D view and snapshots. Both **3D body-part names** and 2D **Body-part names** start
+  off by default so the skeleton and apparatus remain uncluttered, and each switch is undoable and
+  saved independently with the session.
 
 Display opens a small floating panel, so its options do not require enlarging the 3D pane.
 On very narrow panes the compact bottom toolbar can still scroll sideways;
@@ -483,16 +490,19 @@ remain dashed and never become observed clicks; image-only guides do not acquire
 coordinates. Clicked steps replace their estimates. Set the total to **No guide** (`0`) and choose
 **Remove spacing guide** to show only observations.
 
-Where the ladder departs
-from its regular pattern, choose a **Regularity** tag — missing rung, raised, lowered, shifted
-sideways, or irregular — before saving, or select a saved step and use **Set selected step's
-regularity**. For a missing rung, click where it would be. The tag is shown beside the step's label;
-the clicks remain its geometry. **Support** draws how the rungs are held: **Side rails at rung ends**
-joins the matching ends of consecutive rungs, and **Centre beam under rungs** joins their middles. The
-bars are dashed because they are drawn between your clicks, not clicked themselves; they never add or
-move a rung. In the example, three rungs are clicked on side rails, the third tagged as raised, and
-the run is extrapolated to six rungs. Clicked ends are solid in their camera; estimates and
-projections into an unclicked camera are dashed.
+Auto-numbered generic step names (`Rung 1`, `Step 1`, and extrapolated estimates) stay listed in the
+**Props** inspector without drawing text pills over every rung in the 2D cameras and 3D view, while
+custom landmark names you assign with **Rename selected step** are drawn on screen. Where the ladder
+departs from its regular pattern, choose a **Regularity** tag — missing rung, raised, lowered,
+shifted sideways, or irregular — before saving, or select a saved step and use **Set selected step's
+regularity**. For a missing rung, click where it would be. The irregularity tag appears on the
+overlay even on unnamed rungs, and the clicks remain the step's geometry. **Support** draws how the
+rungs are held: **Side rails at rung ends** joins the matching ends of consecutive rungs, and
+**Centre beam under rungs** joins their middles. The bars are dashed because they are drawn between
+your clicks, not clicked themselves, and they never add or move a rung. In the example, three rungs
+are clicked on side rails, the third tagged as raised, and the run is extrapolated to six rungs.
+Clicked ends are solid in their camera, while estimates and projections into an unclicked camera are
+dashed.
 
 ![The ladder controls for (1) clicking a foothold, (2) clicking rung ends, and (3) saving the step](../_static/screenshots/feature_props_ladder_steps.png)
 

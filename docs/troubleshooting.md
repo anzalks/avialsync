@@ -83,9 +83,10 @@ The pane draws decoded frames directly, and it does the same thing on Windows, m
 there is no per-platform render path left to go wrong, and no GPU driver involved in getting a frame
 on screen.
 
-A blank pane with a name in the corner usually means the file failed to open; the pane says so in
-place of the picture. Check that the file plays elsewhere and that its codec is one FFmpeg supports.
-The demo's test-pattern videos (`avialsync demo`) should be visible before you add your own files.
+A blank pane with a name in the corner usually means the file failed to open, and the pane says so
+in place of the picture. Check that the file plays elsewhere and that its codec is one FFmpeg
+supports. Run `avialsync demo` first to confirm that the four calibrated camera views of the animal
+crossing the horizontal ladder appear normally before you add your own files.
 
 ## Videos and traces do not line up
 

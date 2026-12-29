@@ -590,12 +590,17 @@ def update_tracking_pane_visibility(window: MainWindow) -> None:
     if window.tracking_3d_pane.isHidden() != has_points:  # isVisible lies in a hidden column
         return
     window.tracking_3d_pane.setVisible(has_points)
-    if has_points:
+    if has_points and window.imaging_pane.isHidden():
         width = max(window._media_splitter.width(), 600)
         window._media_splitter.setSizes([int(width * 0.75), int(width * 0.25)])
     # Showing or hiding a pane changes which panes share the width, so the
     # split that results is the one to hold from here on.
     window._pane_proportions.record(window._media_splitter)
+    window.workspace.sync_visual_media_layout(
+        has_videos=bool(window.video_grid.pane_paths()),
+        has_3d=not window.tracking_3d_pane.isHidden(),
+        has_imaging=not window.imaging_pane.isHidden(),
+    )
 
 
 def _extract_overlay_readers(

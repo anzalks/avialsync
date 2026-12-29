@@ -14,10 +14,16 @@ from avialsync import demo
 from avialsync.ui import demo_splash, theme
 from avialsync.ui.about import project_urls
 from avialsync.ui.accessibility import unnamed_widgets
-from avialsync.ui.demo_splash import DemoSplashDialog, documentation_url, show_demo_splash
+from avialsync.ui.demo_splash import (
+    DemoModeBadge,
+    DemoSplashDialog,
+    documentation_url,
+    show_demo_splash,
+)
 from avialsync.ui.demo_splash_layout import (
     DemoRegion,
     capture_demo_regions,
+    demo_workspace_ready,
     plan_demo_canvas,
 )
 from avialsync.ui.design_tokens import ControlRole, role_of
@@ -41,73 +47,17 @@ def window(qapp: QApplication, qtbot) -> MainWindow:
 
 def _sample_regions() -> tuple[DemoRegion, ...]:
     return (
-        DemoRegion(
-            "side_menu",
-            "top",
-            "Side Menu",
-            "Inspector rail and cards.",
-            (0.01, 0.01, 0.21, 0.95),
-            0.50,
-        ),
-        DemoRegion(
-            "video_pane",
-            "top",
-            "Video Panes",
-            "Synchronized cameras.",
-            (0.22, 0.01, 0.73, 0.29),
-            0.50,
-        ),
-        DemoRegion(
-            "pose_3d", "top", "3D Pose View", "3D skeleton view.", (0.74, 0.01, 0.99, 0.33), 0.50
-        ),
-        DemoRegion(
-            "marks_tools",
-            "left",
-            "Marks & Video Tools",
-            "Flag Frame and tools.",
-            (0.22, 0.30, 0.73, 0.34),
-            0.50,
-        ),
-        DemoRegion(
-            "plotting_area",
-            "right",
-            "Plotting Area",
-            "Pyramid traces.",
-            (0.30, 0.35, 0.99, 0.75),
-            0.42,
-        ),
-        DemoRegion(
-            "scales",
-            "left",
-            "Channel Scales",
-            "Y-axis units and scales.",
-            (0.22, 0.35, 0.29, 0.75),
-            0.55,
-        ),
-        DemoRegion(
-            "span_modes",
-            "right",
-            "Time Span & Modes",
-            "Shared X span and modes.",
-            (0.22, 0.76, 0.99, 0.81),
-            0.50,
-        ),
-        DemoRegion(
-            "data_streams",
-            "right",
-            "Data Streams & Marks",
-            "Coverage and gaps.",
-            (0.22, 0.82, 0.99, 0.89),
-            0.50,
-        ),
-        DemoRegion(
-            "scrubber",
-            "bottom",
-            "Timeline Scrubber",
-            "Master scrubber and Play.",
-            (0.22, 0.90, 0.99, 0.96),
-            0.55,
-        ),
+        DemoRegion("side_menu", "top", "Side Menu", "Rail.", (0.01, 0.01, 0.21, 0.95), 0.50),
+        DemoRegion("video_pane", "top", "Video Panes", "Cameras.", (0.22, 0.01, 0.73, 0.29), 0.50),
+        DemoRegion("pose_3d", "top", "3D Pose View", "3D view.", (0.74, 0.01, 0.99, 0.33), 0.50),
+        DemoRegion("marks_tools", "left", "Marks", "Flag Frame.", (0.22, 0.30, 0.73, 0.34), 0.50),
+        DemoRegion("plotting_area", "right", "Plots", "Traces.", (0.30, 0.35, 0.99, 0.75), 0.42),
+        DemoRegion("scales", "left", "Scales", "Y-axis units.", (0.22, 0.35, 0.29, 0.75), 0.55),
+        DemoRegion("span_modes", "right", "Time Span", "X span.", (0.22, 0.76, 0.99, 0.81), 0.50),
+        DemoRegion("data_streams", "right", "Streams", "Gaps.", (0.22, 0.82, 0.99, 0.89), 0.50),
+        DemoRegion("status_bar", "bottom", "Status", "Ready.", (0.01, 0.965, 0.82, 0.995), 0.22),
+        DemoRegion("scrubber", "bottom", "Scrubber", "Timeline.", (0.22, 0.90, 0.99, 0.955), 0.52),
+        DemoRegion("cache_tasks", "bottom", "Cache", "Jobs.", (0.83, 0.965, 0.99, 0.995), 0.62),
     )
 
 
@@ -165,9 +115,8 @@ def test_demo_splash_dialog_shows_demo_mode_docs_link_roles_and_a11y(
     qtbot.waitExposed(dialog)
 
     assert dialog.isModal() is False
-    assert dialog.demo_badge.isVisible()
-    assert "DEMO MODE" in dialog.demo_badge._text
-    assert "Demo" in dialog.title_label.text()
+    assert dialog.findChildren(DemoModeBadge) == []
+    assert "Welcome to Demo Mode" in dialog.title_label.text()
     assert "Demo Mode" in dialog.subtitle_label.text()
 
     # Accessibility and ControlRole invariants (AGENTS rules 15 & 17).
@@ -224,7 +173,7 @@ def test_demo_splash_dialog_shows_demo_mode_docs_link_roles_and_a11y(
 def test_demo_splash_repaints_across_dark_and_light_themes_without_qss(
     qapp: QApplication, window: MainWindow, qtbot
 ) -> None:
-    """No stylesheet pins colours; switching Dark/Light updates both badge and canvas."""
+    """No stylesheet pins colours; switching Dark/Light updates the dialog and canvas."""
     pixmap = QPixmap(640, 400)
     pixmap.fill(Qt.GlobalColor.black)
     dialog = DemoSplashDialog(pixmap, _sample_regions(), parent=window)
@@ -233,7 +182,7 @@ def test_demo_splash_repaints_across_dark_and_light_themes_without_qss(
     dialog.show()
     qtbot.waitExposed(dialog)
 
-    for widget in (dialog, *dialog.findChildren(QAbstractButton), dialog.demo_badge, dialog.canvas):
+    for widget in (dialog, *dialog.findChildren(QAbstractButton), dialog.canvas):
         assert widget.styleSheet() == ""
 
     entry_palette = qapp.palette()
@@ -264,6 +213,70 @@ def test_demo_splash_modules_have_zero_untranslated_literals() -> None:
         "src/avialsync/demo.py",
     ):
         assert untranslated_calls(Path(rel)) == [], f"Unwrapped text in {rel}"
+
+
+def test_capture_demo_regions_frames_status_bar_and_cache_tasks_cleanly(
+    window: MainWindow,
+) -> None:
+    """Live window capture frames Status Bar and Cache & Tasks without overlaps."""
+    regions = capture_demo_regions(window)
+    bottom_keys = [r.key for r in regions if r.side == "bottom"]
+    assert bottom_keys == ["status_bar", "scrubber", "cache_tasks"]
+
+    by_title = {r.key: r.title for r in regions}
+    assert by_title["status_bar"] == "Status Bar"
+    assert by_title["cache_tasks"] == "Cache & Tasks"
+
+    by_key = {
+        r.key: QRectF(
+            r.norm_rect[0],
+            r.norm_rect[1],
+            r.norm_rect[2] - r.norm_rect[0],
+            r.norm_rect[3] - r.norm_rect[1],
+        )
+        for r in regions
+    }
+    assert not by_key["status_bar"].intersects(by_key["cache_tasks"])
+    assert not by_key["scrubber"].intersects(by_key["status_bar"])
+    assert not by_key["scrubber"].intersects(by_key["cache_tasks"])
+    assert not by_key["side_menu"].intersects(by_key["status_bar"])
+
+    aspect = window.width() / max(1, window.height())
+    for w, h in ((1140.0, 740.0), (760.0, 500.0)):
+        canvas = QRectF(0.0, 0.0, w, h)
+        plan = plan_demo_canvas(canvas, aspect, regions, line_height=15.0)
+        bottom_items = [c for c in plan.callouts if c.region.side == "bottom"]
+        assert len(bottom_items) == 3
+        starts = [c.arrow_start.x() for c in bottom_items]
+        ends = [c.arrow_end.x() for c in bottom_items]
+        assert starts == sorted(starts)
+        assert ends == sorted(ends)
+        for idx, item in enumerate(plan.callouts):
+            assert canvas.contains(item.card_rect.adjusted(1.0, 1.0, -1.0, -1.0))
+            assert not item.card_rect.intersects(plan.image_rect)
+            for other in plan.callouts[idx + 1 :]:
+                assert not item.card_rect.intersects(other.card_rect)
+
+
+def test_demo_workspace_ready_waits_for_async_3d_pose_preparation(window: MainWindow) -> None:
+    """When 3D pose sources exist, readiness waits until 3D points are installed."""
+    from types import SimpleNamespace
+
+    window.video_grid.panes = [
+        SimpleNamespace(_media_loaded=True, surface=SimpleNamespace(_buffer=True))
+    ]
+    window.plot_pane.channels = [object()]  # type: ignore[list-item]
+    window.plot_pane._last_installed_generation = 1
+    window._pose_3d_sources["pose.csv"] = [object()]
+    try:
+        assert window.tracking_3d_pane.canvas.point_count == 0
+        assert demo_workspace_ready(window, 1, 1) is False
+        window._pose_3d_sources.clear()
+        assert demo_workspace_ready(window, 1, 1) is True
+    finally:
+        window._pose_3d_sources.clear()
+        window.video_grid.panes = []
+        window.plot_pane.channels = []
 
 
 def test_reset_session_and_shutdown_close_open_demo_splash(window: MainWindow, qtbot) -> None:
@@ -312,7 +325,9 @@ def test_demo_launch_maps_all_live_regions_and_smoke_suppresses_splash(
         "scales",
         "span_modes",
         "data_streams",
+        "status_bar",
         "scrubber",
+        "cache_tasks",
     }
     by_key = {
         r.key: QRectF(
@@ -327,6 +342,10 @@ def test_demo_launch_maps_all_live_regions_and_smoke_suppresses_splash(
     assert not by_key["video_pane"].intersects(by_key["marks_tools"])
     assert not by_key["span_modes"].intersects(by_key["data_streams"])
     assert not by_key["data_streams"].intersects(by_key["scrubber"])
+    assert not by_key["status_bar"].intersects(by_key["cache_tasks"])
+    assert not by_key["scrubber"].intersects(by_key["status_bar"])
+    assert not by_key["scrubber"].intersects(by_key["cache_tasks"])
+    assert not by_key["side_menu"].intersects(by_key["status_bar"])
 
     shown = show_demo_splash(window)
     assert shown is not None and shown.isVisible()
@@ -352,5 +371,5 @@ def test_empty_state_demo_button_presents_splash_automatically(
     qtbot.waitUntil(lambda: not window._job_manager.jobs(), timeout=10_000)
     dialogs = window.findChildren(DemoSplashDialog)
     assert len(dialogs) == 1
-    assert len(dialogs[0].canvas.regions) == 9
+    assert len(dialogs[0].canvas.regions) == 11
     dialogs[0].close()

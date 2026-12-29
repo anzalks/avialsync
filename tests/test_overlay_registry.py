@@ -348,34 +348,34 @@ def test_3d_labels_follow_the_action_and_undo_independently_of_video(
     canvas = window.tracking_3d_pane.canvas
     checkbox = window.tracking_3d_pane.point_labels_checkbox
     action = window._overlay_actions[overlay_id]
-    assert action.isChecked()
-    assert canvas.point_labels_visible
-    assert checkbox.isChecked()
+    assert not action.isChecked()
+    assert not canvas.point_labels_visible
+    assert not checkbox.isChecked()
     assert checkbox.text() == action.text()
     window.tracking_3d_pane.display_button.click()
     qtbot.waitUntil(window.tracking_3d_pane.display_popup.isVisible)
     assert checkbox.isVisible() and checkbox.isEnabled()
     checkbox.click()
-    assert not canvas.point_labels_visible
-    assert not checkbox.isChecked()
-    assert not window.overlay_state.is_visible("tracking.point_labels")
-    assert window.overlay_state.to_dict()["global"][overlay_id] is False
-    assert window.document.is_dirty
-    window.document.undo(window._mutations)
     assert canvas.point_labels_visible
     assert checkbox.isChecked()
-    window.document.redo(window._mutations)
+    assert not window.overlay_state.is_visible("tracking.point_labels")
+    assert window.overlay_state.to_dict()["global"][overlay_id] is True
+    assert window.document.is_dirty
+    window.document.undo(window._mutations)
     assert not canvas.point_labels_visible
     assert not checkbox.isChecked()
+    window.document.redo(window._mutations)
+    assert canvas.point_labels_visible
+    assert checkbox.isChecked()
     restored = OverlayState()
     saved = SessionState(overlays=window.overlay_state.to_dict()).to_dict()
     restored.load(SessionState.from_dict(saved).overlays)
-    assert not restored.is_visible(overlay_id)
+    assert restored.is_visible(overlay_id)
     assert layer_for(overlay_id).per_camera is False
     window.overlay_state.load(restored.to_dict())
     window._apply_overlay_state()
-    assert not canvas.point_labels_visible
-    assert not checkbox.isChecked()
+    assert canvas.point_labels_visible
+    assert checkbox.isChecked()
 
 
 def test_dynamic_plugin_overlay_registration_rebuilds_menu_and_persists(

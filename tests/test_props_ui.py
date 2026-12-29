@@ -1147,7 +1147,8 @@ def test_ladder_support_irregular_tags_and_clicking_every_rung(
     ladder = window.props_app.store.get("walkway")
     assert isinstance(ladder, Ladder) and ladder.steps[1].irregular == "missing"
     labels = [label for label, _p, _c in window.props_app.camera_drawing(VIDEOS["Front"], 0.0)]
-    assert "Step 2 · missing rung" in labels
+    assert "missing rung" in labels
+    assert not any(label.strip().startswith("Step ") for label in labels)
 
     panel.ladder_support.setCurrentIndex(panel.ladder_support.findData("side_rails"))
     panel.ladder_support.activated.emit(panel.ladder_support.currentIndex())
@@ -1189,20 +1190,20 @@ def test_ladder_support_irregular_tags_and_clicking_every_rung(
     assert isinstance(ladder, Ladder) and ladder.pattern is not None
     assert ladder.pattern.count == 6
     right = window.props_app.camera_drawing(VIDEOS["Right"], 0.0)
-    estimated = {label: points for label, points, _c in right if label.endswith("(est.)")}
-    # A run is captioned at its first and last estimate; rungs between are dashed only.
-    assert sorted(estimated) == ["Rung 4 (est.)", "Rung 6 (est.)"]
-    between = [points for label, points, _c in right if label == UNNAMED and len(points) == 2]
-    assert len(between) == 1
-    assert all(
-        not pixel[2] for points in (*estimated.values(), *between) for pixel in points if pixel
-    )
-    scene = {
-        label: points
+    generated_2d = [points for label, points, _c in right if label == UNNAMED and len(points) == 2]
+    # Extrapolated rungs stay uncaptioned dashed lines so rung numbers never crowd the view.
+    assert len(generated_2d) >= 3
+    assert not any(label.endswith("(est.)") for label, _p, _c in right)
+    assert all(not pixel[2] for points in generated_2d for pixel in points if pixel)
+    scene_rungs = [
+        points
         for label, points, _c in window.props_app.scene_steps(0.0)
-        if label.endswith("(est.)")
-    }
-    assert float(scene["Rung 6 (est.)"][0][0]) == pytest.approx(75.0, abs=1e-6)
+        if label == UNNAMED and len(points) == 2
+    ]
+    assert any(
+        points[0] is not None and float(points[0][0]) == pytest.approx(75.0, abs=1e-6)
+        for points in scene_rungs
+    )
     panel.rung_count.setValue(0)
     panel.extrapolate.click()
     ladder = window.props_app.store.get("walkway")

@@ -193,6 +193,14 @@ def save_geometry(window: MainWindow, settings: QSettings) -> None:
     settings.setValue("splitter/right_media", window.imaging_splitter.saveState())
 
 
+def _sync_visual_layout(window: MainWindow) -> None:
+    window.workspace.sync_visual_media_layout(
+        has_videos=bool(window.video_grid.pane_paths()),
+        has_3d=not window.tracking_3d_pane.isHidden(),
+        has_imaging=not window.imaging_pane.isHidden(),
+    )
+
+
 def clear_session(window: MainWindow) -> None:
     """Stop and hide imaging, and clear its coverage, when the session is reset."""
     for path in window.imaging_pane.source_paths():
@@ -201,6 +209,7 @@ def clear_session(window: MainWindow) -> None:
     window.imaging_pane.clear_sources()
     window.imaging_pane.setVisible(False)
     window.imaging_pending.clear()
+    _sync_visual_layout(window)
 
 
 def collect_missing(
@@ -253,6 +262,7 @@ def remove(window: MainWindow, path: str) -> None:
     window.imaging_pane.setVisible(bool(window.imaging_pane.source_paths()))
     window._recompute_bounds()
     window._refresh_empty_state()
+    _sync_visual_layout(window)
 
 
 def change_mapping(window: MainWindow, path: str, offset: float, drift_ms_per_hour: float) -> None:
@@ -391,6 +401,7 @@ def load_imaging(
         if not reloading:
             window._note_source_loaded(source_id, "imaging")
         window._refresh_empty_state()
+        _sync_visual_layout(window)
         window.refresh_alignment_badges()
         window.imaging_pane.set_cursor(window.clock.state.t)
         from avialsync.ui.controllers.pairing_controller import partner_source_loaded
@@ -433,17 +444,19 @@ def load_imaging(
 
 
 def _reveal(window: MainWindow) -> None:
-    """Show the pane, giving its column a third of the media width on first show.
+    """Show the pane, giving its column a third of the media width beside loaded cameras.
 
     A third rather than the 3D pane's quarter: a 512-pixel field of view and its
     channel rows need the room, and two video columns still fit beside it.
     """
     column_was_hidden = window.imaging_splitter.isHidden()
     window.imaging_pane.setVisible(True)
-    if column_was_hidden:
-        width = max(window._media_splitter.width(), 600)
-        window._media_splitter.setSizes([int(width * 2 / 3), int(width / 3)])
-        window._pane_proportions.record(window._media_splitter)
+    if column_was_hidden and bool(window.video_grid.pane_paths()):
+        media = window.workspace.media
+        width = max(media.width(), 600)
+        media.setSizes([int(width * 2 / 3), int(width / 3)])
+        window.workspace.proportions.set_fractions(media, (2, 1))
+    _sync_visual_layout(window)
 
 
 def _show_coverage(

@@ -118,9 +118,13 @@ See [Installation](https://avialsync.readthedocs.io/en/latest/install.html) for 
 avialsync demo
 ```
 
-That generates and opens a complete sample session — four cameras, sensor and ephys traces, and
-tracking — with an interactive **Demo Mode** workspace guide marking each region so you can confirm
-the install and try everything before touching your own data. With your own recordings:
+That generates and opens a complete sample session in a `2 × 2` camera grid: four calibrated camera
+angles (three 30 fps CFR views and one VFR view) of a mouse crossing an 11-rung horizontal ladder
+prop, editable 2D forelimb-and-head tracking points and a 3D pose view, and six sensor and ephys
+traces. Once loaded, a non-modal **Welcome to Demo Mode** workspace guide marks all 11 regions of
+the window (including the **Status Bar** and **Cache & Tasks** controls) so you can confirm the
+install and try **Fix Tracker**, **Show Original Tracking**, and alignment before touching your own
+data. With your own recordings:
 
 1. Drag video, data, imaging, or session folders onto the window, or use **Open Videos…**,
    **Open Sensor/Ephys Data…**, **Open NWB…**, **Open Imaging…**, and **Open Session…** in the left

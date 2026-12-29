@@ -214,10 +214,14 @@ def _launch_gui(args: argparse.Namespace) -> int:
             )
             data_ready = (
                 len(win.plot_pane.channels) == DEMO_CHANNEL_COUNT
+                and len(win._pose_schemas) >= DEMO_VIDEO_COUNT
                 and not win.import_state.pending
                 and win.import_state.active_thread is None
+                and not win._job_manager.jobs()
             )
             if videos_ready and data_ready:
+                if demo_launch is not None:
+                    demo_launch.shutdown()
                 win.close()
                 return
             if time.monotonic() - smoke_started >= smoke_deadline:
@@ -232,7 +236,14 @@ def _launch_gui(args: argparse.Namespace) -> int:
             QTimer.singleShot(50, win, poll_demo_ready)
 
         QTimer.singleShot(50, win, poll_demo_ready)
-    return int(app.exec())
+    code = int(app.exec())
+    if args.smoke_test:
+        from avialsync.ui.job_manager import drain_abandoned
+        from avialsync.ui.video_pane import drain_abandoned_decoders
+
+        drain_abandoned(timeout_ms=3000)
+        drain_abandoned_decoders(timeout_ms=3000)
+    return code
 
 
 def main() -> None:

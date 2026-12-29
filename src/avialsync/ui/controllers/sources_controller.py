@@ -56,6 +56,11 @@ def on_video_remove_requested(window: MainWindow, path: str) -> None:
         entry for entry in window._sync_provenance if entry.target_id != path
     ]
     window.video_grid.remove_pane(path)
+    window.workspace.sync_visual_media_layout(
+        has_videos=bool(window.video_grid.pane_paths()),
+        has_3d=not window.tracking_3d_pane.isHidden(),
+        has_imaging=not window.imaging_pane.isHidden(),
+    )
     # The master timeline is the union of the loaded sources, so a camera
     # that is gone must stop claiming a span -- otherwise removing the one
     # source that reached out to 400 s leaves the timeline 400 s long.

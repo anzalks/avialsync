@@ -96,19 +96,15 @@ class DemoSplashDialog(QDialog):
     def _build_header(self) -> QVBoxLayout:
         header = QVBoxLayout()
         header.setSpacing(spacing("xs", self))
-        top_row = QHBoxLayout()
-        top_row.setSpacing(spacing("m", self))
-        self.demo_badge = DemoModeBadge(self)
-        self.title_label = QLabel(tr("Welcome to the AvialSync Demo"), self)
+        self.title_label = QLabel(tr("Welcome to Demo Mode"), self)
         apply_type_role(self.title_label, TypeRole.HEADING)
-        top_row.addWidget(self.demo_badge)
-        top_row.addWidget(self.title_label, 1)
-        header.addLayout(top_row)
+        header.addWidget(self.title_label)
 
         self.subtitle_label = QLabel(
             tr(
-                "You are viewing a generated 4-camera (CFR & VFR), dense sensor/ephys, and "
-                "3D pose session in Demo Mode. Hover any callout or marked square to spotlight it."
+                "You are viewing a generated 4-angle calibrated camera (CFR & VFR), dense "
+                "sensor/ephys, 3D pose + horizontal ladder prop, and editable 2D tracking "
+                "session in Demo Mode. Hover any callout or marked region to spotlight it."
             ),
             self,
         )
@@ -178,6 +174,11 @@ def show_demo_splash(window: QWidget) -> DemoSplashDialog | None:
         if isValid(existing):
             existing.close()
             existing.deleteLater()
+    proportions = getattr(window, "_pane_proportions", None)
+    if proportions is not None and hasattr(proportions, "reapply"):
+        proportions.reapply()
+    if (win_layout := window.layout()) is not None:
+        win_layout.activate()
     regions = capture_demo_regions(window)
     if not regions:
         return None

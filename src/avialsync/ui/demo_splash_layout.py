@@ -102,7 +102,11 @@ def demo_workspace_ready(window: object, video_count: int, channel_count: int) -
         and not plot_pane._finish_loading_pending
         and plot_pane._last_installed_generation > 0
     )
-    return bool(videos_ready and plots_ready)
+    pose_sources = getattr(window, "_pose_3d_sources", None)
+    tracking_pane = getattr(window, "tracking_3d_pane", None)
+    canvas_3d = getattr(tracking_pane, "canvas", None)
+    pose_ready = not pose_sources or canvas_3d is None or getattr(canvas_3d, "point_count", 0) > 0
+    return bool(videos_ready and plots_ready and pose_ready)
 
 
 def _widget_rect_in(window: QWidget, widget: object) -> QRect | None:
@@ -130,107 +134,149 @@ def _normalize_rect(rect: QRect, win_w: float, win_h: float) -> tuple[float, flo
 def _append_region(
     out: list[DemoRegion],
     rect: QRect | None,
-    win_w: float,
-    win_h: float,
-    *,
+    size: tuple[float, float],
     key: str,
     side: CalloutSide,
     title: str,
     summary: str,
-    anchor_bias: float = 0.5,
+    bias: float = 0.5,
 ) -> None:
     """Append one normalized :class:`DemoRegion` when *rect* is visible on screen."""
     if rect is None or rect.width() <= 6 or rect.height() <= 6:
         return
-    out.append(
-        DemoRegion(
-            key=key,
-            side=side,
-            title=title,
-            summary=summary,
-            norm_rect=_normalize_rect(rect, win_w, win_h),
-            anchor_bias=anchor_bias,
-        )
-    )
+    norm = _normalize_rect(rect, size[0], size[1])
+    out.append(DemoRegion(key, side, title, summary, norm, bias))
 
 
 def capture_demo_regions(window: QWidget) -> tuple[DemoRegion, ...]:
     """Measure live workspace widgets on *window* into normalized guide regions."""
-    win_w = float(max(1, window.width()))
-    win_h = float(max(1, window.height()))
+    size = (float(max(1, window.width())), float(max(1, window.height())))
     regions: list[DemoRegion] = []
-    _append_region(
-        regions,
-        _widget_rect_in(window, getattr(window, "inspector_dock", None)),
-        win_w,
-        win_h,
-        key="side_menu",
-        side="top",
-        title=tr("Side Menu (Inspector)"),
-        summary=tr("Sources, Values, Log, Edits, Props & Exports; quality badges & clock offsets."),
-        anchor_bias=0.50,
+
+    def add(attr: str, key: str, side: CalloutSide, title: str, summary: str) -> None:
+        rect = _widget_rect_in(window, getattr(window, attr, None))
+        _append_region(regions, rect, size, key, side, title, summary)
+
+    add(
+        "inspector_dock",
+        "side_menu",
+        "top",
+        tr("Side Menu (Inspector)"),
+        tr("Sources, Values, Log, Edits, Props & Exports; quality badges & clock offsets."),
     )
-    _append_region(
-        regions,
-        _widget_rect_in(window, getattr(window, "video_grid", None)),
-        win_w,
-        win_h,
-        key="video_pane",
-        side="top",
-        title=tr("Video Panes"),
-        summary=tr("Synced CFR & VFR camera views with timecode OSD, zoom, pan, and levels."),
-        anchor_bias=0.50,
+    add(
+        "video_grid",
+        "video_pane",
+        "top",
+        tr("Video Panes"),
+        tr("Synced CFR & VFR camera views with timecode OSD, zoom, pan, and levels."),
     )
-    _append_region(
-        regions,
-        _widget_rect_in(window, getattr(window, "tracking_3d_pane", None)),
-        win_w,
-        win_h,
-        key="pose_3d",
-        side="top",
-        title=tr("3D Pose View"),
-        summary=tr("Live 3D articulated skeleton on the master clock; drag to orbit or reproject."),
-        anchor_bias=0.50,
+    add(
+        "tracking_3d_pane",
+        "pose_3d",
+        "top",
+        tr("3D Pose View"),
+        tr("Live 3D skeleton & physical props on the master clock; drag to orbit."),
     )
-    _append_region(
-        regions,
-        _widget_rect_in(window, getattr(window, "view_toolbar", None)),
-        win_w,
-        win_h,
-        key="marks_tools",
-        side="left",
-        title=tr("Marks & Video Tools"),
-        summary=tr("Flag Frame (M), 1–9 behavior marks, Grid, Pan, Fix Tracker, and Snapshot."),
-        anchor_bias=0.50,
+    regions.sort(key=lambda r: r.norm_rect[0] + (r.norm_rect[2] - r.norm_rect[0]) * r.anchor_bias)
+    add(
+        "view_toolbar",
+        "marks_tools",
+        "left",
+        tr("Marks & Video Tools"),
+        tr("Flag Frame (M), 1–9 behavior marks, Grid, Pan, Fix Tracker, and Snapshot."),
     )
-    _append_plot_regions(regions, window, win_w, win_h)
-    _append_region(
-        regions,
-        _widget_rect_in(window, getattr(window, "data_streams", None)),
-        win_w,
-        win_h,
-        key="data_streams",
-        side="right",
-        title=tr("Data Streams & Marks"),
-        summary=tr("Session-wide coverage spans, recorded data gaps, TTL trains, and marks."),
-        anchor_bias=0.50,
+    _append_plot_regions(regions, window, size)
+    add(
+        "data_streams",
+        "data_streams",
+        "right",
+        tr("Data Streams & Marks"),
+        tr("Session-wide coverage spans, recorded data gaps, TTL trains, and marks."),
     )
-    _append_region(
-        regions,
-        _widget_rect_in(window, getattr(window, "transport", None)),
-        win_w,
-        win_h,
-        key="scrubber",
-        side="bottom",
-        title=tr("Timeline Scrubber"),
-        summary=tr("Master scrubber, Space play, ←/→ exact frame step, J/K/L shuttle, & I/O loop."),
-        anchor_bias=0.56,
-    )
+    _append_bottom_regions(regions, window, size)
     return tuple(regions)
 
 
+def _append_bottom_regions(
+    regions: list[DemoRegion], window: QWidget, size: tuple[float, float]
+) -> None:
+    """Append bottom regions in monotonic left-to-right target order."""
+    status_rect, cache_tasks_rect = _status_bar_rects(window)
+    bottom: list[DemoRegion] = []
+    _append_region(
+        bottom,
+        status_rect,
+        size,
+        "status_bar",
+        "bottom",
+        tr("Status Bar"),
+        tr("Live session readiness, active tool hints, and non-blocking feedback."),
+        0.22,
+    )
+    _append_region(
+        bottom,
+        _widget_rect_in(window, getattr(window, "transport", None)),
+        size,
+        "scrubber",
+        "bottom",
+        tr("Timeline Scrubber"),
+        tr("Master scrubber, Space play, ←/→ exact frame step, J/K/L shuttle, & I/O loop."),
+        0.52,
+    )
+    _append_region(
+        bottom,
+        cache_tasks_rect,
+        size,
+        "cache_tasks",
+        "bottom",
+        tr("Cache & Tasks"),
+        tr("Derived-cache footprint & cleanup menu alongside live background jobs."),
+        0.62,
+    )
+    bottom.sort(key=lambda r: r.norm_rect[0] + (r.norm_rect[2] - r.norm_rect[0]) * r.anchor_bias)
+    regions.extend(bottom)
+
+
+def _status_child_x_span(window: QWidget, widget: object) -> tuple[int, int] | None:
+    """Return *widget*'s visible horizontal ``(left, right)`` span in *window* coords."""
+    if not isinstance(widget, QWidget) or not widget.isVisible() or widget.width() <= 4:
+        return None
+    left = max(0, widget.mapTo(window, widget.rect().topLeft()).x())
+    right = min(window.width(), left + widget.width())
+    return (left, right) if right - left > 4 else None
+
+
+def _status_bar_rects(window: QWidget) -> tuple[QRect | None, QRect | None]:
+    """Split ``window.statusBar()`` into non-overlapping left status and right cache/tasks."""
+    bar_getter = getattr(window, "statusBar", None)
+    bar_rect = _widget_rect_in(window, bar_getter() if callable(bar_getter) else None)
+    if bar_rect is None:
+        return None, None
+    floor_y = bar_rect.top()
+    for name in ("inspector_dock", "transport"):
+        above = _widget_rect_in(window, getattr(window, name, None))
+        if above is not None and above.top() < bar_rect.top():
+            floor_y = max(floor_y, above.top() + above.height() + 1)
+    avail_h = bar_rect.top() + bar_rect.height() - floor_y
+    bar_top, bar_h = (floor_y, avail_h) if avail_h > 6 else (bar_rect.top(), bar_rect.height())
+    right_spans = [
+        span
+        for name in ("cache_indicator", "activity_bar", "tasks_button")
+        if (span := _status_child_x_span(window, getattr(window, name, None))) is not None
+    ]
+    if not right_spans:
+        return QRect(bar_rect.left(), bar_top, round(bar_rect.width() * 0.70), bar_h), None
+    right_x0 = max(bar_rect.left() + 24, min(s[0] for s in right_spans) - 2)
+    right_x1 = min(bar_rect.left() + bar_rect.width(), max(s[1] for s in right_spans) + 2)
+    cache_rect = QRect(right_x0, bar_top, right_x1 - right_x0, bar_h)
+    left_x1 = (right_x0 - 4) if cache_rect.width() > 6 else round(bar_rect.width() * 0.70)
+    status_rect = QRect(bar_rect.left(), bar_top, left_x1 - bar_rect.left(), bar_h)
+    return status_rect, (cache_rect if cache_rect.width() > 6 else None)
+
+
 def _append_plot_regions(
-    regions: list[DemoRegion], window: QWidget, win_w: float, win_h: float
+    regions: list[DemoRegion], window: QWidget, size: tuple[float, float]
 ) -> None:
     """Split ``PlotPane`` cleanly into Y-axis scales, trace canvas, and span controls."""
     plot_pane = getattr(window, "plot_pane", None)
@@ -251,37 +297,31 @@ def _append_plot_regions(
         _append_region(
             regions,
             traces_rect,
-            win_w,
-            win_h,
-            key="plotting_area",
-            side="right",
-            title=tr("Plotting Area"),
-            summary=tr(
-                "Pyramid-decimated sensor & ephys traces, playhead cursor, and click-to-seek."
-            ),
-            anchor_bias=0.42,
+            size,
+            "plotting_area",
+            "right",
+            tr("Plotting Area"),
+            tr("Pyramid-decimated sensor & ephys traces, playhead cursor, and click-to-seek."),
+            0.42,
         )
         _append_region(
             regions,
             scales_rect,
-            win_w,
-            win_h,
-            key="scales",
-            side="left",
-            title=tr("Channel Scales"),
-            summary=tr("Aligned Y-axis amplitude scales and physical units; right-click to fit."),
-            anchor_bias=0.58,
+            size,
+            "scales",
+            "left",
+            tr("Channel Scales"),
+            tr("Aligned Y-axis amplitude scales and physical units; right-click to fit."),
+            0.58,
         )
     _append_region(
         regions,
         _widget_rect_in(window, getattr(plot_pane, "_header_strip", None)),
-        win_w,
-        win_h,
-        key="span_modes",
-        side="right",
-        title=tr("Time Span & Modes"),
-        summary=tr("Shared X-axis time span scale, Fit Y, Stacked/Grouped/Heatmap, and Reset."),
-        anchor_bias=0.50,
+        size,
+        "span_modes",
+        "right",
+        tr("Time Span & Modes"),
+        tr("Shared X-axis time span scale, Fit Y, Stacked/Grouped/Heatmap, and Reset."),
     )
 
 
@@ -337,6 +377,13 @@ def _badge_rect_for(box: QRectF, side: CalloutSide) -> QRectF:
     return QRectF(box.left() + 4.0, box.top() + 4.0, s, s)
 
 
+def _horizontal_anchor_x(box: QRectF, side: CalloutSide, bias: float) -> float:
+    """Return the horizontal arrow attachment X on *box* for ``top`` or ``bottom``."""
+    edge_pad = 14.0 if side == "top" else 18.0
+    margin = min(edge_pad, box.width() * 0.45)
+    return max(box.left() + margin, min(box.right() - margin, box.left() + box.width() * bias))
+
+
 def _connect_arrow(
     side: CalloutSide, card: QRectF, box: QRectF, bias: float
 ) -> tuple[QPointF, QPointF, QPointF, QPointF]:
@@ -355,18 +402,12 @@ def _connect_arrow(
         return start, QPointF(start.x() - dx, start.y()), QPointF(end.x() + dx, end.y()), end
     if side == "top":
         start = QPointF(card.center().x(), card.bottom())
-        end_x = max(
-            box.left() + 14.0,
-            min(box.right() - 14.0, box.left() + box.width() * bias),
-        )
+        end_x = _horizontal_anchor_x(box, "top", bias)
         end = QPointF(end_x, box.top())
         dy = max(12.0, (end.y() - start.y()) * 0.5)
         return start, QPointF(start.x(), start.y() + dy), QPointF(end.x(), end.y() - dy), end
     start = QPointF(card.center().x(), card.top())
-    end_x = max(
-        box.left() + 18.0,
-        min(box.right() - 18.0, box.left() + box.width() * bias),
-    )
+    end_x = _horizontal_anchor_x(box, "bottom", bias)
     end = QPointF(end_x, box.bottom())
     dy = max(12.0, (start.y() - end.y()) * 0.5)
     return start, QPointF(start.x(), start.y() - dy), QPointF(end.x(), end.y() + dy), end
@@ -396,19 +437,8 @@ def plan_demo_canvas(
     callouts: list[PlacedCallout] = []
     for idx, (region, box, card) in enumerate(zip(regions, boxes, cards, strict=True), start=1):
         start, c1, c2, end = _connect_arrow(region.side, card, box, region.anchor_bias)
-        callouts.append(
-            PlacedCallout(
-                index=idx,
-                region=region,
-                box_rect=box,
-                badge_rect=_badge_rect_for(box, region.side),
-                card_rect=card,
-                arrow_start=start,
-                arrow_ctrl1=c1,
-                arrow_ctrl2=c2,
-                arrow_end=end,
-            )
-        )
+        badge = _badge_rect_for(box, region.side)
+        callouts.append(PlacedCallout(idx, region, box, badge, card, start, c1, c2, end))
     return DemoCanvasPlan(image_rect=image_rect, callouts=tuple(callouts))
 
 
@@ -441,9 +471,10 @@ def _place_all_cards(
         )
         for i, top in zip(indices, tops, strict=True):
             result[i] = QRectF(x, top, side_w, v_card_h)
-    for side in ("top", "bottom"):
+    h_sides: tuple[CalloutSide, ...] = ("top", "bottom")
+    for side in h_sides:
         indices = [i for i, r in enumerate(regions) if r.side == side]
-        indices.sort(key=lambda i: boxes[i].center().x())
+        indices.sort(key=lambda i: _horizontal_anchor_x(boxes[i], side, regions[i].anchor_bias))
         if not indices:
             continue
         avail_span = pad.width() - _CARD_GAP_PX * max(0, len(indices) - 1)
@@ -455,7 +486,7 @@ def _place_all_cards(
             if side == "top"
             else min(pad.bottom() - band_h, image_rect.bottom() + _ARROW_GAP_PX)
         )
-        centers = [boxes[i].center().x() for i in indices]
+        centers = [_horizontal_anchor_x(boxes[i], side, regions[i].anchor_bias) for i in indices]
         lefts = _pack_intervals(
             centers, [card_w] * len(indices), pad.left(), pad.right(), _CARD_GAP_PX
         )

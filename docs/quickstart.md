@@ -25,14 +25,17 @@ Running from a Git checkout instead of an installer or PyPI? See
 avialsync demo
 ```
 
-This creates and opens a complete synchronized example: three 30 fps CFR cameras, one VFR camera,
-sensor and dense ephys/TTL traces, and frame-indexed tracking. It works from the installer, a pip
-installation, or a source checkout, and needs nothing else installed. The first run shows generation
-progress; later runs validate and reuse the application-data cache. Once the demo loads, a non-modal
-**Demo Mode** workspace guide highlights each region of the window with interactive callouts and links
-directly to the Read the Docs user guide.
+This creates and opens a complete synchronized example in a `2 × 2` camera grid: four calibrated
+camera angles (three 30 fps CFR views and one VFR view) of a mouse crossing an 11-rung horizontal
+ladder prop, editable per-camera 2D forelimb-and-head points (**Fix Tracker** and **Show Original
+Tracking** ready out of the box), a 9-point 3D pose view, and six sensor and ephys/TTL channels. It
+works from the installer, a pip installation, or a source checkout, and needs nothing else
+installed. The first run shows generation progress, and later runs validate and reuse the
+application-data cache. Once the demo loads, a non-modal **Welcome to Demo Mode** workspace guide
+marks all 11 regions of the window (including the **Status Bar** and **Cache & Tasks** controls)
+with interactive callouts and links directly to the Read the Docs user guide.
 
-![The non-modal Demo Mode workspace guide highlighting each region of the live demo window](_static/screenshots/feature_demo_splash.png)
+![The non-modal Welcome to Demo Mode workspace guide marking all 11 regions of the live 4-camera demo window](_static/screenshots/feature_demo_splash.png)
 
 ## Open files
 

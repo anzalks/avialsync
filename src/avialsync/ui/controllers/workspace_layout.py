@@ -32,7 +32,9 @@ from avialsync.ui.workspace_scroll import scroll_when_short
 
 _RESIZE_COALESCE_MS = 16
 _EMPTY_PLACEHOLDER_SHARE = 0.001
-_PROPORTIONS_V2_KEY = "splitter/proportions_v2"
+_MIN_VISUAL_VERTICAL_SHARE = 0.55
+_MIN_VISIBLE_VIDEO_SHARE = 0.2
+_PROPORTIONS_V2_KEY = "splitter/proportions_v3"
 EmptyLayout = dict[QSplitter, tuple[float, ...] | None]
 
 
@@ -101,13 +103,15 @@ class WorkspaceLayout:
             splitter.setChildrenCollapsible(False)
 
     def repair_collapsed(self, apply_defaults: Callable[[], None]) -> None:
-        """Repair a legacy saved state only if it collapsed a visible pane."""
+        """Repair a legacy saved state only if it collapsed a non-hidden pane."""
         for splitter in self.splitters():
             sizes = splitter.sizes()
+            if sum(sizes) <= 0:
+                continue
             visible = [
                 index
                 for index in range(splitter.count())
-                if (child := splitter.widget(index)) is not None and child.isVisible()
+                if (child := splitter.widget(index)) is not None and not child.isHidden()
             ]
             if any(sizes[index] <= 0 for index in visible):
                 apply_defaults()
@@ -117,7 +121,7 @@ class WorkspaceLayout:
         """Seed the existing ratios; the inspector dock stays outside proportion tracking."""
         owner.resizeDocks([dock], [default_dock_width(nav)], Qt.Orientation.Horizontal)
         defaults = (
-            (self.content, (620, 160)),
+            (self.content, (680, 110)),
             (self.vertical, (420, 200)),
             (self.media, (750, 250)),
             (self.imaging, (300, 300)),
@@ -165,16 +169,51 @@ class WorkspaceLayout:
             "content": self.content,
         }
         for key, splitter in mapping.items():
-            if key in saved_v2:
-                self.proportions.set_fractions(splitter, saved_v2[key])
+            if key not in saved_v2:
+                continue
+            if key == "vertical" and saved_v2[key][0] < _MIN_VISUAL_VERTICAL_SHARE:
+                continue
+            if key == "media" and saved_v2[key][0] < _MIN_VISIBLE_VIDEO_SHARE:
+                continue
+            self.proportions.set_fractions(splitter, saved_v2[key])
         if visible:
             self.proportions.reapply()
+
+    def sync_visual_media_layout(
+        self,
+        *,
+        has_videos: bool,
+        has_3d: bool,
+        has_imaging: bool,
+    ) -> None:
+        """Keep active visual surfaces (Video, 3D, or 2P Imaging) dominant over plots."""
+        if has_imaging and not has_videos:
+            self.video_column.setVisible(False)
+            self.proportions.set_fractions(self.media, (0.0, 1.0))
+        else:
+            media_fracs = self.proportions.fractions(self.media)
+            if self.video_column.isHidden() or (
+                media_fracs is not None and media_fracs[0] < _MIN_VISIBLE_VIDEO_SHARE
+            ):
+                self.video_column.setVisible(True)
+                self.proportions.set_fractions(
+                    self.media, (0.62, 0.38) if has_imaging else (0.75, 0.25)
+                )
+        if has_videos or has_3d or has_imaging:
+            fracs = self.proportions.fractions(self.vertical)
+            if fracs is None or (
+                fracs[0] < _MIN_VISUAL_VERTICAL_SHARE and fracs[1] > _EMPTY_PLACEHOLDER_SHARE * 2
+            ):
+                self.proportions.set_fractions(self.vertical, (420, 200))
+        self.proportions.reapply()
 
     def save_proportions_v2(self, settings: Any, *, empty_active: bool) -> None:
         """Persist explicit splitter fractions without adopting empty-state placeholders."""
         prev = parse_proportions_v2(settings.value(_PROPORTIONS_V2_KEY))
         payload = {k: list(v) for k, v in prev.items()}
-        pairs = [("media", self.media), ("imaging", self.imaging)]
+        pairs: list[tuple[str, QSplitter]] = [("imaging", self.imaging)]
+        if not self.video_column.isHidden():
+            pairs.insert(0, ("media", self.media))
         if not empty_active:
             pairs += [("vertical", self.vertical), ("content", self.content)]
         for name, splitter in pairs:

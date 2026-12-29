@@ -1521,12 +1521,28 @@ class TimelineOverview(QWidget):
         return f"{label}\nMaster time: {time:.3f} s"
 
 
+class _LaneScrollArea(QScrollArea):
+    """Scroll area whose preferred height tracks visible lanes while allowing compact shrink."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._preferred_height = 28
+
+    def set_preferred_height(self, height: int) -> None:
+        self._preferred_height = max(28, int(height))
+        self.updateGeometry()
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return QSize(super().sizeHint().width(), self._preferred_height)
+
+
 class TimelineEvidence(QWidget):
     """Titled, collapsible Data Streams shell for named TimelineOverview lanes."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._settings = app_settings()
+        self._detached = False
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
         self._layout.setSpacing(0)
@@ -1554,7 +1570,7 @@ class TimelineEvidence(QWidget):
         self.reset_zoom_button.clicked.connect(self.overview.reset_overview_zoom)
         self.overview.zoom_changed.connect(self.reset_zoom_button.setEnabled)
         self.overview.zoom_changed.connect(self.reset_zoom_button.setVisible)
-        self.lane_scroll = QScrollArea(self)
+        self.lane_scroll = _LaneScrollArea(self)
         self.lane_scroll.setAccessibleName(tr("Data Streams scroll area"))
         self.lane_scroll.setAccessibleDescription(
             tr("Scroll vertically to inspect additional Data Streams lanes.")
@@ -1588,8 +1604,13 @@ class TimelineEvidence(QWidget):
         self._resize_lanes()
 
     def _resize_lanes(self) -> None:
+        lh = self.overview.lane_height()
         visible = min(self._visible_cap, max(1, len(self.overview.lane_labels())))
-        self.lane_scroll.setFixedHeight(max(28, visible * self.overview.lane_height()))
+        pref = max(28, visible * lh)
+        min_h = max(28, min(visible, 3) * lh) if self._detached else pref
+        self.lane_scroll.setMinimumHeight(min_h)
+        self.lane_scroll.set_preferred_height(pref)
+        self.lane_scroll.setMaximumHeight(pref)
         self._limit_shell_height()
 
     def _limit_shell_height(self) -> None:
@@ -1879,6 +1900,8 @@ class Transport(QWidget):
             raise RuntimeError("Data Streams is already managed outside Transport")
         self._root_layout.takeAt(index)
         self.evidence.setParent(None)
+        self.evidence._detached = True
+        self.evidence._resize_lanes()
         return self.evidence
 
     def ab_out(self) -> None:

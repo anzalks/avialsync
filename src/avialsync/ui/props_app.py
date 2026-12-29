@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import re
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -101,7 +102,7 @@ from avialsync.ui.i18n import tr
 from avialsync.ui.job_manager import on_ui_thread
 from avialsync.ui.ladder_pattern_controls import pattern_readiness, seed_steps
 from avialsync.ui.optical_prop_controls import OpticalPropController
-from avialsync.ui.prop_overlay import PropDrawing, PropPixel
+from avialsync.ui.prop_overlay import UNNAMED, PropDrawing, PropPixel
 from avialsync.ui.prop_rename import rename_saved_prop
 from avialsync.ui.prop_support_drawing import (
     placement_pixels,
@@ -201,11 +202,17 @@ def _belt_mesh_lines(belt: BeltProp) -> tuple[tuple[tuple[Point3, ...], bool], .
     return tuple(lines)
 
 
+_NUMBERED_STEP_RE = re.compile(r"^(?:rung|step)\s*\d+$", re.IGNORECASE)
+
+
 def _step_label(step: LadderStep) -> str:
-    """A step's label, with its irregularity named so colour never carries it alone."""
+    """Suppress generic 'Rung N' / 'Step N' numbering; keep custom names & anomaly tags."""
+    raw = step.label.strip()
+    custom = "" if not raw or _NUMBERED_STEP_RE.match(raw) else raw
     if not step.irregular:
-        return step.label
-    return tr("{label} · {tag}").format(label=step.label, tag=irregular_text(step.irregular))
+        return custom or UNNAMED
+    tag = irregular_text(step.irregular)
+    return tr("{label} · {tag}").format(label=custom, tag=tag) if custom else tag
 
 
 def _same_centreline(before: BeltRollers | None, after: BeltRollers | None) -> bool:

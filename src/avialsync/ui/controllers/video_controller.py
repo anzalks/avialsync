@@ -286,6 +286,16 @@ def _add_sidebar_video(window: MainWindow, original_path: str, video_metadata: A
         window.sidebar.add_video(original_path, meta)
 
 
+def _sync_after_pane_added(window: MainWindow) -> None:
+    """Auto-enable NxN grid for 4+ cameras and keep visual panes dominant."""
+    window.video_grid.auto_enable_grid_for_multi_camera()
+    window.workspace.sync_visual_media_layout(
+        has_videos=bool(window.video_grid.pane_paths()),
+        has_3d=not window.tracking_3d_pane.isHidden(),
+        has_imaging=not window.imaging_pane.isHidden(),
+    )
+
+
 def create_video_pane(
     window: MainWindow, original_path: str, loader: object, media_path: str
 ) -> None:
@@ -326,6 +336,7 @@ def create_video_pane(
         media_path=media_path,
         on_file_loaded=window._on_video_pane_ready,
     )
+    _sync_after_pane_added(window)
     video_metadata = loader.video_metadata()
     _add_sidebar_video(window, original_path, video_metadata)
     window.sidebar.set_video_loader(original_path, loader)

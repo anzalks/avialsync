@@ -99,9 +99,13 @@ to `Auto`, which prefers whatever the session declared.
 ## Two-photon imaging
 
 Open an `.h5`, `.hdf5`, `.tif`, `.tiff`, or `.nwb` stack with **Open Imaging…** on the Sources page or
-in the File menu, or drop it on the window. The imaging pane appears below the 3D view (or alone
-in that column) and shows the frame whose acquisition interval contains the playhead, exactly as
-a video pane does. The stack opens straight away with a reading of its dimensions: the file's own
+in the File menu, or drop it on the window. When camera videos are also loaded, the imaging pane
+appears below the 3D view (or alone in that right media column). When no camera videos are loaded,
+the empty video column hides automatically so the imaging viewer (alongside the 3D view if present)
+expands across the full width of the upper media area above the plots, and opening a video later
+restores the split. The viewer shows the frame whose acquisition interval contains the playhead,
+matching the camera frame rule. The stack opens straight away with a reading of its dimensions: the
+file's own
 axis labels when they make sense, otherwise the largest dimension as time and a small one (up to
 four) as channels, showing the first depth plane. When another reading is possible, **Axes** lists
 each one by what it would mean — for example *Time 2000 · Channels 2* — and **Plane** picks the
@@ -253,9 +257,9 @@ not a second copy.
 
 **View → Overlays** switches every graphic drawn over a camera or 3D view: tracking points,
 2D skeleton limbs, fading motion trails, low-confidence point cues, calibrated epipolar guide lines,
-body-part names, the track legend, hand-corrected marks, hand-placed 3D markers, the wheel model
-and hidden wheel bars, physical props, 3D reprojection, 3D reprojection skeleton, 3D body-part names,
-the camera name,
+body-part names (off by default), the track legend, hand-corrected marks, hand-placed 3D markers,
+the wheel model and hidden wheel bars, physical props, 3D reprojection, 3D reprojection skeleton,
+3D body-part names (off by default), the camera name,
 the timecode and format readout, the channel-coloured stimulus blinker circle (**Stimulus blinker**
 and **Stimulus Blinker Channels**, also toggled by right-clicking any plotted channel and choosing
 **Show Stimulus Blinker on Video**), and the 3× corner magnifier loupe shown while placing or dragging
@@ -276,9 +280,11 @@ figure snapshots).
 ## Named layouts
 
 **View → Workspace → Save Current Layout…** stores the window geometry, every splitter position, where the inspector panel is docked or floating, and
-the selected inspector page under a name; picking that name later restores it. Aligning two
-recordings wants tall plots and small video, and checking a tracking overlay wants the opposite —
-this is so you do not rearrange the splitters each time.
+the selected inspector page under a name, and picking that name later restores it. By default, the
+workspace gives the upper visual media row (**Videos** + **3D** or **Imaging**) a `68:32` height
+share above **Plots** (ignoring stale plot-dominated saved splits below `55 %`), while named
+workspaces preserve any custom arrangement you save — whether tall plots for aligning two recordings
+or tall video for checking a tracking overlay — so you do not rearrange the splitters each time.
 
 A layout belongs to you and your screen, not to the recording, so workspaces are kept with your
 application settings rather than in the `.avv` file. **Delete Layout…** removes one.

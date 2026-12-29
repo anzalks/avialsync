@@ -5,7 +5,7 @@ from collections.abc import Callable
 import pyqtgraph as pg
 from PySide6.QtCore import QRectF
 from PySide6.QtGui import QResizeEvent
-from PySide6.QtWidgets import QGraphicsScene, QGraphicsView, QWidget
+from PySide6.QtWidgets import QGraphicsView, QWidget
 from shiboken6 import isValid
 
 
@@ -23,9 +23,6 @@ class PlotStackView(pg.GraphicsLayoutWidget):
     ) -> None:
         self._views = views
         super().__init__(parent)
-        scene = self.scene()
-        if scene is not None:
-            scene.setItemIndexMethod(QGraphicsScene.ItemIndexMethod.NoIndex)
 
     def resizeEvent(self, event: QResizeEvent | None) -> None:
         """Restore pre-existing link blocks even if the layout raises."""

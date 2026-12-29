@@ -11,6 +11,7 @@ non-modal Demo Mode workspace guide popup.
 from __future__ import annotations
 
 import math
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -20,6 +21,7 @@ from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QApplication
 from screenshot_kit import capture, pin_layout, settle, wait_until
 
+from avialsync import demo
 from avialsync.core.calibration import CameraModel
 from avialsync.core.channel_reader import ChannelKey
 from avialsync.engine.importer import ImportWorker
@@ -28,6 +30,7 @@ from avialsync.loaders.tracking_loader import TrackingLoader
 from avialsync.ui import stimulus_grid_sources
 from avialsync.ui.controllers import changes_export_controller
 from avialsync.ui.demo_splash import show_demo_splash
+from avialsync.ui.demo_splash_layout import demo_workspace_ready
 from avialsync.ui.export_dialog import ExportChangesDialog
 from avialsync.ui.main_window import MainWindow
 from avialsync.ui.prop_tracking_dialog import PropTrackingDialog, _build_dialog_entries
@@ -372,20 +375,57 @@ def _capture_picker_and_export_dialogs(
         exp_dlg.close()
         settle(app)
 
-    _show_tab(window, app, "Sources")
-    window.resize(1400, 880)
-    settle(app)
-    pin_layout(window)
-    window._media_splitter.setSizes((780, 340))
-    settle(app)
-    splash = show_demo_splash(window)
-    assert splash is not None
+    capture_demo_splash_surface(app, out_dir)
+
+
+def capture_demo_splash_surface(app: QApplication, out_dir: Path) -> None:
+    """Capture the 11-region Welcome to Demo Mode guide over a real 4-camera demo window."""
+    prev_seconds = demo.DEMO_VIDEO_SECONDS
+    demo.DEMO_VIDEO_SECONDS = 3.0
+    demo_win = MainWindow()
     try:
-        settle(app)
-        capture(splash, out_dir / "feature_demo_splash.png")
+        with tempfile.TemporaryDirectory(prefix="avialsync-demo-shot-") as tmp:
+            data = demo.ensure_demo_data(directory=Path(tmp))
+            demo_win.resize(1360, 860)
+            demo_win.show()
+            settle(app, 60)
+            pin_layout(demo_win)
+            demo.load_demo(demo_win, data)
+            wait_until(
+                app,
+                lambda: (
+                    demo_workspace_ready(demo_win, demo.DEMO_VIDEO_COUNT, demo.DEMO_CHANNEL_COUNT)
+                    and len(demo_win._pose_schemas) >= demo.DEMO_VIDEO_COUNT
+                    and demo._demo_rig_settled(demo_win)
+                    and not demo_win._job_manager.jobs()
+                ),
+                "4-camera calibrated horizontal-ladder demo workspace",
+                timeout_ms=30_000,
+            )
+            demo_win.player.seek(0.25, exact=True)
+            settle(app, 120)
+            if demo_win.notifications is not None and not demo_win.notifications.is_sticky:
+                demo_win.notifications.clear()
+            settle(app, 60)
+            splash = show_demo_splash(demo_win)
+            assert splash is not None
+            try:
+                settle(app, 80)
+                capture(splash, out_dir / "feature_demo_splash.png")
+            finally:
+                splash.close()
+                settle(app, 40)
     finally:
-        splash.close()
-        settle(app)
+        demo.DEMO_VIDEO_SECONDS = prev_seconds
+        demo_win.video_grid.shutdown()
+        demo_win.close()
+        wait_until(
+            app,
+            lambda: not demo_win._job_manager.jobs(),
+            "demo window job drain",
+            timeout_ms=10_000,
+        )
+        settle(app, 40)
 
 
 def capture_extended_feature_surfaces(
@@ -396,12 +436,11 @@ def capture_extended_feature_surfaces(
     models: dict[str, CameraModel],
     paths: dict[str, str],
 ) -> None:
-    """Capture all 0.1.14–0.1.16 workflow screenshots in one reproducible pass."""
+    """Capture all 0.1.14–0.1.18 workflow screenshots in one reproducible pass."""
     _import_roi_traces(window, app, session)
     _import_calibrated_pose(window, app, session, models, paths)
     _capture_grouped_plots_and_values(window, app, out_dir, session)
     _capture_blinker_and_annotation_grid(window, app, out_dir, session)
     _capture_loupe_epipolar_and_reprojection(window, app, out_dir)
     _capture_picker_and_export_dialogs(window, app, out_dir)
-    capture_0118_tracking_surfaces(window, app, out_dir, models, paths)
     capture_0118_tracking_surfaces(window, app, out_dir, models, paths)

@@ -22,7 +22,6 @@ from avialsync.core.ladder_support import (
 )
 from avialsync.core.physical_props import BeltProp, Ladder, LadderPoint, Point3
 from avialsync.ui.belt_placement_controls import placement_point_label
-from avialsync.ui.i18n import tr
 from avialsync.ui.prop_overlay import UNNAMED, PropDrawing, PropPixel
 
 __all__ = [
@@ -71,11 +70,6 @@ def ladder_layout(
     )
 
 
-def _rung_label(number: int, arity: int = 2) -> str:
-    text = tr("Step {number} (est.)") if arity == 1 else tr("Rung {number} (est.)")
-    return text.format(number=number)
-
-
 def _project_layout(
     layout: RungLayout, project: Callable[[Point3], PropPixel | None]
 ) -> RungLayout:
@@ -114,16 +108,13 @@ def rung_pixels(
             ladder_layout(ladder, [[p.xyz for p in s.points] for s in ladder.steps]), project
         )
     shown = [(number, ends) for number, ends in layout.generated if any(ends)]
-    # A long run needs its extent named, not every rung: the first and last
-    # estimates are captioned, the rest are dashed rungs between them.
-    named = {shown[0][0], shown[-1][0]} if shown else set()
     drawings: list[PropDrawing] = [
         (
-            _rung_label(number, len(ends)) if number in named else UNNAMED,
+            UNNAMED,
             tuple(None if p is None else (p[0], p[1], False) for p in ends),
             False,
         )
-        for number, ends in shown
+        for _number, ends in shown
     ]
     drawings.extend(
         ("", tuple(None if p is None else (p[0], p[1], False) for p in bar), False)
@@ -140,14 +131,13 @@ def rung_positions(ladder: Ladder) -> Scene:
     """Extrapolated rungs and support bars through a resolved ladder's 3D points."""
     layout = ladder_layout(ladder, [[point.xyz for point in step.points] for step in ladder.steps])
     solved = [(number, ends) for number, ends in layout.generated if None not in ends]
-    named = {solved[0][0], solved[-1][0]} if solved else set()
     scene: Scene = [
         (
-            _rung_label(number, len(ends)) if number in named else UNNAMED,
+            UNNAMED,
             tuple(_array(point) for point in ends),
             False,
         )
-        for number, ends in solved
+        for _number, ends in solved
     ]
     scene.extend(
         ("", tuple(_array(p) for p in bar), False)

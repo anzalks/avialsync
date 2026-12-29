@@ -212,7 +212,7 @@ OVERLAY_LAYERS: tuple[OverlayLayer, ...] = (
         overlay_id="tracking.3d_point_labels",
         label="3D body-part names",
         group="3D view",
-        default_visible=True,
+        default_visible=False,
         per_camera=False,
         description="Body-part names beside tracked points in the 3D view and its snapshots.",
     ),

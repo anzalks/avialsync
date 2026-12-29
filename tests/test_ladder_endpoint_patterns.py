@@ -163,7 +163,8 @@ def test_solved_neighbour_rungs_project_3d_guides_through_lens_distortion() -> N
         [(p.clicks[0].x, p.clicks[0].y, True) for p in step.points] for step in ladder.steps
     ]
     drawings = rung_pixels(ladder, step_pixels, project=project)
-    # Rung 8 (7 spacings from Rung 1 -> x = 84.0) is captioned at the far end of the run.
-    far_guide = [pts for label, pts, _c in drawings if "8" in label][0]
+    # Extrapolated rungs stay uncaptioned; Rung 8 (7 spacings from Rung 1 -> x = 84.0) is last.
+    assert not any(label.strip() for label, _pts, _c in drawings)
+    far_guide = [pts for label, pts, _c in drawings if label][5]
     expected_far = tuple(project((84.0, y, 70.0)) for y in (-8.0, 8.0))
     np.testing.assert_allclose(far_guide, expected_far, atol=1e-4)
