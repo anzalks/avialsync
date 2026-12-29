@@ -75,6 +75,12 @@ class ElidedLabel(QLabel):
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802  (Qt naming)
         super().resizeEvent(event)
+        if (
+            event.oldSize().isValid()
+            and event.oldSize().width() == event.size().width()
+            and self._last_layout_key is not None
+        ):
+            return
         self._relayout_text()
 
     def _relayout_text(self) -> None:

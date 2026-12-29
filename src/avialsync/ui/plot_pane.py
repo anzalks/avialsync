@@ -194,13 +194,21 @@ class PlotPane(QWidget):
             pane = self_ref()
             if pane is None:
                 return []
-            return [ch.plot_item.getViewBox() for ch in pane.channels if ch.pinned_in_layout]
+            return [
+                ch.plot_item.getViewBox()
+                for ch in pane.channels
+                if ch.visible and ch.pinned_in_layout
+            ]
 
         def _scroll_views() -> list[pg.ViewBox | None]:
             pane = self_ref()
             if pane is None:
                 return []
-            return [ch.plot_item.getViewBox() for ch in pane.channels if not ch.pinned_in_layout]
+            return [
+                ch.plot_item.getViewBox()
+                for ch in pane.channels
+                if ch.visible and not ch.pinned_in_layout
+            ]
 
         def _chart_value() -> str:
             pane = self_ref()
@@ -243,13 +251,14 @@ class PlotPane(QWidget):
         self._mode_view.hide()
         self._mode_view.seek_requested.connect(self._on_mode_seek_requested)
         _layout.addWidget(self._mode_view, 1)
+        self._last_culled_vp_height = -1
         self._cull_timer = QTimer(self)
         self._cull_timer.setSingleShot(True)
         self._cull_timer.setInterval(0)
         self._cull_timer.timeout.connect(self._cull_offscreen_rows)
         self._plot_scroll.verticalScrollBar().valueChanged.connect(self._cull_offscreen_rows)
         # A taller or shorter pane moves the fold without moving any row.
-        self._plot_scroll.verticalScrollBar().rangeChanged.connect(self._cull_timer.start)
+        self._plot_scroll.verticalScrollBar().rangeChanged.connect(self._on_scroll_range_changed)
 
         #: Collapsed gaps (D-218): pages, cursor and overlays are drawn in this
         #: view time; every time read back out of the plot is master time.
@@ -270,6 +279,11 @@ class PlotPane(QWidget):
         self._resize_refresh_timer.setSingleShot(True)
         self._resize_refresh_timer.setInterval(75)
         self._resize_refresh_timer.timeout.connect(self._refresh_after_resize)
+        self._pending_stack_heights: tuple[int, int] | None = None
+        self._stack_shrink_timer = QTimer(self)
+        self._stack_shrink_timer.setSingleShot(True)
+        self._stack_shrink_timer.setInterval(25)
+        self._stack_shrink_timer.timeout.connect(self._flush_deferred_stack_shrink)
         self._last_point_budget = 0
         self._last_cursor_repaint = 0.0
         self._pending_rows: list[tuple[Path, str, TimeMap, str, bool]] = []
@@ -487,6 +501,8 @@ class PlotPane(QWidget):
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         """Coalesce resize storms before selecting a new pyramid resolution."""
+        if self._pending_stack_heights is not None:
+            self._flush_deferred_stack_shrink()
         super().resizeEvent(event)
         if self._closed:
             return
@@ -688,6 +704,8 @@ class PlotPane(QWidget):
         never wait for construction it no longer needs.
         """
         self._row_build_timer.stop()
+        self._stack_shrink_timer.stop()
+        self._pending_stack_heights = None
         self._finish_loading_pending = False
         self._pending_rows.clear()
         self._page_generation += 1
@@ -1132,13 +1150,12 @@ class PlotPane(QWidget):
         """Load page data only for newly visible/unculled rows lacking the current page."""
         if self.sweep_start is None or not self.channels or self._closed:
             return
-        if self._page_worker is not None and self._page_worker.generation != self._page_generation:
+        if self._page_worker is not None:
+            if self._page_worker.generation == self._page_generation:
+                self._scroll_only_pending = True
             return
         self._scroll_only_pending = True
         self._page_generation += 1
-        if self._page_worker is not None:
-            self._page_worker.cancel()
-            return
         self._start_page_job()
 
     def _any_visible_row_needs_page(self, *, stacked_unculled_only: bool = True) -> bool:
@@ -1259,20 +1276,26 @@ class PlotPane(QWidget):
         # Rows are matched by identity, not position: a row removed while the
         # page was prepared must not hand its curve to the row after it.
         alive = {id(channel) for channel in self.channels}
-        suspend = not self._pending_rows
+        stacked_live = (
+            self._view_mode == PLOT_MODE_STACKED and not self._draw_every_row and self.isVisible()
+        )
+        req = self._requested_rows
+        live_draws = sum(
+            1
+            for idx, _x, _y in page.rows
+            if idx < len(req) and id(req[idx]) in alive and not (stacked_live and req[idx].culled)
+        )
+        suspend = not self._pending_rows and live_draws > 8
+        suspend_pinned = suspend and self._pinned_layout.isVisible()
         if suspend:
             self.graphics_layout.setUpdatesEnabled(False)
+        if suspend_pinned:
             self._pinned_layout.setUpdatesEnabled(False)
         try:
-            stacked_live = (
-                self._view_mode == PLOT_MODE_STACKED
-                and not self._draw_every_row
-                and self.isVisible()
-            )
             for index, x, y in page.rows:
-                if index >= len(self._requested_rows):
+                if index >= len(req):
                     continue
-                channel = self._requested_rows[index]
+                channel = req[index]
                 if id(channel) not in alive:
                     continue
                 if channel.curve.pos().x() != 0.0:
@@ -1291,10 +1314,12 @@ class PlotPane(QWidget):
                     if channel.y_mode == Y_FIT_ONCE and channel.y_range is not None:
                         channel.y_mode = Y_MANUAL
             self._last_installed_generation = page.generation
-            self._refresh_mode_view()
+            if self._view_mode != PLOT_MODE_STACKED:
+                self._refresh_mode_view()
         finally:
-            if suspend:
+            if suspend_pinned:
                 self._pinned_layout.setUpdatesEnabled(True)
+            if suspend:
                 self.graphics_layout.setUpdatesEnabled(True)
         self.page_ready.emit(page.generation)
 
@@ -1313,6 +1338,12 @@ class PlotPane(QWidget):
         self._requested_keys = ()
         if finished is not None and finished.generation != self._page_generation:
             self._start_page_job()
+        elif self._scroll_only_pending:
+            if self._any_visible_row_needs_page(stacked_unculled_only=False):
+                self._page_generation += 1
+                self._start_page_job()
+            else:
+                self._scroll_only_pending = False
 
     def set_cursor(self, t: float, *, immediate: bool = False) -> None:
         """Advance the fixed sweep from the master-clock time."""
@@ -1527,6 +1558,8 @@ class PlotPane(QWidget):
         if not matched:
             return
         want = bool(visible)
+        if all(ch.visible == want for ch in matched):
+            return
         any_shown = False
         for ch in matched:
             if want and not ch.visible:
@@ -1542,7 +1575,7 @@ class PlotPane(QWidget):
             self._request_uncull_page()
         else:
             self._refresh_mode_view()
-        if not overlays_redrawn:
+        if any_shown and not overlays_redrawn:
             self._redraw_sweep_overlays()
         self._emit_visible_sources()
 
@@ -1581,7 +1614,7 @@ class PlotPane(QWidget):
                 self._request_uncull_page()
             else:
                 self._refresh_mode_view()
-            if not overlays_redrawn:
+            if any_shown and not overlays_redrawn:
                 self._redraw_sweep_overlays()
             self._emit_visible_sources()
             return
@@ -1603,7 +1636,7 @@ class PlotPane(QWidget):
             self._request_uncull_page()
         else:
             self._refresh_mode_view()
-        if not overlays_redrawn:
+        if any_shown and not overlays_redrawn:
             self._redraw_sweep_overlays()
         self._emit_visible_sources()
 
@@ -1913,10 +1946,15 @@ class PlotPane(QWidget):
         """
         self._apply_stack_height()
         ci_geom = self.graphics_layout.ci.geometry()
+        expected_h = (
+            self._pending_stack_heights[1]
+            if self._pending_stack_heights is not None
+            else self.graphics_layout.height()
+        )
         if (
             self._plot_scroll.viewport().width() <= 0
             or round(ci_geom.width()) != self.graphics_layout.width()
-            or round(ci_geom.height()) != self.graphics_layout.height()
+            or round(ci_geom.height()) != expected_h
         ):
             self.graphics_layout.resizeEvent(None)
         if not self.graphics_layout.ci.layout.isActivated():
@@ -1928,6 +1966,11 @@ class PlotPane(QWidget):
         self._cull_timer.stop()
         return self._cull_offscreen_rows_now()
 
+    @Slot(int, int)
+    def _on_scroll_range_changed(self, _min: int, _max: int) -> None:
+        if self._plot_scroll.viewport().height() != self._last_culled_vp_height:
+            self._cull_timer.start()
+
     @Slot()
     def _cull_offscreen_rows(self) -> None:
         """Hide the data items of rows more than a viewport out of view."""
@@ -1938,6 +1981,7 @@ class PlotPane(QWidget):
         if self._pending_rows and not self._draw_every_row:
             return False
         height = self._plot_scroll.viewport().height()
+        self._last_culled_vp_height = height
         if self._draw_every_row or not self.isVisible() or height <= 0:
             top, bottom = -math.inf, math.inf
         else:
@@ -1965,6 +2009,8 @@ class PlotPane(QWidget):
     @contextmanager
     def every_row_drawn(self) -> Iterator[None]:
         """Draw every row for the duration, for a capture of the whole stack."""
+        if self._pending_stack_heights is not None:
+            self._flush_deferred_stack_shrink()
         self._draw_every_row = True
         self._cull_offscreen_rows()
         try:
@@ -1973,6 +2019,23 @@ class PlotPane(QWidget):
             self._draw_every_row = False
             self._cull_offscreen_rows()
 
+    @Slot()
+    def _flush_deferred_stack_shrink(self) -> None:
+        """Apply a coalesced outer-widget height shrink after rapid off-screen hides settle."""
+        pending = self._pending_stack_heights
+        self._pending_stack_heights = None
+        self._stack_shrink_timer.stop()
+        if pending is None or self._closed:
+            return
+        min_h, _target_h = pending
+        self.graphics_layout.setMinimumHeight(min_h)
+        vp_h = self._plot_scroll.viewport().height()
+        width = self.graphics_layout.width()
+        if vp_h > 0 and width > 0:
+            actual_target = max(vp_h, min_h)
+            if self.graphics_layout.height() != actual_target:
+                self.graphics_layout.resize(width, actual_target)
+
     def _apply_stack_height(self) -> None:
         """Give the channel stack the height its visible rows actually need.
 
@@ -1980,11 +2043,6 @@ class PlotPane(QWidget):
         fit, the stack stays exactly viewport-high and they share the space as
         before; past that it grows and the scroll area scrolls it, instead of
         the rows below the fold being clipped away unreachably.
-
-        Spacing and margins are read from the layout rather than assumed. They
-        come from the style, so a hard-coded guess is a few pixels of drift per
-        row, and at thirty rows that is a scrollbar that stops short of the last
-        one.
         """
         visible = [
             channel for channel in self.channels if channel.visible and not channel.pinned_in_layout
@@ -1996,12 +2054,29 @@ class PlotPane(QWidget):
         if visible:
             wanted += spacing * (len(visible) - 1) + top + bottom
         min_h = math.ceil(wanted)
-        self.graphics_layout.setMinimumHeight(min_h)
         vp_h = self._plot_scroll.viewport().height()
-        if vp_h > 0 and self.graphics_layout.width() > 0:
-            target_h = max(vp_h, min_h)
-            if self.graphics_layout.height() != target_h:
-                self.graphics_layout.resize(self.graphics_layout.width(), target_h)
+        width = self.graphics_layout.width()
+        target_h = max(vp_h, min_h) if vp_h > 0 else min_h
+        cur_ci_h = round(self.graphics_layout.ci.geometry().height())
+        scroll_bottom = self._plot_scroll.verticalScrollBar().value() + vp_h
+        if (
+            not self._draw_every_row
+            and vp_h > 0
+            and width > 0
+            and min_h > vp_h
+            and target_h < cur_ci_h
+            and target_h < self.graphics_layout.height()
+            and scroll_bottom <= target_h
+        ):
+            self.graphics_layout.apply_content_height(target_h)
+            self._pending_stack_heights = (min_h, target_h)
+            self._stack_shrink_timer.start()
+        else:
+            self._pending_stack_heights = None
+            self._stack_shrink_timer.stop()
+            self.graphics_layout.setMinimumHeight(min_h)
+            if vp_h > 0 and width > 0 and self.graphics_layout.height() != target_h:
+                self.graphics_layout.resize(width, target_h)
 
         pinned_vis = [
             channel for channel in self.channels if channel.visible and channel.pinned_in_layout

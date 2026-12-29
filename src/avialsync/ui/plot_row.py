@@ -12,7 +12,7 @@ import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QPalette
-from PySide6.QtWidgets import QGraphicsProxyWidget, QToolButton
+from PySide6.QtWidgets import QGraphicsItem, QGraphicsProxyWidget, QToolButton
 
 from avialsync.core.channel_reader import ChannelKey, MappedChannelReader
 from avialsync.core.pyramid import PyramidReader
@@ -146,7 +146,8 @@ def fit_channel_y(channel: ChannelPlot) -> None:
         pad = (high - low) * 0.08
     channel.y_range = (low - pad, high + pad)
     channel.plot_item.setYRange(*channel.y_range, padding=0)
-    channel.plot_item.enableAutoRange(axis="y", enable=False)
+    if channel.plot_item.vb.autoRangeEnabled()[1]:
+        channel.plot_item.enableAutoRange(axis="y", enable=False)
 
 
 def set_channel_gutter_alias(channel: ChannelPlot, short_label: str) -> None:
@@ -235,16 +236,14 @@ def cull_offscreen_rows(
     """Draw only the rows whose geometry meets ``[top, bottom]``.
 
     The stack is one tall view inside a scroll area, so Qt treats every row as
-    on screen: each span change made every row's cursor and coverage lines
-    recompute their bounds in Python, though most were scrolled away. Only a
-    row's data items are hidden -- its ViewBox child group -- so layout, axes,
-    and the user's own row visibility are untouched. A row not yet laid out is
-    drawn, never assumed off screen. Restore the authoritative sweep phase
-    before revealing data whose pixel updates were deferred while culled.
+    on screen. Keep ``PlotItem`` visible so stack layout and user row visibility
+    stay intact, while hiding off-screen rows' ``ViewBox``, axes, and child data
+    items. Restore the sweep phase before revealing deferred off-screen data.
     """
     changed = False
     for channel in channels:
-        group = channel.plot_item.getViewBox().childGroup
+        vb = channel.plot_item.getViewBox()
+        group = vb.childGroup
         if not channel.visible:
             if not channel.culled:
                 channel.culled = True
@@ -258,7 +257,17 @@ def cull_offscreen_rows(
         channel.culled = not near
         if was_culled != channel.culled:
             changed = True
+        if vb.isVisible() != near:
+            vb.setVisible(near)
+        for ax_name in ("left", "bottom"):
+            ax = channel.plot_item.getAxis(ax_name)
+            if ax.isVisible() != near:
+                ax.setVisible(near)
+        if group.isVisible() != near:
+            group.setVisible(near)
         if near:
+            if was_culled and not channel.plot_item.layout.isActivated():
+                channel.plot_item.layout.activate()
             if channel.curve.flush_deferred_data() and (
                 channel.y_mode == Y_AUTO
                 or (channel.y_mode == Y_FIT_ONCE and channel.y_range is None)
@@ -269,10 +278,9 @@ def cull_offscreen_rows(
             if was_culled and sweep_start is not None and channel.page_t0 is not None:
                 channel.curve.setPos(channel.page_t0 - sweep_start, 0.0)
             if phase is not None:
-                channel.cursor_line.setValue(phase)
+                if channel.cursor_line.value() != phase:
+                    channel.cursor_line.setValue(phase)
                 channel.curve.set_sweep_position(phase)
-        if group.isVisible() != near:
-            group.setVisible(near)
     return changed
 
 
@@ -379,6 +387,7 @@ def create_channel_plot(
     graphics_layout.addItem(close_proxy, row=row, col=0)
 
     plot_item = pg.PlotItem(enableMenu=False)
+    plot_item.setFlag(QGraphicsItem.GraphicsItemFlag.ItemHasNoContents, True)
     if visible:
         plot_item.setMinimumHeight(row_height)
     else:

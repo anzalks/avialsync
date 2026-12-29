@@ -7,8 +7,8 @@ from pathlib import Path
 from typing import cast
 
 import numpy as np
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QFontMetrics, QPalette, QShowEvent
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QAction, QCloseEvent, QFontMetrics, QPalette, QShowEvent
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -156,6 +156,11 @@ class ReadoutPanel(QWidget):
         ] = {}
         self._flat_pool: dict[ChannelKey, _ChannelReadout] = {}
         self._flat_order: list[ChannelKey] = []
+        self._flat_multi_source = False
+        self._flat_vis_timer = QTimer(self)
+        self._flat_vis_timer.setSingleShot(True)
+        self._flat_vis_timer.setInterval(25)
+        self._flat_vis_timer.timeout.connect(self._flush_flat_row_visibility)
         self._labels: dict[ChannelKey, str] = {}
         self._compact_labels: dict[ChannelKey, str] = {}
         self._units: dict[ChannelKey, str] = {}
@@ -208,6 +213,10 @@ class ReadoutPanel(QWidget):
     ) -> None:
         self._mounted_rows = value
 
+    def closeEvent(self, event: QCloseEvent) -> None:
+        self._flat_vis_timer.stop()
+        super().closeEvent(event)
+
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
         if self._sources_dirty:
@@ -236,8 +245,9 @@ class ReadoutPanel(QWidget):
             return
         self._readers = new_readers
         if self.parentWidget() is not None and self.window().isVisible() and not self.isVisible():
+            self._flat_vis_timer.stop()
             self._sources_dirty = True
-            self._labels = disambiguate([r.key for r in new_readers])
+            self._labels.clear()
             self._cursor_dirty = self._cursor_time is not None
             self._refresh_empty()
             return
@@ -257,16 +267,15 @@ class ReadoutPanel(QWidget):
             return False
 
         prev_mounted = self._mounted_rows
-        self._labels = disambiguate(new_keys)
-        self._filter_edit.setVisible(len(new_readers) > _FILTER_THRESHOLD)
-        query = self._filter_edit.text().strip()
-        for key, row in self._flat_pool.items():
-            want_vis = key in key_set and (not query or matches_filter(key.channel_id, query))
-            if row.isHidden() == want_vis:
-                row.setVisible(want_vis)
+        if self._flat_multi_source or not self._labels:
+            self._labels = disambiguate(new_keys)
         self._mounted_rows = {
             reader.key: (reader, self._flat_pool[reader.key]) for reader in new_readers
         }
+        if new_readers and len(new_readers) < len(prev_mounted):
+            self._flat_vis_timer.start()
+        else:
+            self._flush_flat_row_visibility()
         if self._cursor_time is not None:
             if self.parentWidget() is not None and not self.isVisible():
                 self._cursor_dirty = True
@@ -297,8 +306,22 @@ class ReadoutPanel(QWidget):
             except Exception:
                 row.set_value(None)
 
+    def _flush_flat_row_visibility(self) -> None:
+        """Apply coalesced flat-row and filter-box widget visibility."""
+        self._flat_vis_timer.stop()
+        if not self._flat_pool or self._sources_dirty:
+            return
+        key_set = set(self._mounted_rows)
+        self._filter_edit.setVisible(len(key_set) > _FILTER_THRESHOLD)
+        query = self._filter_edit.text().strip()
+        for key, row in self._flat_pool.items():
+            want_vis = key in key_set and (not query or matches_filter(key.channel_id, query))
+            if row.isHidden() == want_vis:
+                row.setVisible(want_vis)
+
     def _rebuild_sources(self) -> None:
         """Mount grouped signal rows for ``self._readers`` immediately."""
+        self._flat_vis_timer.stop()
         self._sources_dirty = False
         readers = self._readers
         self._labels = disambiguate([reader.key for reader in readers])
@@ -308,6 +331,7 @@ class ReadoutPanel(QWidget):
                 previous_widgets[key] = old_row
         self._flat_pool.clear()
         self._flat_order.clear()
+        self._flat_multi_source = len({r.key.source_id for r in readers}) > 1
         next_rows: dict[ChannelKey, tuple[MappedChannelReader, _ChannelReadout | None]] = {}
 
         self._content.setUpdatesEnabled(False)
@@ -501,6 +525,8 @@ class ReadoutPanel(QWidget):
             self._flush_cursor()
 
     def _apply_filter(self, needle: str) -> None:
+        if self._flat_vis_timer.isActive():
+            self._flush_flat_row_visibility()
         query = needle.strip()
         grouped_keys = {k for _, keys in self._group_sections for k in keys}
         for key, (_reader, row) in self._rows.items():
@@ -570,6 +596,8 @@ class ReadoutPanel(QWidget):
 
     def textual_summary(self) -> str:
         """Return a screen-reader-friendly and copyable text view of current values."""
+        if self._flat_vis_timer.isActive():
+            self._flush_flat_row_visibility()
         if self._sources_dirty:
             self._rebuild_sources()
         if self._cursor_dirty:
@@ -723,6 +751,8 @@ class ReadoutPanel(QWidget):
         camera_states: list[tuple[str, float, float]] | None = None,
     ) -> None:
         """Show Δt and Δvalue per channel between measure points A and B."""
+        if self._flat_vis_timer.isActive():
+            self._flush_flat_row_visibility()
         if self._sources_dirty:
             self._rebuild_sources()
         self._content.setUpdatesEnabled(False)

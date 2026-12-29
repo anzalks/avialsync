@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from dataclasses import dataclass
 
 import numpy as np
@@ -82,6 +83,7 @@ class PlotPageWorker(QObject):
         prepared: list[tuple[int, np.ndarray, np.ndarray]] = []
         try:
             first, last = self.warp.to_master(self.t0), self.warp.to_master(self.t1)
+            total = len(self.rows)
             for number, spec in enumerate(self.rows):
                 if self._cancelled.is_set():
                     self.cancelled.emit()
@@ -96,7 +98,10 @@ class PlotPageWorker(QObject):
                 if np.any(gap_arr):
                     y[np.repeat(gap_arr, 2)] = np.nan
                 prepared.append((spec.index, x, y))
-                self.progress.emit(int(100 * (number + 1) / max(len(self.rows), 1)))
+                if (number & 15) == 15 or number + 1 == total:
+                    self.progress.emit(int(100 * (number + 1) / max(total, 1)))
+                if (number & 7) == 7 and number + 1 < total:
+                    time.sleep(0)
             if self._cancelled.is_set():
                 self.cancelled.emit()
             else:
