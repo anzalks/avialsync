@@ -97,7 +97,7 @@ def fit_t_maze_affine(
     )
     mat, *_ = np.linalg.lstsq(anchors, xy, rcond=None)
     lin, off = mat[:2, :], mat[2, :]
-    if abs(float(np.linalg.det(lin))) <= 1e-10:
+    if abs(float(np.linalg.det(lin))) <= 1e-10 * max(1e-12, float(np.sum(lin * lin))):
         return None
     return AffinePlaneMap(lin, np.linalg.inv(lin), off, camera)
 

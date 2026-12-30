@@ -66,6 +66,9 @@ def test_short_trigger_trains_do_not_invent_span_or_exposure() -> None:
         ([(0, 0)], [(0, 0)]),
         ([(0, 0), (1, 0), (1, 1), (0, 1)], [(0, 0), (1, 0), (np.nan, 1), (0, 1)]),
         ([(0, 0), (1, 0), (2, 0), (3, 0)], [(0, 0), (1, 0), (2, 0), (3, 0)]),
+        ([(250, 0), (0, 250), (-250, 0), (0, -250)], [(0, 0), (1, 1), (2, 2), (3, 3)]),
+        ([(250, 0), (0, 250), (-250, 0), (0, -250)], [(0, 0), (1, 1), (2, 2), (0, 5)]),
+        ([(0, 0), (10, 0), (20, 0), (0, 10)], [(0, 0), (100, 0), (100, 100), (0, 100)]),
         ([(0, 0), (1, 0), (1, 1), (0, 1)], [(0, 0), (1, 1), (1, 0), (0, 1)]),
     ],
 )
@@ -82,6 +85,13 @@ def test_projection_and_inverse_hide_nonfinite_points() -> None:
     assert view.pixel(np.nan, 0.0) is None
     assert view.plane(np.nan, 0.0) is None
     assert view.pixel(0.5, 0.5) == pytest.approx((0.5, 0.5))
+    large_plane = [(-5000.0, -5000.0), (5000.0, -5000.0), (5000.0, 5000.0), (-5000.0, 5000.0)]
+    offset_img = [(1975.0, 1975.0), (2025.0, 1975.0), (2025.0, 2025.0), (1975.0, 2025.0)]
+    view_4k = PlaneView(large_plane, offset_img)
+    assert view_4k.pixel(0.0, 0.0) == pytest.approx((2000.0, 2000.0), abs=1e-9)
+    assert view_4k.plane(2000.0, 2000.0) == pytest.approx((0.0, 0.0), abs=1e-9)
+    persp = PlaneView(points, [(0.0, 0.0), (4.0, 0.0), (3.0, 2.0), (1.0, 2.0)])
+    assert persp.pixel(0.5, -2.0) is None and persp.plane(2.0, 5.0) is None
 
 
 def test_plugin_defaults_declare_no_guessed_partner_or_trigger_semantics(tmp_path: Path) -> None:

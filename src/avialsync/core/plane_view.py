@@ -22,6 +22,42 @@ if TYPE_CHECKING:
 __all__ = ["PlaneView"]
 
 Pair = tuple[float, float]
+_TRIPLES = ((0, 1, 2), (0, 1, 3), (0, 2, 3), (1, 2, 3))
+
+
+def _has_collinear_triple(points: np.ndarray) -> bool:
+    """Return True when any three of four 2D points are collinear or coincident."""
+    tri = points[np.asarray(_TRIPLES)]
+    ab, ac, bc = tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0], tri[:, 2] - tri[:, 1]
+    area2 = np.abs(ab[:, 0] * ac[:, 1] - ab[:, 1] * ac[:, 0])
+    span2 = np.maximum(
+        np.sum(ab * ab, axis=1),
+        np.maximum(np.sum(ac * ac, axis=1), np.sum(bc * bc, axis=1)),
+    )
+    return bool(np.any(area2 <= 1e-9 * np.maximum(span2, 1e-18)))
+
+
+def _hartley_2d(points: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Center and isotropically scale non-degenerate 2D points."""
+    centre = points.mean(axis=0)
+    scale = float(np.linalg.norm(points - centre, axis=1).mean()) / math.sqrt(2.0)
+    fwd = np.array(
+        [
+            [1.0 / scale, 0.0, -float(centre[0]) / scale],
+            [0.0, 1.0 / scale, -float(centre[1]) / scale],
+            [0.0, 0.0, 1.0],
+        ],
+        dtype=np.float64,
+    )
+    inv = np.array(
+        [
+            [scale, 0.0, float(centre[0])],
+            [0.0, scale, float(centre[1])],
+            [0.0, 0.0, 1.0],
+        ],
+        dtype=np.float64,
+    )
+    return (points - centre) / scale, fwd, inv
 
 
 class PlaneView:
@@ -51,24 +87,32 @@ class PlaneView:
                 camera.valid_distortion_mask(norm_img)
             ):
                 raise PropModelError("The clicked points lie outside the camera's valid lens area.")
-            target_pairs = [(float(row[0]), float(row[1])) for row in norm_img]
+            target_arr = np.asarray(norm_img, dtype=np.float64)
         else:
-            target_pairs = [(float(row[0]), float(row[1])) for row in image_arr]
+            target_arr = image_arr
+        # Any collinear triple in either plane leaves no invertible projective map.
+        if _has_collinear_triple(plane_arr) or _has_collinear_triple(target_arr):
+            raise PropModelError("Three of the four points are in a line.")
+        norm_plane, t_plane, t_plane_inv = _hartley_2d(plane_arr)
+        norm_target, t_target, t_target_inv = _hartley_2d(target_arr)
         rows = []
-        for (u, v), (x, y) in zip(plane, target_pairs, strict=True):
+        for (u, v), (x, y) in zip(norm_plane, norm_target, strict=True):
             rows.append((u, v, 1.0, 0.0, 0.0, 0.0, -x * u, -x * v, -x))
             rows.append((0.0, 0.0, 0.0, u, v, 1.0, -y * u, -y * v, -y))
         system = np.asarray(rows, dtype=np.float64)
         _, singular, vh = np.linalg.svd(system)
-        # Three collinear points leave a second null direction: no unique map.
-        if singular[-2] < 1e-9 * max(1.0, singular[0]):
-            raise PropModelError("Three of the four points are in a line.")
-        matrix = vh[-1].reshape(3, 3)
-        sides = [float(matrix[2] @ (u, v, 1.0)) for u, v in plane]
-        if not (all(side > 0 for side in sides) or all(side < 0 for side in sides)):
+        h_norm = vh[-1].reshape(3, 3)
+        mat_s = np.linalg.svd(h_norm, compute_uv=False)
+        sides = [float(h_norm[2] @ (u, v, 1.0)) for u, v in norm_plane]
+        if (
+            float(singular[-1]) < 1e-9 * max(1.0, float(singular[0]))
+            or float(mat_s[-1]) < 1e-8 * max(1.0, float(mat_s[0]))
+            or not (all(side > 0 for side in sides) or all(side < 0 for side in sides))
+        ):
             raise PropModelError("The clicked points cannot show one flat surface.")
-        self._matrix = matrix / (1.0 if sides[0] > 0 else -1.0)
-        self._inverse = np.linalg.inv(self._matrix)
+        h_signed = h_norm / (1.0 if sides[0] > 0 else -1.0)
+        self._matrix = t_target_inv @ h_signed @ t_plane
+        self._inverse = t_plane_inv @ np.linalg.inv(h_signed) @ t_target
 
     def pixel(self, u: float, v: float) -> Pair | None:
         """The image of a plane point, or None beyond the view's horizon."""
