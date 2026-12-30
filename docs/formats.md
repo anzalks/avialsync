@@ -179,12 +179,20 @@ per-camera reprojected 2D pose CSV (`<pose_stem>_reprojected.csv`, or
 `_avialsync.json` provenance companion. Reprojected exports preserve the original 3-row multi-index
 header, `scorer`, unselected 2D columns, and `likelihood` untouched (or write a synthetic 3-row
 DeepLabCut-style header with `likelihood = 1.0` when generated without a template 2D pose CSV).
-Accepted physical props likewise export frame-matched 3D (`<Prop>_prop_3d.csv`, EKS-compatible
-`time_s` + `<landmark>_x/_y/_z` + optional derived kinematic columns) and per-camera 2D
+Accepted physical props (wheels, ladders, treadmill belts, balls, and 14-shape arenas) export
+frame-matched 3D or single-camera kinematics (`<Prop>_prop_3d.csv`, EKS-compatible `time_s` +
+`<landmark>_x/_y/_z` + optional derived kinematic columns) and per-camera 2D
 (`<Camera>_<Prop>_prop_2d.csv`, 3-row multi-index `x`, `y`, `likelihood`) CSVs with `_avialsync.json`
-companions. Opening or dragging a `*_reprojected.csv`, `*_prop_3d.csv`, or `*_prop_2d.csv` file
-directly loads it through `Tracking Data (2D/3D)` or `3D Tracking (EKS)`, while folder scans skip all
-three so dropping a recording directory does not duplicate tracks.
+companions, and **Map Tracking to Physical Space…** exports `<pose>_physical_3d.csv` with physical
+coordinates, body-form morphometry, and zone/prop metrics. Optical prop proposals accepted in
+**Props → Optical & Interaction Tools** write `<Prop>_optical_wheel.csv`, `<Prop>_optical_belt.csv`,
+or `<Prop>_optical_ball.csv` (`time, quat_w, quat_qx, quat_qy, quat_qz, omega_deg_s, quality`, using
+`quat_qx/qy/qz` so `CSVLoader` imports all four orientation channels without `_x/_y/_z` 3D pose
+splitting). Opening or dragging a `*_reprojected.csv`, `*_prop_3d.csv`, `*_prop_2d.csv`, or
+`*_physical_3d.csv` file directly loads it through `Tracking Data (2D/3D)` or `3D Tracking (EKS)`
+(preserving exact VFR or synced `time_s` timestamps and morphometry/zone columns with or without its
+`_avialsync.json` companion), while folder scans skip generated sidecar exports so dropping a
+recording directory does not duplicate tracks.
 
 ### Vicon Nexus motion capture
 

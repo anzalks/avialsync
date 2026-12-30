@@ -4,7 +4,7 @@ The parts of day-to-day use that are not alignment, annotation, or import.
 
 ## Sessions
 
-**File → Save Session…** (`Ctrl+S`) writes a `.avv` file recording which sources you loaded, their offsets and drift, any accepted mappings and the evidence behind them, your annotations and ethogram hotkeys, physical-pose mappings, and the layout (saving in place once a session path is open). **File → Save Session As…** (`Ctrl+Shift+S`) writes a new `.avv` file, **File → Open Session…** (`Ctrl+O`) restores one, **File → Open Folder…** (`Ctrl+Shift+O`) scans and opens a recording folder, and **File → Recent Sessions** lists the sessions you opened last.
+**File → Save Session…** (`Ctrl+S`) writes a `.avv` file recording which sources you loaded, their offsets and drift, any accepted mappings and the evidence behind them, your annotations and ethogram hotkeys, Arena ROIs and ROI physical calibrations, physical-pose mappings and live **Physical Animal Form** state, active plotted `prop_derived:*` and `physical_pose:*` traces (including visibility and pinned rows), synthetic operant TTL trigger configurations, a relinkable snapshot of session physical props, and the layout (saving in place once a session path is open). **File → Save Session As…** (`Ctrl+Shift+S`) writes a new `.avv` file, **File → Open Session…** (`Ctrl+O`) restores one, **File → Open Folder…** (`Ctrl+Shift+O`) scans and opens a recording folder, and **File → Recent Sessions** lists the sessions you opened last.
 
 Use **File → Reset Session** (also the last button under **Open Files** on the **Sources** page) to close every
 loaded source and clear annotations, messages, synchronization evidence, and timeline state before opening or dropping a
@@ -78,7 +78,7 @@ pane. Incomplete triplets stay ordinary time-series plots.
 
 - **Drag** with the left mouse button to orbit.
 - **Wheel** to zoom.
-- **Fit View**, or a double-click in the view, re-frames the current pose, and **Top**, **Side**, and **Front** snap the camera to orthographic axis presets.
+- **Fit View**, or a double-click in the view, frames the current pose together with any visible 3D physical props and wheels (keeping scene bounds stable across `NaN` pose gaps), and **Top**, **Side**, and **Front** snap the camera to orthographic axis presets. Hide **Physical props** or **Wheel model** under **View → Overlays** when you want **Fit View** to frame the animal alone. Extrapolated ladder rungs, support bars, and derived behavioral arena zones draw dashed in 3D just as in 2D.
 - Drag the vertical splitter to give the 3D pane or the videos more room.
 
 The pane draws the pose at the current time only — it never scans or renders a whole trajectory on a
@@ -202,7 +202,7 @@ is skipped, never plotted as zero.
 ## Undoing what you did
 
 **Edit → Undo** (`Ctrl+Z`) and **Redo** (`Ctrl+Shift+Z`) cover every change you make to a session:
-an offset, an accepted mapping, a flagged frame, a channel you hid, a tracking correction. The Edit
+an offset, an accepted mapping, a flagged frame, a channel you hid, a tracking correction, or a physical prop, arena ROI, or calibration edit. While an in-progress prop or wheel click draft has recorded clicks, `Ctrl+Z` pops the most recent draft click before touching earlier committed session edits, and pressing `Escape` while **Pan Videos** is temporarily active turns **Pan Videos** off first without discarding unfinished placement clicks. The Edit
 menu names the specific thing it is about to reverse, so you can tell what `Ctrl+Z` will take back
 before pressing it.
 

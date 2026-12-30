@@ -396,7 +396,7 @@ def capture_demo_splash_surface(app: QApplication, out_dir: Path) -> None:
                 lambda: (
                     demo_workspace_ready(demo_win, demo.DEMO_VIDEO_COUNT, demo.DEMO_CHANNEL_COUNT)
                     and len(demo_win._pose_schemas) >= demo.DEMO_VIDEO_COUNT
-                    and demo._demo_rig_settled(demo_win)
+                    and demo.demo_rig_settled(demo_win)
                     and not demo_win._job_manager.jobs()
                 ),
                 "4-camera calibrated horizontal-ladder demo workspace",

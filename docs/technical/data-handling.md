@@ -73,8 +73,8 @@ files that still exist?*
 |---|---|---|---|
 | Recording | — | your data folder, never written | videos, ephys, tracking CSVs, `.c3d`, a rig's own timestamp or metadata files |
 | Cache | yes | the cache folder | imported pyramids, a video's frame-timestamp table, the edited tracker built from corrections and swaps |
-| Sidecar | no — it is your work | beside the data it describes | `pose_csv_avialfix.csv` corrections and `pose_csv_avialswap.csv` identity swaps for a `pose.csv`, `<video>_avialroi.toml` arena ROIs, exclusion masks, and `[calibration]` physical space records, `<Camera>_eks_custom_markers.csv`, `pose-3d/<name>_prop.toml` physical props, `pose-3d/calibration_ref.txt` |
-| Session | no | where you saved it | `<name>.avv`, plus `<name>_avv_sync/` for large accepted sync mappings |
+| Sidecar | no — it is your work | beside the data it describes | `pose_csv_avialfix.csv` corrections and `pose_csv_avialswap.csv` identity swaps for a `pose.csv`, `<video>_avialroi.toml` arena ROIs, exclusion masks, and `[calibration]` physical space records, `<Camera>_eks_custom_markers.csv`, `pose-3d/<name>_prop.toml` physical props, `pose-3d/<Prop>_optical_*.csv` accepted optical prop kinematics (staged in a disposable temporary folder outside both the cache and recording folders until explicit proposal acceptance), `pose-3d/calibration_ref.txt` |
+| Session | no | where you saved it | `<name>.avv` (including relinkable physical-prop snapshots, ROIs/calibrations, active `prop_derived:*` / `physical_pose:*` plot specs, live physical body-form state, and operant trigger configs), plus `<name>_avv_sync/` for large accepted sync mappings |
 | Export | yes, but you asked for the file | where you saved it | corrected pose CSV, DeepLabCut export, `*_reprojected.csv`, `*_prop_3d.csv` / `*_prop_2d.csv` prop trajectories, `*_physical_3d.csv` physical mapped pose and body form, annotations, video clips, proxies |
 
 A sidecar takes the source's full file name with every dot made an underscore, then its own tag, so
@@ -151,11 +151,14 @@ Active import stages are protected until their manager commits or closes them.
 Coordination files remain in the cache root's `.leases/`; deleting those files
 while another instance runs would invalidate that coordination.
 
-A `.avv` session stores references to sources, visual layout, offsets/drift, annotations, and accepted
-synchronization provenance. It does not copy or alter the original recordings. Local window geometry
-and presentation preferences remain local to each user — named workspace layouts likewise, because a
-layout belongs to the person and their screen rather than to the recording. When a source has moved,
-the session can ask the user to relink it instead of guessing a replacement.
+A `.avv` session stores references to sources, visual layout, offsets/drift, annotations, Arena ROIs
+and physical calibrations, active `prop_derived:*` and `physical_pose:*` plotted channels, live
+physical animal body-form state, synthetic operant TTL trigger configurations, a relinkable snapshot
+of session physical props, and accepted synchronization provenance. It does not copy or alter the
+original recordings. Local window geometry and presentation preferences remain local to each user —
+named workspace layouts likewise, because a layout belongs to the person and their screen rather than
+to the recording. When a source has moved, the session asks the user to relink it (relinking prop
+snapshot sources along with it) instead of guessing a replacement.
 
 Authored pose edits, camera ROIs, and apparatus records live *outside* the session as sidecars beside
 the recording: `_avialfix.csv` point corrections, `_avialswap.csv` identity swaps,

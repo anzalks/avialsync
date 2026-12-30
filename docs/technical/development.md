@@ -75,20 +75,24 @@ loads generated frame-strobe evidence and captures a completed preview, the batc
 and **Align → Align Camera Frame Timings…**. The **Log** tab image adds
 generated text attributed to `synthetic_rig_log.txt`.
 
-`tools/generate_feature_screenshots.py` (with `tools/_feature_surface_shots.py`) writes the
-`feature_*` images from synthetic calibrated camera views. It clicks three ladder rungs (tagging one
-raised), sets side rails and extrapolates the run, places a measured two-roller belt from four top
-corners and a second belt from one camera's side view, tracks a belt mark and three ball landmarks,
-and clicks wheel bar ends in two cameras, then captures the camera overlays and reconstructed 3D
-viewer. It also captures the Props editors, wheel fit review and acceptance, **Edits** (with the 1–9
-ethogram bar), **Exports**, **Values** (with grouped bank summaries), **Grouped** and **Heatmap** plot
-modes, 2P **Imaging** colormaps, **Stimulus blinker** circles, **Export Annotation Grid…**, the `3×`
-precision loupe and epipolar guides, dual-mode **3D reprojection skeleton**, **Pick Reprojection
-Markers…**, **Pick Prop Tracking Features…**, **Export Changes…**, the **Welcome to Demo Mode**
-workspace guide (captured over a live 4-camera horizontal-ladder demo window), Tasks, File → Cache,
-View → Overlays, the command palette, Preferences, and Light theme. It pins the appearance without
-changing saved preferences. The screenshots are reproducible from the script, and their mesh and bar
-geometry comes from the accepted app models, not image annotations.
+`tools/generate_feature_screenshots.py` (with `tools/_feature_surface_shots.py` and
+`tools/_feature_tracking_shots.py`) writes the `feature_*` images from synthetic calibrated camera
+views. It clicks three ladder rungs (tagging one raised), sets side rails and extrapolates the run,
+places a measured two-roller belt from four top corners and a second belt from one camera's side
+view, configures click-placed ball geometry and tracks a belt mark and three ball landmarks, places a
+14-shape **Arena / Apparatus** with dashed behavioral zones, and clicks wheel bar ends in two cameras,
+then captures the camera overlays and reconstructed 3D viewer. It also captures the Props editors,
+wheel fit review and acceptance, **Arena ROIs & Masks** (including multi-well and polygon vertex
+controls), **Calibrate Physical Space from ROI**, **Map Tracking to Physical Space**, **Run Video
+Tracker / Analyzer**, **Edits** (with the 1–9 ethogram bar and prop/ROI/calibration rows),
+**Exports**, **Values** (with grouped bank summaries), **Grouped** and **Heatmap** plot modes, 2P
+**Imaging** colormaps, **Stimulus blinker** circles, **Export Annotation Grid…**, the `3×` precision
+loupe and epipolar guides, dual-mode **3D reprojection skeleton**, **Pick Reprojection Markers…**,
+**Pick Prop Tracking Features…**, **Export Changes…**, the **Welcome to Demo Mode** workspace guide
+(captured over a live 4-camera horizontal-ladder demo window), Tasks, File → Cache, View → Overlays,
+the command palette, Preferences, and Light theme. It pins the appearance without changing saved
+preferences. The screenshots are reproducible from the script, and their mesh and bar geometry comes
+from the accepted app models, not image annotations.
 
 ```bash
 conda run -n avialsync python tools/generate_feature_screenshots.py

@@ -129,10 +129,12 @@ rather than a filter applied afterwards, and the lookup table never runs on the 
 ## Session and extension boundaries
 
 A `.avv` session stores source references, mappings, camera ROIs and physical-space calibrations,
-annotations, and accepted synchronization provenance. It does not embed, modify, or replace the
-original recordings. Acquisition and scientific analysis live outside the core viewer. Labs extend
-formats, event meaning, and video tracking or optional analysis with plugins (`avialsync.loaders`,
-`avialsync.sessions`, and `avialsync.analyzers`).
+physical-pose mappings and live animal body-form state, active plotted `prop_derived:*` and
+`physical_pose:*` trace specs, synthetic operant trigger configurations, a relinkable snapshot of
+physical props, annotations, and accepted synchronization provenance. It does not embed, modify, or
+replace the original recordings. Acquisition and scientific analysis live outside the core viewer.
+Labs extend formats, event meaning, and video tracking or optional analysis with plugins
+(`avialsync.loaders`, `avialsync.sessions`, and `avialsync.analyzers`).
 
 Contributors will find the detailed design record — the full architecture, its performance
 requirements, and the reasoning behind settled decisions — in the

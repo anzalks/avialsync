@@ -39,7 +39,7 @@ their boundaries (`Ctrl+Z` undoes any move), and `Alt+Left` / `Alt+Right` jump b
 
 The **Edits** tab in the left panel includes **Ethogram (1–9)** for behavioral coding: press number keys `1`–`9` (when focus is outside a text box) to place instant point markers or toggle start/stop behavioral bouts, click an active bout's cancel button to discard an accidental start, and use **Edit Keys…** to customize labels, modes, and mutual-exclusion bout groups (`A`–`D`, saved in `.avv` sessions so starting a new bout in the same group closes the previous one automatically).
 
-Below the ethogram strip, **Edits** lists everything you have marked in time order alongside any hand-placed 3D markers, tracking corrections, and accepted identity swaps, with kind and text filters for review. Select a row to edit its **Label**, **Comment**, `t_start` / `t_end` span, or 3D marker name in the inline editor (or double-click its label cell). **Delete** removes all selected rows in one undoable batch (`Ctrl+Z`), and exported annotation CSVs write 8 columns (`label`, `comment`, `t_master`, `video_path`, `frame_index`, `media_timestamp`, `t_end`, `duration_s`).
+Below the ethogram strip, **Edits** lists everything you have authored in the session: annotations, hand-placed 3D markers, tracking corrections, accepted identity swaps, saved physical props, arena ROIs, and ROI physical calibrations or physical-pose mappings, with kind and text filters for review. Select a timed row to edit its **Label**, **Comment**, `t_start` / `t_end` span, or 3D marker name in the inline editor (or double-click its label cell), or select a prop, ROI, or calibration row to open its inspector page or dialog. **Delete** removes all selected rows in one atomic undoable batch (`Ctrl+Z`), and exported annotation CSVs write 8 columns (`label`, `comment`, `t_master`, `video_path`, `frame_index`, `media_timestamp`, `t_end`, `duration_s`).
 
 ## Export
 
@@ -50,7 +50,7 @@ The **Exports** inspector page shows every output as a visible button. The same 
 
 | Export | What you get | Use it for |
 |---|---|---|
-| **Export Changes…** | Annotation rows, one edited pose copy per source with corrections or accepted identity swaps, a DeepLabCut or single-view Lightning Pose retraining set when frames were hand-corrected, per-camera calibrated 3D-to-2D reprojected pose CSVs (`*_reprojected.csv`), and frame-matched 3D (`*_prop_3d.csv`) and 2D (`*_prop_2d.csv`) physical-prop tracking CSVs | Analysis, drop-in 2D/3D pose or apparatus pipelines, and pose-model retraining |
+| **Export Changes…** | Annotation rows, one edited pose copy per source with corrections or accepted identity swaps, a DeepLabCut or single-view Lightning Pose retraining set when frames were hand-corrected, per-camera calibrated 3D-to-2D reprojected pose CSVs (`*_reprojected.csv`), physical-space mapped pose and body-form CSVs (`*_physical_3d.csv`), and frame-matched 3D/kinematics (`*_prop_3d.csv`) and 2D (`*_prop_2d.csv`) physical-prop tracking CSVs | Analysis, drop-in 2D/3D pose or apparatus pipelines, and pose-model retraining |
 | **Export Snapshot…** | A composed figure of the current moment | Figures, notes, lab reports |
 | **Export Trimmed Video Clip…** | The marked range, copied out of each loaded camera without overwriting existing files | Sharing a moment without re-encoding it |
 | **Export Stimulus Grid…** | Selected TTL- or session-event windows as a multi-column comparison grid MP4 (cameras, imaging, and overlaid sensor bands) or separate trimmed clips per event | Comparing or extracting repeated stimuli across cameras, imaging and sensors |
@@ -226,6 +226,8 @@ accepted mappings, and annotations live in the session file (`.avv`) beside your
 alignment a colleague sees is the one you accepted, with the evidence behind it.
 
 Authoring sidecars — point corrections (`pose_csv_avialfix.csv` for a `pose.csv`), identity swaps
-(`pose_csv_avialswap.csv`), hand-placed 3D markers, and physical props (`pose-3d/<name>_prop.toml`)
-— are kept beside the recording so they travel with the data rather than with a single session. Your
-pose and video files themselves are still never modified.
+(`pose_csv_avialswap.csv`), arena ROIs and physical calibrations (`<video>_avialroi.toml`),
+hand-placed 3D markers, and physical props (`pose-3d/<name>_prop.toml`) — are kept beside the
+recording so they travel with the data, while `.avv` sessions also store a relinkable snapshot of
+session props, ROIs, calibrations, and active derived plot traces. Your pose and video files
+themselves are never modified.

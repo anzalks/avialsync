@@ -68,19 +68,23 @@ pane draws. Nothing in AvialSync knows this lab's format.*
   `*_reprojected.csv` export preserving existing headers, `scorer`, and unselected columns.
 - Repair of a tracker that swapped two animals or left/right body parts, by accepting the crossings
   it proposes; the original pose file is never modified.
-- Physical apparatus in one Props inspector: wheels, ladders, treadmill belts, balls, and 12
-  standardized `Arena / Apparatus` shapes (open field, mazes, Barnes, water maze, balance beam,
-  rotarod). Ladders are clicked rung by rung or extrapolated from two rungs, with rails or a centre
-  beam; belts and arenas are placed in calibrated 3D cameras or a single metric plane view and sized
-  by your measurements; motion comes from encoder, displacement, or orientation channels, from
-  camera clicks, or from background optical spoke/belt/speckled-ball proposals and visual operant
-  TTL detectors. Clicks stay saved when a dimension is corrected; accepted props plot live derived
-  kinematics and export frame-matched 3D (`*_prop_3d.csv`) and 2D (`*_prop_2d.csv`) tracking CSVs.
-- Click-based ROI physical space calibration (`mm`, `cm`, `m`) without a checkerboard, mapping 2D or
-  3D tracking into perspective-corrected coordinates, articulated animal body-form morphometry, 2D/3D
-  form overlays, and `*_physical_3d.csv` exports, paired with the built-in zero-AI **Classical
-  Particle & Arena Tracker** (supporting `<video>_avialroi.toml` arena/multi-well/exclusion ROIs and
-  4-stage wired-animal cable erasure).
+- Physical apparatus in one Props inspector: wheels, ladders, treadmill belts, balls, and 14
+  standardized `Arena / Apparatus` shapes (open field, Y/T/elevated-plus/radial-arm mazes, Barnes,
+  water maze, balance beam, rotarod, novel-object zones, pendulums, multi-well plates, and operant
+  levers/doors). Ladders are clicked rung by rung or extrapolated from two rungs, with rails or a
+  centre beam. Belts and arenas are placed in calibrated 3D cameras or a single metric plane view,
+  and balls are placed from calibrated 3D clicks or a single-camera 2D rim circle. Motion comes from
+  encoder, displacement, or orientation channels, from camera clicks, or from background optical
+  spoke, belt, and speckled-ball proposals (staged outside your recording folder until you accept
+  them) and visual operant TTL detectors. Accepted props plot live derived kinematics and export
+  frame-matched 3D or kinematics (`*_prop_3d.csv`) and per-camera 2D (`*_prop_2d.csv`) CSVs.
+- Click-based ROI physical space calibration (`mm`, `cm`, `m`) without a checkerboard, scoped per
+  camera for 2D sources and transforming 3D prop positions into the active arena or ROI frame before
+  measuring animal-to-prop distances. Maps 2D or 3D tracking into perspective-corrected coordinates,
+  articulated animal body-form morphometry, 2D/3D form overlays, and `time_s`-preserving
+  `*_physical_3d.csv` exports, paired with the built-in zero-AI **Classical Particle & Arena
+  Tracker** (supporting `<video>_avialroi.toml` arena/multi-well/exclusion ROIs and 4-stage
+  wired-animal cable erasure).
 - Imported data cached in one per-user folder, never beside your recordings, and cleared from
   **File → Cache**.
 - Undo on every edit you make, a recovery snapshot written on quit, and no modal dialog standing

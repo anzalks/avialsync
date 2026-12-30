@@ -326,6 +326,7 @@ def _capture_props(
     panel.ball_radius.setValue(35.0)
     panel.ball_units.setCurrentIndex(panel.ball_units.findData("mm"))
     panel.records.save_button.click()
+    tab.ensureWidgetVisible(panel.ball_units)
     tab.verticalScrollBar().setValue(0)
     window.setFocus()
     settle(app)
@@ -473,14 +474,43 @@ class _SyntheticCalciumSource(ImagingSource):
 
 def _capture_ux_surfaces(window: MainWindow, app: QApplication, out_dir: Path) -> None:
     """Capture Edits ethogram/filters, Heatmap plot mode, and perceptual Imaging viewer."""
-    # 1. Edits page: Ethogram 1-9 strip, kind/text filter, and sample bouts
+    from avialsync.core.arena_props import ArenaProp
+    from avialsync.core.physical_props import StepClick
+    from avialsync.core.rois import RectROI
+
+    # 1. Edits page: Ethogram 1-9 strip, kind/text filter, sample bouts, prop, and Arena ROI
+    cam0 = window.video_grid.pane_paths()[0]
     window.annotation_store.add_range(0.45, 1.30, "Grooming")
     window.annotation_store.add_point(1.85, "Stimulus")
+    window.props_app.store.set(
+        "Open Field",
+        ArenaProp(
+            name="Open Field",
+            shape="open_field_box",
+            units="mm",
+            camera="camera_1",
+            clicks=(
+                StepClick("camera_1", 0, 80.0, 50.0),
+                StepClick("camera_1", 0, 560.0, 50.0),
+                StepClick("camera_1", 0, 560.0, 310.0),
+                StepClick("camera_1", 0, 80.0, 310.0),
+            ),
+        ),
+    )
+    window.roi_tool.apply_camera_rois(
+        cam0, (RectROI("r_cue", "Cue LED", 520.0, 48.0, 28.0, 28.0, role="operant"),), persist=False
+    )
+    window.changes_panel.refresh()
     _show_tab(window, app, "Edits")
-    window.resizeDocks([window.inspector_dock], [460], Qt.Orientation.Horizontal)
+    window.resizeDocks([window.inspector_dock], [580], Qt.Orientation.Horizontal)
+    settle(app)
+    window.changes_panel._table.resizeColumnsToContents()
     settle(app)
     capture(window, out_dir / "feature_changes_ethogram.png", crop=window._left_tabs)
+    window.roi_tool.apply_camera_rois(cam0, (), persist=False)
+    window.props_app.store.clear()
     window.annotation_store.clear()
+    window.changes_panel.refresh()
     window.document.clear()
     pin_layout(window)
     _show_tab(window, app, "Sources")

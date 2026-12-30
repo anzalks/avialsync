@@ -15,7 +15,7 @@ from screenshot_kit import capture, pin_layout, settle, wait_until
 
 from avialsync.core.arena_props import ArenaProp
 from avialsync.core.calibration import CameraModel
-from avialsync.core.rois import CircleROI, RectROI
+from avialsync.core.rois import CircleROI, PolygonROI, RectROI
 from avialsync.ui.main_window import MainWindow
 
 
@@ -71,6 +71,7 @@ def _capture_arena_prop(
     ed.place_button.click()
     arena = window.props_app.store.get("Open Field")
     assert isinstance(arena, ArenaProp)
+    window.tracking_3d_pane.canvas.fit_current_pose()
     if window.props_app.tab is not None:
         window.props_app.tab.verticalScrollBar().setValue(0)
     settle(app, 60)
@@ -88,15 +89,20 @@ def _capture_roi_and_calibration_dialogs(
     window._on_overlay_toggled("tracking.rois", True)
     rois = (
         RectROI("r_arena", "Open Field Floor", 130.0, 58.0, 380.0, 240.0, role="arena"),
+        PolygonROI(
+            "p_zone",
+            "Reward Zone",
+            ((235.0, 105.0), (405.0, 105.0), (425.0, 235.0), (215.0, 235.0)),
+            role="zone",
+        ),
         CircleROI("c_led", "Cue LED", 545.0, 74.0, 20.0, role="operant"),
         RectROI("r_mask", "Tether Clamp", 24.0, 22.0, 74.0, 56.0, role="exclusion"),
     )
     window.roi_tool.apply_camera_rois(cam1, rois, persist=False)
     roi_dlg = window.roi_tool.open_dialog()
     try:
-        roi_dlg.label_edit.setText("Reward Zone")
-        roi_dlg.role_combo.setCurrentIndex(roi_dlg.role_combo.findData("zone"))
-        roi_dlg.resize(780, 480)
+        roi_dlg.roi_list.setCurrentRow(1)
+        roi_dlg.resize(840, 520)
         settle(app, 60)
         capture(roi_dlg, out_dir / "feature_roi_dialog.png")
     finally:
@@ -108,6 +114,7 @@ def _capture_roi_and_calibration_dialogs(
         cal_dlg.mode_combo.setCurrentIndex(cal_dlg.mode_combo.findData("homography_planar"))
         cal_dlg.units_combo.setCurrentIndex(cal_dlg.units_combo.findData("mm"))
         cal_dlg.refresh()
+        cal_dlg.seed_combo.setCurrentIndex(0)
         assert cal_dlg.seed_from_selected() >= 4
         cal_dlg.anchor_table.item(1, 3).setText("400")
         cal_dlg.anchor_table.item(2, 3).setText("400")
@@ -122,7 +129,7 @@ def _capture_roi_and_calibration_dialogs(
             "ROI physical calibration sidecar write",
             timeout_ms=10_000,
         )
-        cal_dlg.resize(680, 560)
+        cal_dlg.resize(820, 560)
         settle(app, 60)
         capture(cal_dlg, out_dir / "feature_roi_calibration_dialog.png")
     finally:

@@ -284,13 +284,13 @@ Drag a line after a crossing into the other lane to accept a swap from that fram
 
 ### Reviewing and exporting what you changed
 
-The **Edits** tab lists everything you have done to the session in one place and in time order: flagged frames, labelled ranges, hand-placed 3D markers, corrected tracking points, and accepted identity swaps, with an **Ethogram (1–9)** hotkey strip above the list (including `.avv`-saved mutual-exclusion bout groups `A`–`D` and per-bout cancel buttons) and kind and text filters for review. Each row says when it happened, which recording it belongs to, and what it was, naming the body part, coordinate, and video frame for a point correction.
+The **Edits** tab lists everything you have authored in the session in one place: flagged frames, labelled ranges, hand-placed 3D markers, corrected tracking points, accepted identity swaps, saved physical props (wheels, ladders, belts, balls, and arenas), arena ROIs, and ROI physical calibrations or physical-pose mappings, with an **Ethogram (1–9)** hotkey strip above the list (including `.avv`-saved mutual-exclusion bout groups `A`–`D` and per-bout cancel buttons) and kind and text filters for review. Each row names its recording or apparatus and what changed, including the body part, coordinate, and video frame for a point correction.
 
 ![The Edits inspector page with Ethogram 1–9 hotkeys, kind/text filters, and annotated events](../_static/screenshots/feature_changes_ethogram.png)
 
-- Select a row to go back to it. AvialSync seeks there, selects the camera it belongs to, and rings the corrected point for a few seconds so you can see which one is meant.
+- Select a row to revisit it. For timed edits, AvialSync seeks to that frame, selects the camera, and rings a corrected point for a few seconds. For a physical prop, arena ROI, or physical calibration row, selecting it opens and focuses the corresponding inspector page or dialog.
 - Use the inline editor below the table (or double-click an annotation's detail) to update a marker's **Label**, **Comment**, `t_start` / `t_end` span, or 3D marker name in one undoable step.
-- **Delete** removes all selected annotations, 3D markers, or identity swaps, or restores selected corrected points to model predictions in a single undoable batch (`Ctrl+Z`).
+- **Delete** removes all selected annotations, 3D markers, identity swaps, physical props, arena ROIs, or calibration mappings (or restores selected corrected points to model predictions) in one atomic undoable batch (`Ctrl+Z`).
 
 **Export…** in that tab, or **File → Export Changes…**, writes your work out. Only recordings and
 apparatus with something to export are listed, each with a destination already filled in beside the
@@ -321,13 +321,16 @@ written:
   dialog (or **Edit → Pick Reprojection Markers…**) to choose which 3D markers project per camera;
   your selection is undoable and saved in `.avv` sessions (following relinked cameras when reopened).
 - **Physical-prop tracking (`<Prop>_prop_3d.csv` and `<Camera>_<Prop>_prop_2d.csv`)** — frame-matched
-  3D landmark trajectories (with `fnum`, `<feature>_x/_y/_z`, optional derived kinematic channels,
-  and master `time_s`) and per-camera 2D DeepLabCut-layout projections for wheels, ladders, treadmill
-  belts, and balls. Use **Pick Prop Tracking Features…** inside the dialog (or **Edit → Pick Prop
-  Tracking Features…**, also shown on the **Props** tab) to choose landmarks, 3D/2D output targets,
-  and derived channels (saved in `.avv` sessions), or click **Plot Derived Channels** to add live
-  kinematic traces to the plots (hiding a row is undoable with `Ctrl+Z`, and traces recompute
-  automatically if the prop or its sensor/camera alignment changes).
+  3D landmark trajectories or single-camera kinematics CSVs (with `fnum`, `<feature>_x/_y/_z`,
+  optional derived kinematic channels, and master `time_s`) and per-camera 2D DeepLabCut-layout
+  projections for wheels, ladders, treadmill belts, balls, and all 14 arena shapes. Props with
+  explicit feature selections, bound sensors, or plotted derived traces stay selected by default in
+  **Export Changes…** even when manual flags or pose edits are present. Use **Pick Prop Tracking
+  Features…** inside the dialog (or **Edit → Pick Prop Tracking Features…**, also shown on the
+  **Props** tab) to choose landmarks, 3D/kinematics and 2D output targets, and derived channels
+  (saved in `.avv` sessions), or click **Plot Derived Channels** to add live kinematic traces to the
+  plots (hiding a row is undoable with `Ctrl+Z`, and plotted rows and pins restore when the `.avv`
+  session reopens).
 
 Nothing is written until you choose it, and your original pose files are never modified.
 
@@ -375,7 +378,7 @@ in the session.
 
 - Drag with the left mouse button to orbit.
 - Use the mouse wheel to zoom.
-- Select the **Fit View** inward-arrow icon, or double-click the view, to frame the current pose again, or choose **Top**, **Side**, or **Front** to snap the 3D camera to an orthographic axis view. All controls sit below the scene, aligned with the video tools, and use the same icon style. Reprojection uses a cube-to-flat-frame icon.
+- Select the **Fit View** inward-arrow icon, or double-click the view, to frame the current pose together with any visible 3D physical props and wheels (keeping scene bounds steady across `NaN` pose gaps). Hide **Physical props** or **Wheel model** under **View → Overlays** when you want **Fit View** to frame the animal alone, or choose **Top**, **Side**, or **Front** to snap the 3D camera to an orthographic axis view. Extrapolated ladder rungs, support bars, and derived behavioral arena zones draw dashed in 3D just as in 2D. All controls sit below the scene, aligned with the video tools, and use the same icon style. Reprojection uses a cube-to-flat-frame icon.
 - Select the **Display** sliders icon to open the display controls. **Skeleton** chooses Auto, Detected, or Off. **Drawing** chooses Lines or Tubes, and tubes use the numeric **Thickness** as their diameter in the calibration's 3D coordinate units (saved in `.avv` sessions). Use the same units as physical props. Detected bones remain dashed so they cannot be mistaken for anatomy declared by the recording, and switching back to Tubes restores the last positive thickness entered.
 - Toggle **3D body-part names** in Display or **View → Overlays** to show or hide tracked point
   labels in the 3D view and snapshots. Both **3D body-part names** and 2D **Body-part names** start
@@ -445,7 +448,7 @@ Each accepted edit is one undo step, and each prop is saved as
 `pose-3d/<name>_prop.toml` in the recording folder and snapshotted inside `.avv` sessions (and listed under **Inspector → Edits** for review, focus, or undoable deletion). For ladder, belt, ball, and arena marks, solid squares
 in the camera views are your clicks; dashed marks are 3D projections or derived zones.
 
-Every kind uses the same **Saved** selector, **New**, **Save**, **Rename…**, and **Remove** buttons above its details (**New** starts a fresh record without touching the selected prop, and editing **Name** on a selected prop before **Save**—or choosing **Rename…**—renames its `_prop.toml` sidecar and prop-tracking selections in place as one undoable step). For belts and balls, Save accepts the geometry fields, whereas for ladders and placed wheels it writes the accepted record again, including retrying a failed write. Finish ladder clicks with **Save step** and wheel placement with **Done Labelling** first: Save does not accept unfinished clicks. Remove deletes the selected apparatus and marks its saved record removed from future discovery, and **Undo** restores it. Clearing a visual track keeps the apparatus itself. Prop records live beside the recording, separately from the `.avv` session file. A save is complete when the background task reports that the prop was saved, and a failed write offers **Retry**.
+Every kind uses the same **Saved** selector, **New**, **Save**, **Rename…**, and **Remove** buttons above its details (**New** starts a fresh record without touching the selected prop, and editing **Name** on a selected prop before **Save**, or choosing **Rename…**, renames its `_prop.toml` sidecar and prop-tracking selections in place as one undoable step). For belts and balls, **Save** accepts the geometry fields. For arenas, **Save** stays disabled on a new record until at least two anchors are clicked (preventing empty 0-anchor records), and saving an existing arena merges the active shape's parameters into its `_prop.toml` keys without dropping custom fields. For ladders and placed wheels, **Save** writes the accepted record again, including retrying a failed write. Finish ladder clicks with **Save step** and wheel placement with **Done Labelling** first. While an active prop or wheel click draft has recorded clicks, pressing `Ctrl+Z` (**Edit → Undo**) pops the most recent draft click before touching committed session edits, and pressing `Escape` while **Pan Videos** is temporarily active turns **Pan Videos** off first without discarding unfinished clicks. Calibrated multi-camera epipolar guide curves appear during placement clicks and during **Verify Here** / **Check ... mark on later frame**. **Remove** deletes the selected apparatus and marks its saved record removed from future discovery, and **Undo** restores it. Clearing a visual track keeps the apparatus itself. Prop records are written beside the recording as `pose-3d/<name>_prop.toml` (preserving an existing per-camera `pose-3d/` directory when cameras span folders) and are also snapshotted with logical-source relinking inside `.avv` sessions so a saved `.avv` carries its prop state across machines. A save is complete when the background task reports that the prop was saved, and a failed write offers **Retry**.
 
 Current prop records include their camera projections and image corrections, geometry and motion
 settings. A prop created with calibrated cameras needs no separate calibration file when reopened.
@@ -517,9 +520,12 @@ For a **treadmill belt**, measure the apparatus first: the distance between the 
 the roller radius. Clicks then say where the belt is; your measurements say how big it is.
 
 With two calibrated cameras, choose **Two rollers placed in 3D**, enter **Centre distance** and
-**Roller radius**, and choose **Click 4 top corners**. Click a top corner near the first roller in
-two cameras, choose **Next placement point**, click the other corner on that roller's end, then the
-two corners near the second roller (the first of them on the first corner's side). Choose **Place
+**Roller radius**, and choose **Click 4 top corners**. Click the four top-run corners across two or
+more calibrated cameras using **Next placement point** (clockwise, counter-clockwise, and paired-end
+corner orders are normalized automatically so the roller axles align across the belt width). Re-entering
+**Click 4 top corners** or **Click hubs and belt top** on a saved belt pre-fills its existing clicks
+so you can step with **Previous placement point** and **Next placement point** to re-click a single
+point. Choose **Place
 belt from clicks**, then **Save**. The corners give the top plane (facing the
 cameras), the direction of travel, the width and the belt's middle; the typed centre distance and
 radius give its size. Leave **Centre distance** at **From clicks** to use the clicked span instead.
@@ -581,12 +587,16 @@ fit, AvialSync explains what more movement or camera evidence is needed.
 For **visual-only belt tracking**, choose **Track belt mark from camera clicks** and click the same
 painted mark in two calibrated cameras at the reference frame and each later frame you want to
 measure (or, for a one-camera side-view belt, click the mark once in that camera on each observed
-frame). The path stays fixed; the mark appears only on frames with a valid observation. On a
-closed path, set the whole lap count on each observed frame to measure signed travel; a position
-alone cannot reveal how many complete laps passed. For **visual-only ball tracking**, choose mark
+frame). When two or more visual keyframes exist on a closed two-roller or side-view belt with no
+explicit lap number set, derived kinematics and CSV exports unwrap signed shortest-path modular
+travel along the loop automatically, and interpolate intermediate 3D and 2D `surface_mark` positions
+between keyframes. Set an explicit integer lap count with **Set belt lap** whenever the belt turned
+more than half a loop between two observed keyframes. For **visual-only ball tracking**, choose mark
 A, B, or C and click each distinct surface mark in two calibrated cameras on the reference frame.
-Repeat the same identities on later frames. Three valid marks give a 3D orientation; missing or
-ambiguous observations leave it unknown. If two camera clicks disagree, check their locations and
+Repeat the same identities on later frames. Three valid marks give a 3D orientation, and intermediate
+frames between visual ball keyframes interpolate orientation by quaternion SLERP and rotate
+`landmark_0..2` across 3D and 2D exports. Missing or
+ambiguous observations leave orientation unknown. If two camera clicks disagree, check their locations and
 the calibration. If a stereo-located belt mark is off the declared path, correct the path or its
 units; if ball marks are off the declared sphere, correct its centre, radius or units. AvialSync
 keeps the original camera clicks when you edit belt or ball geometry and checks them against the
@@ -606,31 +616,30 @@ CSV targets, and one-camera dynamic props such as belts, balls, rotarods, and pe
 **Props** tab and in **Export Changes**) to choose which landmarks (including **Clicked Reference
 Only** for clicked wheel bars or ladder steps), output targets (3D / kinematics, per-camera 2D), and optional
 derived kinematic channels (`turn_deg`, `angular_velocity_deg_s`, `rim_speed`, `travel`, `speed`,
-`quat_w` / `qx` / `qy` / `qz`, `angular_speed_deg_s`, `rpm`, `surface_speed`, `angle_deg`, `bob_speed`) are written, or select **Plot Derived Channels**
+`quat_w`, `quat_qx`, `quat_qy`, `quat_qz`, `angular_speed_deg_s`, `rpm`, `surface_speed`,
+`angle_deg`, `bob_speed`) are written, or select **Plot Derived Channels**
 to plot the prop's kinematic traces directly on the timeline (plotted derived channels and pinned rows persist automatically across `.avv` session saves). Exported 3D and 2D prop CSVs re-open
 1-to-1 in AvialSync through `3D Tracking (EKS)` and `Tracking Data (2D/3D)`.
 
 ### Arenas, optical prop kinematics, operant TTLs, and classical video tracking
 
-- **Arena / Apparatus (`Props` → `Kind: Arena / Apparatus`):** place standardized behavioral arenas,
+- **Arena / Apparatus (`Props` → `Kind: Arena / Apparatus`):** place 14 standardized behavioral arenas,
   mazes, well plates, and operant fixtures (`open_field_box`, `circular_arena`, `y_maze`, `t_maze`, `plus_maze`, `radial_arm`, `barnes`,
   `water_maze`, `beam`, `rotarod`, `zone_object`, `pendulum`, `multi_well`, `operant_lever`) from calibrated multi-camera 3D clicks
-  or single-camera metric `PlaneView` clicks and configurable physical dimensions (including hub-first Y/T-maze clicks, open/closed EPM arm walls, radial-arm count, Barnes hole/ring radii, pendulum length/frequency, and multi-well rows/columns). Use **Previous point** / **Next point** to re-click any individual anchor without restarting placement. Clicked anchors draw solid while
-  derived behavioral zones (annular border/rim, center/corners, hub/open/closed arms, Barnes target hole, water-maze platform,
-  multi-well grid, foot-fault plane) draw dashed across 2D cameras and the 3D view (`View → Overlays → Physical props`).
+  or single-camera metric `PlaneView` clicks and configurable physical dimensions. `y_maze` (`[central hub, arm 1..3 tips]`) and `t_maze` (`[junction hub, stem tip, right tip, left tip]`) use hub-first physical clicks. `plus_maze` takes four arm-tip clicks and emits `center`, `open_arm_1..2`, and `closed_arm_1..2` zones with optional 3D `wall_height` walls on the closed arms. `radial_arm` exposes unit-scaled `arm_count`, `arm_length`, `arm_width`, and `hub_radius`. `open_field_box` and `circular_arena` model annular `border` and `rim` zones with keyhole-free inner holes (`ArenaZone.holes`) for exact wall distances and centroids, and `barnes` prioritizes `target_hole` in `active_zone_id` with configurable `hole_count`, `target_hole`, `hole_radius`, and `hole_ring_radius`. `multi_well` places a `rows × cols` well grid (`well_radius`, `pitch`) from four plate corners, and `operant_lever` places a door or lever from two retracted/extended clicks (`width`). `rotarod` and `pendulum` anchor elapsed motion to `start_time_s` (or the recording's first timestamp, avoiding UTC epoch overflow), and `pendulum` scales gravity by `units` (`mm`, `cm`, `m`), orients the top pivot above the rest bob, and supports **Plot Derived Channels** (`angle_deg`, `angular_velocity_deg_s`, `bob_speed`). Re-entering **Click arena anchors** on a saved arena seeds its existing clicks so **Previous point** and **Next point** can re-click a single anchor in place. Clicked anchors draw solid while derived zones draw dashed across 2D cameras and the 3D view (`View → Overlays → Physical props`).
 
   ![Placing an Open Field Arena / Apparatus in Props with solid anchors and dashed behavioral zones across 2D cameras and the 3D view](../_static/screenshots/feature_props_arena.png)
 
-- **Optical & Interaction Tools (`Props`):** extract encoder-free wheel spoke rotation, rectified belt travel and speed, or FicTrac-style speckled-ball 3-DOF rotation (calibrated 3D or single-camera orthographic) directly from video on a background task, using configurable detector thresholds and **Preview (5 s)** to check a short VFR-accurate window around the playhead before running across the full recording. Outputs stay staged outside your recording folder until you explicitly accept the proposal in the review dialog, and accepting binds the prop's encoder, continuous belt travel, or 4-channel ball quaternion trace automatically. Choose any camera ROI and detector mode—bright LED luminance, **Dark beam break (occlusion)**, colour cue, **Articulated lever / door**, or lickspout rhythm—to extract session-persisted trigger-ready synthetic TTL CSVs, and choose any 2D or 3D pose source (incorporating active **Fix Tracker** and **Fix Identities** edits) to compute animal-to-prop distance, egocentric bearing, head-gaze, zone-occupancy, and ladder/beam foot-slip traces.
-- **Arena ROIs & Masks (`Edit → Arena ROIs & Masks…`):** click 2D rectangles, circles, polygons, `rows × cols` multi-well plates (such as 24- or 96-well plates), operant regions, and cross-hatched exclusion masks on any camera view (`View → Overlays → Arena ROIs and masks`), refine existing shapes with **Update Selected ROI**, zoom-scaled drag **Adjust Handles**, and **Insert Vertex** / **Delete Vertex** on polygons, and save undoably in `<video>_avialroi.toml` beside the video and in `.avv` sessions (all reviewable in **Inspector → Edits**).
+- **Optical & Interaction Tools (`Props`):** extract encoder-free wheel spoke rotation, rectified belt travel and speed, or FicTrac-style speckled-ball 3-DOF rotation (calibrated 3D or single-camera orthographic, writing `time, quat_w, quat_qx, quat_qy, quat_qz, omega_deg_s, quality` so `CSVLoader` imports all four quaternion channels without 3D `_x/_y/_z` pose splitting) directly from video on a background task. Use configurable detector thresholds and **Preview (5 s)** to check a `frame_index_at`-mapped VFR window around the playhead before running across the full recording. Candidate CSVs are staged in a disposable temporary folder outside both the cache and recording folders until you accept the proposal in the review dialog. Accepting publishes the CSV beside the recording and replaces any previous wheel encoder binding, binds continuous belt `travel`, or binds the four ball quaternion channels automatically, whereas dismissing cleans up staged files and writes nothing. Choose any camera Operant/Zone ROI from the ROI selector and a detector mode (bright LED luminance, **Dark beam break (occlusion)**, colour cue, **Articulated lever / door**, or lickspout rhythm) to extract `.avv`-persisted synthetic TTL CSVs. Choose any 2D or 3D pose source from the pose selector (incorporating active **Fix Tracker** and **Fix Identities** edits, scaling wheel coordinates by `world_per_unit`, evaluating moving props at each sample's timestamp, and excluding `missing`/`raised`/`lowered` ladder steps from the slip reference plane) to compute animal-to-prop distance, egocentric bearing, head-gaze, zone-occupancy, and ladder/beam foot-slip traces.
+- **Arena ROIs & Masks (`Edit → Arena ROIs & Masks…`):** click 2D rectangles, circles, polygons, `rows × cols` multi-well plates (such as 24- or 96-well plates), operant regions, and cross-hatched exclusion masks on any camera view (`View → Overlays → Arena ROIs and masks`). Selecting a saved multi-well ROI populates its `Rows`, `Cols`, and `Well r` fields directly. Refine existing shapes with **Update Selected ROI**, zoom-independent screen-pixel drag **Adjust Handles**, and undoable **Insert Vertex** / **Delete Vertex** on polygons, and save undoably in `<video>_avialroi.toml` beside the video and in `.avv` sessions (all reviewable in **Inspector → Edits**).
 
   ![Arena ROIs & Masks configuring an arena boundary, an operant region, and an exclusion mask](../_static/screenshots/feature_roi_dialog.png)
 
-- **Calibrate Physical Space from ROI (`Edit → Calibrate Physical Space from ROI…`, also in `Arena ROIs & Masks` and `Props`):** turn known arena or ROI dimensions (`mm`, `cm`, or `m`) into a metric physical coordinate frame without a checkerboard calibration video. Choose **2-Point Scale / Ruler** (2 clicks + measured distance), **4+ Point Planar Floor / ROI Homography** (click 4 or more floor corners, or choose **Seed from Selected ROI / Arena** to pre-fill corners from a saved rectangle, well plate, polygon, or Arena prop, with optional per-bodypart height offsets `part=z` for oblique parallax compensation), **6+ Point 3D Box / Arena Camera Fit** (click 6+ non-coplanar floor and wall-top corners with editable **Src Z** heights to fit a camera model, and choose **Apply as Multi-Camera 3D Calibration** when two or more cameras share those physical box axes), or **Align Existing 3D Pose to Arena** (align 3D landmarks with **Src Z** coordinates onto physical arena `(Origin, +X, +Y)` axes). Fitting previews the projected `+X`/`+Y` axes and floor grid on the video together with per-anchor **Residual** pixel errors and overall RMS residuals in pixels and physical units, and changes nothing until you choose **Apply Physical Calibration** (undoable, saved in `<video>_avialroi.toml` and `.avv` sessions).
+- **Calibrate Physical Space from ROI (`Edit → Calibrate Physical Space from ROI…`, also in `Arena ROIs & Masks` and `Props`):** turn known arena or ROI dimensions (`mm`, `cm`, or `m`) into a metric physical coordinate frame without a checkerboard calibration video. Choose **2-Point Scale / Ruler** (2 clicks + measured distance), **4+ Point Planar Floor / ROI Homography** (click 4 or more floor corners, or choose **Seed from Selected ROI / Arena** to pre-fill corners scaled to the camera's frame dimensions from a saved rectangle, well plate, polygon, or Arena prop, with optional per-bodypart height offsets `part=z` for oblique parallax compensation), **6+ Point 3D Box / Arena Camera Fit** (click 6+ non-coplanar floor and wall-top corners with editable **Src Z** heights to fit a camera model, and choose **Apply as Multi-Camera 3D Calibration** to write `calibration.toml` undoably through queued background artifact writes when two or more cameras share those physical box axes), or **Align Existing 3D Pose to Arena** (align 3D landmarks with **Src Z** coordinates onto physical arena `(Origin, +X, +Y)` axes). Fitting previews the projected `+X`/`+Y` axes and floor grid on the video together with per-anchor **Residual** pixel errors and overall RMS residuals in pixels and physical units, and changes nothing until you choose **Apply Physical Calibration** (undoable, saved in `<video>_avialroi.toml` and `.avv` sessions).
 
   ![Calibrate Physical Space from ROI showing planar floor correspondences and RMS fit residuals](../_static/screenshots/feature_roi_calibration_dialog.png)
 
-- **Map Tracking to Physical Space & Animal Body Form (`Edit → Map Tracking to Physical Space…`, also in `Props` and `Export Changes`):** map any 2D camera tracking or 3D pose recording, incorporating all **Fix Tracker** point corrections and **Fix Identities** swaps, into physical `(X, Y, Z)` coordinates, perspective-corrected speeds, articulated **Physical Body Form** morphometry (`body_length`, `nose_to_tail_distance`, `elongation_ratio`, `spine_bend_deg`, `body_width`, `body_form_area`, and bilateral `stance_width_*`, auto-inferred for rodent, zebrafish, or fly landmarks), and arena zone occupancy, wall distance, and prop distances. Mapping configurations are undoable, persist in `.avv` sessions, and auto-refresh live derived traces when pose edits change. Choose **Plot Physical Form & Kinematics** to plot decimation-pyramid traces on the timeline (or **Remove Plotted Traces** to clear them), **Show Physical Animal Form in 3D & Video** to view the metric animal skeleton, dashed body-ellipse envelope, and arena heading vector across camera views and the 3D pane (`View → Overlays → Physical animal body form`), or export `<pose>_physical_3d.csv` from **File → Export Changes…** (which re-opens in `3D Tracking (EKS)` with exact physical units).
+- **Map Tracking to Physical Space & Animal Body Form (`Edit → Map Tracking to Physical Space…`, also in `Props` and `Export Changes`):** map any 2D camera tracking or 3D pose recording, incorporating all **Fix Tracker** point corrections and **Fix Identities** swaps, into physical `(X, Y, Z)` coordinates, perspective-corrected speeds, articulated **Physical Body Form** morphometry (`body_length`, `nose_to_tail_distance`, `elongation_ratio`, `spine_bend_deg`, `body_width`, `body_form_area`, and bilateral `stance_width_*`, auto-inferred for rodent, zebrafish, or fly landmarks), and arena zone occupancy, wall distance, and prop distances (2D ROI calibrations are offered only to 2D tracking sources on that same camera, and 3D prop positions are transformed into the active `ArenaProp` or `ROICalibration` rigid frame with `mm`/`cm`/`m` unit conversion before computing `dist_to_<prop>`). Mapping configurations, plotted `physical_pose:*` traces, and live **Show Physical Animal Form in 3D & Video** state are undoable, persist in `.avv` sessions, and auto-refresh when pose edits change. Export `<pose>_physical_3d.csv` from **File → Export Changes…**. Re-importing `<pose>_physical_3d.csv` in `3D Tracking (EKS)` preserves exact VFR/synced `time_s` timestamps and morphometry/zone units with or without its `_avialsync.json` companion.
 
   ![Map Tracking to Physical Space configuring body-form morphometry, live pyramid plots, and 3D/2D form overlays](../_static/screenshots/feature_physical_pose_dialog.png)
 
@@ -656,7 +665,8 @@ and choose **Add wheel** there. This uses the same calibrated camera-click workf
 over every camera and in the 3D view, turned from frame to frame by the wheel's encoder. It needs at
 least two cameras and their calibration (the same one Add 3D Marker uses).
 
-1. Give the wheel a name, the **number of bars on the whole wheel**, and the encoder channel that
+1. Give the wheel a filename-safe name (spaces, letters, digits, underscores, and hyphens are
+   allowed), the **number of bars on the whole wheel**, and the encoder channel that
    turns it. An AOL session fills in the channel for you. The bar count is required: two or three
    neighbouring bars show the spacing between bars, and only the count turns that spacing into the
    wheel's size.
@@ -765,7 +775,8 @@ therefore moves the encoder's plots with the wheel, and is one undo step. Adjust
 watching the bars on a frame where the wheel is turning. Each wheel is saved as
 `pose-3d/<name>_prop.toml` in the recording folder, beside a 3D pose when there is one. It is
 read back when the recording's videos open, even if no tracking file is loaded. For cameras in
-separate subfolders, `pose-3d/` is under their shared recording folder.
+separate subfolders, an existing per-camera `pose-3d/` folder containing `calibration.toml` or
+`*_prop.toml` is preserved before falling back to `pose-3d/` under their shared parent folder.
 
 The Add Wheel dialog can remember the last **bar count, 3D units and radius** in AvialSync's
 preferences for future wheels. On the first use, leave **Remember this setup** checked if you want

@@ -166,7 +166,8 @@ class ROIDialog(QDialog):
         self._build_manage_buttons(root)
 
     def _build_manage_buttons(self, root: QVBoxLayout) -> None:
-        manage_row = QHBoxLayout()
+        edit_row = QHBoxLayout()
+        footer_row = QHBoxLayout()
         self.update_btn = QPushButton(tr("Update Selected ROI"), self)
         self.edit_handles_btn = QPushButton(tr("Adjust Handles"), self)
         self.edit_handles_btn.setCheckable(True)
@@ -200,13 +201,15 @@ class ROIDialog(QDialog):
             self.insert_vertex_btn,
             self.delete_vertex_btn,
             self.delete_btn,
-            self.clear_btn,
-            self.calibrate_roi_btn,
         ):
-            manage_row.addWidget(w)
-        manage_row.addStretch(1)
-        manage_row.addWidget(self.close_btn)
-        root.addLayout(manage_row)
+            edit_row.addWidget(w)
+        edit_row.addStretch(1)
+        root.addLayout(edit_row)
+        footer_row.addWidget(self.clear_btn)
+        footer_row.addWidget(self.calibrate_roi_btn)
+        footer_row.addStretch(1)
+        footer_row.addWidget(self.close_btn)
+        root.addLayout(footer_row)
         self.update_btn.clicked.connect(self._update_selected)
         self.edit_handles_btn.toggled.connect(self._toggle_handle_edit)
         self.insert_vertex_btn.clicked.connect(self._insert_polygon_vertex)
