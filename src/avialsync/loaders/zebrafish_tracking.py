@@ -12,15 +12,21 @@ import numpy as np
 
 from avialsync.core.errors import MissingColumnError, SourceOpenError
 from avialsync.core.messages import Message
+from avialsync.core.session_time import ABSOLUTE_EPOCH_FLOOR
 from avialsync.core.source import ChannelInfo, TimeSeriesSource
 from avialsync.core.triggers import TriggerKind
 from avialsync.loaders.zebrafish_format import (
     FISH_GROUP_RE,
     decode_h5_str_list,
+    extract_bout_intervals,
+    group_raw_time_span,
+    paint_interval_grid,
+    read_pandas_block_column,
     strictly_increasing_indices,
 )
 
 _CHUNK_ROWS = 65_536
+_STEP_GRID_HZ = 25.0
 
 
 def _sanitize_slug(text: str) -> str:
@@ -48,6 +54,11 @@ class ZebrafishBehaviorSource(TimeSeriesSource):
     @classmethod
     def can_open(cls, path: Path) -> float:
         return 0.0
+
+    @classmethod
+    def prepare_import_config(cls, path: Path, config: dict[str, Any]) -> dict[str, Any]:
+        del path
+        return {**config, "_zf_behavior_rev": 2}
 
     def open(self, path: Path, config: dict[str, Any]) -> None:
         raw_parts = config.get("parts")
@@ -178,18 +189,29 @@ class ZebrafishBehaviorSource(TimeSeriesSource):
                 if "tail_tracking_data" in fgrp:
                     self._register_tail_raw(fgrp["tail_tracking_data"])
         if isinstance(p_grp, h5py.Group) and "all_tail_data_pandas" in p_grp:
-            if "tail_tip_deflection" not in self._specs:
-                self._register_channel(
-                    ChannelInfo(
-                        name="tail_tip_deflection",
-                        unit="deg",
-                        dtype="float64",
-                        rate_hz=300.0,
-                        shown=True,
-                        description="Tail tip deflection from preprocessed tail table",
+            pd_tail = p_grp["all_tail_data_pandas"]
+            if isinstance(pd_tail, h5py.Group) and "block0_items" in pd_tail:
+                items = decode_h5_str_list(pd_tail["block0_items"][:])
+                for col, ch_name, unit in (
+                    ("tail_tip_deflection", "tail_tip_deflection", "deg"),
+                    (
+                        "tail_tip_deflection_windowed_variance",
+                        "tail_tip_deflection_variance",
+                        "deg^2",
                     ),
-                    {"kind": "tail_trace", "column": "tail_tip_deflection"},
-                )
+                ):
+                    if col in items and ch_name not in self._specs:
+                        self._register_channel(
+                            ChannelInfo(
+                                name=ch_name,
+                                unit=unit,
+                                dtype="float64",
+                                rate_hz=300.0,
+                                shown=True,
+                                description=f"Preprocessed tail tracking: {col}",
+                            ),
+                            {"kind": "tail_trace", "column": col},
+                        )
 
     def _register_freely_swimming_fish(self, fish_id: str, ds: h5py.Dataset) -> None:
         cols = decode_h5_str_list(ds.attrs.get("column_names"))
@@ -332,9 +354,15 @@ class ZebrafishBehaviorSource(TimeSeriesSource):
 
 
 def _rebase(times: np.ndarray, start_off: float, origin: Any) -> np.ndarray:
-    if origin is None:
+    if times.size == 0:
         return times
-    return np.ascontiguousarray(start_off + (times - float(origin)), dtype=np.float64)
+    if origin is None:
+        return np.ascontiguousarray(times + start_off, dtype=np.float64) if start_off else times
+    orig_f = float(origin)
+    sample_med = float(np.median(times[: min(64, times.size)]))
+    if orig_f >= ABSOLUTE_EPOCH_FLOOR and sample_med < ABSOLUTE_EPOCH_FLOOR:
+        return np.ascontiguousarray(start_off + times, dtype=np.float64)
+    return np.ascontiguousarray(start_off + (times - orig_f), dtype=np.float64)
 
 
 def _stream_2d_table(
@@ -377,11 +405,23 @@ def _stream_tail_column(
             yield from _stream_2d_table(raw_ds, t_idx, cols.index(column), start_off, origin)
             return
     pd_grp = p_grp.get("all_tail_data_pandas") if isinstance(p_grp, h5py.Group) else None
-    if isinstance(pd_grp, h5py.Group) and "block0_values" in pd_grp and "block0_items" in pd_grp:
-        items = decode_h5_str_list(pd_grp["block0_items"][:])
-        if "time" in items and column in items:
-            yield from _stream_2d_table(
-                pd_grp["block0_values"], items.index("time"), items.index(column), start_off, origin
+    if isinstance(pd_grp, h5py.Group):
+        t_col = read_pandas_block_column(pd_grp, "time_absolute")
+        if t_col is None:
+            t_col = read_pandas_block_column(pd_grp, "time")
+        v_col = read_pandas_block_column(pd_grp, column)
+        if t_col is None or v_col is None or t_col.size == 0 or t_col.size != v_col.size:
+            return
+        order = np.argsort(t_col, kind="mergesort")
+        clean_t, idx = strictly_increasing_indices(t_col[order])
+        if clean_t.size == 0:
+            return
+        ordered_v = v_col[order][idx]
+        for r0 in range(0, int(clean_t.size), _CHUNK_ROWS):
+            r1 = min(int(clean_t.size), r0 + _CHUNK_ROWS)
+            yield (
+                _rebase(clean_t[r0:r1], start_off, origin),
+                np.ascontiguousarray(ordered_v[r0:r1], dtype=np.float64),
             )
 
 
@@ -398,79 +438,29 @@ def _build_stimulus_step(
     arr = np.asarray(ds[:, :3], dtype=np.float64)
     baseline = -1.0 if kind == "stim_index" else 0.0
     target_idx = int(spec.get("stim_index", -1))
-    ts_list: list[float] = []
-    vs_list: list[float] = []
-    eps = 1e-4
-    for row in arr:
-        t0, t1, sidx = float(row[0]), float(row[1]), float(row[2])
-        if np.isfinite(t0) and np.isfinite(t1) and t1 > t0:
-            active_val = (
-                sidx if kind == "stim_index" else (1.0 if round(sidx) == target_idx else 0.0)
-            )
-            ts_list.extend([t0 - eps, t0, t1 - eps, t1])
-            vs_list.extend([baseline, active_val, active_val, baseline])
-    if not ts_list:
-        return None
-    clean_t, idx = strictly_increasing_indices(np.asarray(ts_list, dtype=np.float64))
-    return _rebase(clean_t, start_off, origin), np.ascontiguousarray(
-        np.asarray(vs_list, dtype=np.float64)[idx]
+    intervals = arr.copy()
+    if kind != "stim_index":
+        intervals[:, 2] = np.where(np.round(arr[:, 2]) == target_idx, 1.0, 0.0)
+    painted = paint_interval_grid(
+        intervals, baseline=baseline, span=group_raw_time_span(m_grp, p_grp), rate_hz=_STEP_GRID_HZ
     )
-
-
-def _extract_bout_intervals(m_grp: Any, p_grp: Any, metric_col: str) -> np.ndarray | None:
-    for grp in (m_grp, p_grp):
-        if not isinstance(grp, h5py.Group):
-            continue
-        interp = grp.get("interpolated_data")
-        if isinstance(interp, h5py.Group):
-            rows: list[np.ndarray] = []
-            for fkey in sorted(interp.keys()):
-                bds = (
-                    interp[fkey].get("bout_data") if isinstance(interp[fkey], h5py.Group) else None
-                )
-                if isinstance(bds, h5py.Dataset) and bds.shape[0] > 0:
-                    cols = decode_h5_str_list(bds.attrs.get("column_names"))
-                    s_i = cols.index("start_time") if "start_time" in cols else 0
-                    e_i = cols.index("end_time") if "end_time" in cols else 3
-                    m_i = cols.index(metric_col) if (metric_col and metric_col in cols) else s_i
-                    mat = np.asarray(bds[:, :], dtype=np.float64)
-                    rows.append(np.column_stack((mat[:, s_i], mat[:, e_i], mat[:, m_i])))
-            if rows:
-                return np.vstack(rows)
-        pd_grp = grp.get("all_bout_data_pandas")
-        if (
-            isinstance(pd_grp, h5py.Group)
-            and "block0_values" in pd_grp
-            and "block0_items" in pd_grp
-        ):
-            cols = decode_h5_str_list(pd_grp["block0_items"][:])
-            mat = np.asarray(pd_grp["block0_values"][:, :], dtype=np.float64)
-            if mat.shape[0] > 0 and "start_time" in cols and "end_time" in cols:
-                s_i, e_i = cols.index("start_time"), cols.index("end_time")
-                m_i = cols.index(metric_col) if (metric_col and metric_col in cols) else s_i
-                return np.column_stack((mat[:, s_i], mat[:, e_i], mat[:, m_i]))
-    return None
+    if painted is None:
+        return None
+    return _rebase(painted[0], start_off, origin), painted[1]
 
 
 def _build_bout_step(
     m_grp: Any, p_grp: Any, kind: str, spec: dict[str, Any], start_off: float, origin: Any
 ) -> tuple[np.ndarray, np.ndarray] | None:
-    intervals = _extract_bout_intervals(m_grp, p_grp, str(spec.get("column", "")))
+    intervals = extract_bout_intervals(m_grp, p_grp, str(spec.get("column", "")))
     if intervals is None or intervals.shape[0] == 0:
         return None
-    intervals = intervals[np.argsort(intervals[:, 0], kind="mergesort")]
-    ts_list: list[float] = []
-    vs_list: list[float] = []
-    eps = 1e-4
-    for row in intervals:
-        t0, t1, val = float(row[0]), float(row[1]), float(row[2])
-        if np.isfinite(t0) and np.isfinite(t1) and t1 > t0:
-            active = 1.0 if kind == "bout_active" else val
-            ts_list.extend([t0 - eps, t0, t1 - eps, t1])
-            vs_list.extend([0.0, active, active, 0.0])
-    if not ts_list:
-        return None
-    clean_t, idx = strictly_increasing_indices(np.asarray(ts_list, dtype=np.float64))
-    return _rebase(clean_t, start_off, origin), np.ascontiguousarray(
-        np.asarray(vs_list, dtype=np.float64)[idx]
+    shaped = intervals.copy()
+    if kind == "bout_active":
+        shaped[:, 2] = 1.0
+    painted = paint_interval_grid(
+        shaped, baseline=0.0, span=group_raw_time_span(m_grp, p_grp), rate_hz=_STEP_GRID_HZ
     )
+    if painted is None:
+        return None
+    return _rebase(painted[0], start_off, origin), painted[1]

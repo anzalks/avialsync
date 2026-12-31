@@ -241,13 +241,80 @@ class ImagingPane(QWidget):
         view: ImagingView | None = None,
         label: str = "",
     ) -> None:
-        """Register a stack and show it, named by *label* when the session gave one."""
+        """Register a stack and keep the stack covering the playhead (or earliest) active."""
         shown = (view or ImagingView()).fitted(metadata.channel_count, metadata.channel_names)
         mapping = TimeMap(offset, drift_ms_per_hour)
-        self._sources[path] = _Stack(loader_cls, dict(config), metadata, mapping, shown)
+        new_stack = _Stack(loader_cls, dict(config), metadata, mapping, shown)
+        prev_path = self.current_source_path()
+        self._sources[path] = new_stack
         if self.source_choice.findData(path) < 0:
-            self.source_choice.addItem(label or Path(path).name, path)
-        self.source_choice.setCurrentIndex(self.source_choice.findData(path))
+            new_start = self._stack_master_start(new_stack)
+            ins_at = self.source_choice.count()
+            if new_start is not None:
+                for idx in range(self.source_choice.count()):
+                    existing_p = self.source_choice.itemData(idx)
+                    existing_s = self._sources.get(existing_p)
+                    ex_start = self._stack_master_start(existing_s) if existing_s else None
+                    if ex_start is not None and new_start < ex_start:
+                        ins_at = idx
+                        break
+            blocked = self.source_choice.blockSignals(True)
+            self.source_choice.insertItem(ins_at, label or Path(path).name, path)
+            if prev_path is not None:
+                self.source_choice.setCurrentIndex(self.source_choice.findData(prev_path))
+            self.source_choice.blockSignals(blocked)
+        should_select = prev_path is None or prev_path == path
+        if prev_path is not None and prev_path != path and prev_path in self._sources:
+            cur_stack = self._sources[prev_path]
+            if not self._stack_covers_master(cur_stack, self._last_time):
+                if self._stack_covers_master(new_stack, self._last_time):
+                    should_select = True
+                else:
+                    cur_start = self._stack_master_start(cur_stack)
+                    new_start = self._stack_master_start(new_stack)
+                    if new_start is not None and (cur_start is None or new_start < cur_start):
+                        should_select = True
+        if should_select:
+            target_idx = self.source_choice.findData(path)
+            if self.source_choice.currentIndex() != target_idx:
+                self.source_choice.setCurrentIndex(target_idx)
+            elif self._worker is None:
+                self._activate_selected()
+
+    def current_source_path(self) -> str | None:
+        """Return the currently selected imaging source path, or ``None``."""
+        data = self.source_choice.currentData()
+        return str(data) if isinstance(data, str) and data in self._sources else None
+
+    @staticmethod
+    def _stack_master_start(stack: _Stack) -> float | None:
+        if stack.info.frame_count == 0:
+            return None
+        return float(stack.mapping.to_master(float(stack.info.frame_times[0])))
+
+    @staticmethod
+    def _stack_covers_master(stack: _Stack, t_master: float) -> bool:
+        info = stack.info
+        if info.frame_count == 0 or not stack.mapping.contains_master_time(t_master):
+            return False
+        source_time = stack.mapping.to_source(t_master)
+        if (
+            source_time < info.frame_times[0]
+            or source_time > info.frame_times[-1] + info.tail_duration
+        ):
+            return False
+        return not info.frame_gaps.in_gap(source_time)
+
+    def has_data_at(self, t_master: float) -> bool:
+        """Return whether any registered imaging stack covers *t_master*."""
+        return any(self._stack_covers_master(s, t_master) for s in self._sources.values())
+
+    def earliest_master_start(self) -> float | None:
+        """Return the earliest first-frame master timestamp across registered stacks."""
+        starts = [
+            st for s in self._sources.values() if (st := self._stack_master_start(s)) is not None
+        ]
+        return min(starts) if starts else None
 
     def session_entries(self) -> list[ImagingEntry]:
         """Serialize each stack's loader, choices, mapping and display."""
@@ -424,22 +491,31 @@ class ImagingPane(QWidget):
     def set_cursor(self, t_master: float) -> None:
         """Request the presentation plane containing this master instant."""
         self._last_time = t_master
-        stack = self._sources.get(self.source_choice.currentData())
+        current_path = self.source_choice.currentData()
+        stack = self._sources.get(current_path)
         if stack is None:
             return
-        info = stack.info
-        source_time = stack.mapping.to_source(t_master)
-        if (
-            not stack.mapping.contains_master_time(t_master)
-            or source_time < info.frame_times[0]
-            or source_time > info.frame_times[-1] + info.tail_duration
-            or info.frame_gaps.in_gap(source_time)
-        ):
+        if not self._stack_covers_master(stack, t_master):
+            covering_path = next(
+                (
+                    p
+                    for idx in range(self.source_choice.count())
+                    if isinstance((p := self.source_choice.itemData(idx)), str)
+                    and p in self._sources
+                    and self._stack_covers_master(self._sources[p], t_master)
+                ),
+                None,
+            )
+            if covering_path is not None and covering_path != current_path:
+                self.source_choice.setCurrentIndex(self.source_choice.findData(covering_path))
+                return
             if not self._out_of_range:
                 self._show_message(tr("No imaging data at this time"))
             self._out_of_range = True
             self._last_index = None
             return
+        info = stack.info
+        source_time = stack.mapping.to_source(t_master)
         self._out_of_range = False
         index = frame_index_at(info.frame_times, source_time)
         if index == self._last_index or self._worker is None:

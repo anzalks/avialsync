@@ -166,9 +166,9 @@ def test_mainwindow_end_to_end_2p_curated_rois(qtbot, tmp_path: Path) -> None:
     )
     qtbot.waitUntil(lambda: not window.plot_pane._pending_rows, timeout=4000)
 
-    # Select first chronological plane (z001) and verify curated vs hidden ROI visibility
-    window.imaging_pane.source_choice.setCurrentIndex(0)
+    # First chronological plane (z001) stays selected automatically at launch
     qtbot.waitUntil(lambda: window.imaging_pane._image is not None, timeout=4000)
+    assert "z001" in str(window.imaging_pane.current_source_path())
 
     z1_roi_path = str(
         next(
@@ -177,12 +177,12 @@ def test_mainwindow_end_to_end_2p_curated_rois(qtbot, tmp_path: Path) -> None:
             if it.loader is ZebrafishROISource and it.config.get("z_tag") == "z001"
         )
     )
-    assert window.plot_pane.is_channel_visible(ChannelKey(z1_roi_path, "z001_cell002.roi10002"))
-    assert not window.plot_pane.is_channel_visible(ChannelKey(z1_roi_path, "z001_cell000.roi10000"))
+    assert window.plot_pane.is_channel_visible(ChannelKey(z1_roi_path, "z1_roi10002"))
+    assert not window.plot_pane.is_channel_visible(ChannelKey(z1_roi_path, "z1_roi10000"))
 
     # Clicking hidden unit 10000 at (3, 5) in ImagingPane reveals its trace and highlights polygon
     window.imaging_pane._on_pixel_clicked(3, 5)
-    assert window.plot_pane.is_channel_visible(ChannelKey(z1_roi_path, "z001_cell000.roi10000"))
+    assert window.plot_pane.is_channel_visible(ChannelKey(z1_roi_path, "z1_roi10000"))
     assert window.imaging_pane.frame_label._roi_highlight_contour is not None
     assert len(window.message_store.messages()) >= 2
 

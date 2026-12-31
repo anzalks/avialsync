@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -39,6 +40,11 @@ class ZebrafishROISource(TimeSeriesSource):
     def can_open(cls, path: Path) -> float:
         return 0.0
 
+    @classmethod
+    def prepare_import_config(cls, path: Path, config: dict[str, Any]) -> dict[str, Any]:
+        del path
+        return {**config, "_zf_roi_rev": 2}
+
     def open(self, path: Path, config: dict[str, Any]) -> None:
         self._z_tag = str(config.get("z_tag") or "z000")
         self._start_off = float(config.get("start", 0.0))
@@ -73,11 +79,13 @@ class ZebrafishROISource(TimeSeriesSource):
             )
             shown_units = {uid for uid, _var in ranked[:_DEFAULT_TOP_VARIANCE_SHOWN]}
 
+        z_match = re.match(r"^z0*(\d+)$", self._z_tag.strip(), re.IGNORECASE)
+        z_short = f"z{int(z_match.group(1))}" if z_match else self._z_tag
         self._channels = []
         self._unit_by_channel = {}
         for uid in unit_ids:
             cell_num = uid - 10000 if uid >= 10000 else uid
-            ch_name = f"{self._z_tag}_cell{cell_num:03d}.roi{uid}"
+            ch_name = f"{z_short}_roi{uid}"
             desc = (
                 plane_curated.get(uid) or f"Cellpose ROI {uid} ({self._z_tag}, cell_id={cell_num})"
             )

@@ -291,12 +291,17 @@ def build_2p_imaging_dir(
             cp.create_dataset("unit_names", data=unit_names)
             cp.create_dataset("F", data=f_mat)
             tail_pd = grp.create_group("all_tail_data_pandas")
-            tail_t = np.linspace(ts[0], ts[-1], 60)
+            tail_t_abs = np.linspace(ts[0], ts[-1], 60)
+            tail_t_rel = tail_t_abs - tail_t_abs[0]
             tail_pd.create_dataset(
                 "block0_items", data=np.asarray(["time", "tail_tip_deflection"], dtype="S")
             )
             tail_pd.create_dataset(
-                "block0_values", data=np.column_stack((tail_t, np.sin(tail_t) * 12.0))
+                "block0_values", data=np.column_stack((tail_t_rel, np.sin(tail_t_rel) * 12.0))
+            )
+            tail_pd.create_dataset("block1_items", data=np.asarray(["time_absolute"], dtype="S"))
+            tail_pd.create_dataset(
+                "block1_values", data=(tail_t_abs * 1e9).astype(np.int64).reshape(-1, 1)
             )
             bout_pd = grp.create_group("all_bout_data_pandas")
             bout_pd.create_dataset(
@@ -306,7 +311,20 @@ def build_2p_imaging_dir(
                 ),
             )
             bout_pd.create_dataset(
-                "block0_values", data=np.asarray([[ts[3], ts[4], 30.0]], dtype=np.float64)
+                "block0_values",
+                data=np.asarray([[ts[3] - ts[0], ts[4] - ts[0], 30.0]], dtype=np.float64),
+            )
+            bout_pd.create_dataset(
+                "block1_items", data=np.asarray(["start_time_absolute"], dtype="S")
+            )
+            bout_pd.create_dataset(
+                "block1_values", data=np.asarray([[int(ts[3] * 1e9)]], dtype=np.int64)
+            )
+            bout_pd.create_dataset(
+                "block2_items", data=np.asarray(["end_time_absolute"], dtype="S")
+            )
+            bout_pd.create_dataset(
+                "block2_values", data=np.asarray([[int(ts[4] * 1e9)]], dtype=np.int64)
             )
     return exp_dir
 
@@ -447,7 +465,7 @@ def test_2p_imaging_cellpose_curated_csv_and_preprocessed_only_fallback(tmp_path
     roi_src.open(roi_z1.path, dict(roi_z1.config))
     channels = roi_src.channels()
     shown = [c for c in channels if c.shown]
-    assert [c.name for c in shown] == ["z001_cell002.roi10002"]
+    assert [c.name for c in shown] == ["z1_roi10002"]
     assert "motor=0, visual=7" in shown[0].description
     assert extract_roi_token(shown[0].name) == "roi10002"
 

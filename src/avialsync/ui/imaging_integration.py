@@ -403,6 +403,17 @@ def load_imaging(
         window._refresh_empty_state()
         _sync_visual_layout(window)
         window.refresh_alignment_badges()
+        if (
+            not restoring
+            and not reloading
+            and not window.clock.state.playing
+            and window.clock.state.t == 0.0
+            and not window.video_grid.pane_paths()
+            and not window.imaging_pane.has_data_at(0.0)
+        ):
+            earliest = window.imaging_pane.earliest_master_start()
+            if earliest is not None and 0.0 < earliest <= 5.0:
+                window.player.seek(earliest + 1e-7, exact=True)
         window.imaging_pane.set_cursor(window.clock.state.t)
         from avialsync.ui.controllers.pairing_controller import partner_source_loaded
 

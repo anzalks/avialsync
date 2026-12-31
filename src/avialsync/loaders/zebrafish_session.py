@@ -1,16 +1,8 @@
 """Session scanner for single and multi-experiment zebrafish behavior & 2P folders.
 
-Handles three drag-and-drop shapes seamlessly:
-
-1. **Single experiment directory** (freely-swimming behavior, 2P calcium imaging
-   with tail tracking + Cellpose preprocessing, or a hybrid session holding both).
-2. **Standalone zebrafish ``.hdf5`` / ``_preprocessed_data.h5`` container**.
-3. **Parent collection directory** (or multi-selected experiment directories)
-   holding multiple experiment folders: orders experiments chronologically,
-   rebases them sequentially back-to-back on one shared master timeline, joins
-   videos into one shared Video pane, joins 2D multi-fish pose overlays (preserving
-   each trial's own video dimensions), joins behavioral/stimulus/bout traces, and
-   marks each trial or Z-plane span on :attr:`~avialsync.core.source.SessionLayout.segments`.
+Handles single experiment folders, standalone zebrafish ``.hdf5`` /
+``_preprocessed_data.h5`` files, and multi-experiment collection folders (rebased
+chronologically back-to-back onto one shared master timeline).
 """
 
 from __future__ import annotations
@@ -111,7 +103,9 @@ def _build_layout(
         items, experiments, exp_starts, session_epoch, declared_epoch, rebase_back_to_back
     )
     all_fish = _append_pose_item(items, experiments, exp_starts, declared_epoch, video_item_path)
-    _append_behavior_item(items, experiments, exp_starts, declared_epoch)
+    _append_behavior_item(
+        items, experiments, exp_starts, declared_epoch, merge_with_pose=bool(all_fish)
+    )
     _append_imaging_items(items, experiments, exp_starts, declared_epoch)
 
     segments = _build_segments(experiments, exp_starts, session_epoch, rebase_back_to_back)
@@ -165,7 +159,6 @@ def _append_video_items(
                 config=cfg,
                 label=f"{exp.name} · {rep.repeat_name} full movie",
                 kind="Video",
-                coverage_group=f"{exp.name}:behavior",
                 source_epoch=declared_epoch,
             )
         )
@@ -209,7 +202,6 @@ def _build_joined_video_item(
             config=cfg,
             label=f"Freely-swimming full movie ({len(parts_payload)} trials joined)",
             kind="Video",
-            coverage_group="zebrafish:behavior",
             source_epoch=declared_epoch,
         )
     )
@@ -241,7 +233,6 @@ def _append_background_video_items(
                 config=bg_cfg,
                 label=f"{exp.name} · {rep.repeat_name} background movie (optional)",
                 kind="Video",
-                coverage_group=f"{exp.name}:behavior",
                 source_epoch=bg_epoch,
             )
         )
@@ -293,9 +284,7 @@ def _append_pose_item(
             config=pose_cfg,
             label=f"{label_prefix}2D fish midline tracking ({len(all_fish)} fish)",
             kind="Tracking Data (2D/3D)",
-            coverage_group=(
-                f"{experiments[0].name}:behavior" if len(experiments) == 1 else "zebrafish:behavior"
-            ),
+            coverage_group="Behavior, Kinematics & Stimuli",
             source_epoch=declared_epoch,
         )
     )
@@ -323,6 +312,8 @@ def _append_behavior_item(
     experiments: Sequence[ExperimentSummary],
     exp_starts: Sequence[float],
     declared_epoch: float | None,
+    *,
+    merge_with_pose: bool = False,
 ) -> None:
     parts: list[dict[str, Any]] = []
     metadata_lines: list[str] = []
@@ -359,7 +350,7 @@ def _append_behavior_item(
             config={"parts": parts, "metadata_lines": metadata_lines},
             label=label,
             kind="Behavioral & Stimulus Traces",
-            coverage_group=f"{experiments[0].name}:behavior" if single else "zebrafish:behavior",
+            coverage_group="Behavior, Kinematics & Stimuli" if merge_with_pose else "",
             source_epoch=declared_epoch,
         )
     )
@@ -375,9 +366,15 @@ def _append_imaging_items(
     for exp, exp_start in zip(experiments, exp_starts, strict=True):
         prefix = f"{exp.name} · " if multi_exp else ""
         slug_prefix = f"{exp.name}_" if multi_exp else ""
-        for plane in exp.imaging_planes:
+        total_planes = len(exp.imaging_planes)
+        for idx, plane in enumerate(exp.imaging_planes, start=1):
+            plane_title = (
+                f"Plane {idx}/{total_planes} · {plane.plane_label}"
+                if total_planes > 1
+                else plane.plane_label
+            )
             _append_single_plane_items(
-                items, exp, exp_start, plane, prefix, slug_prefix, declared_epoch
+                items, exp, exp_start, plane, plane_title, prefix, slug_prefix, declared_epoch
             )
 
 
@@ -397,6 +394,7 @@ def _append_single_plane_items(
     exp: ExperimentSummary,
     exp_start: float,
     plane: ImagingPlaneSpec,
+    plane_title: str,
     prefix: str,
     slug_prefix: str,
     declared_epoch: float | None,
@@ -409,16 +407,14 @@ def _append_single_plane_items(
     has_cp = any(r.has_cellpose for r in plane.repeats)
     px_cfg = {"pixel_size_um": plane.pixel_size_um} if plane.pixel_size_um is not None else {}
     base_cfg = {"repeats": repeats_cfg, "start": exp_start, "epoch_origin": exp.first_ts, **px_cfg}
-    cov_grp = f"{exp.name}:{plane.z_tag}"
     stack_title = "2P + Cellpose ROIs" if has_cp else "2P Stack"
     items.append(
         SessionItem(
             path=container / plane_slug / "mc_rois",
             loader=ZebrafishImagingSource,
             config={"mode": "mc_rois", "show_rois_by_default": has_cp, **base_cfg},
-            label=f"{prefix}{stack_title} · {plane.plane_label}",
+            label=f"{prefix}{stack_title} · {plane_title}",
             kind="Imaging Stack (2P)",
-            coverage_group=cov_grp,
             source_epoch=declared_epoch,
         )
     )
@@ -429,9 +425,8 @@ def _append_single_plane_items(
                 path=raw_path,
                 loader=ZebrafishImagingSource,
                 config={"mode": "raw", "_exclusive_group": f"optional_raw:{raw_path}", **base_cfg},
-                label=f"{prefix}2P Raw (unregistered, optional) · {plane.plane_label}",
+                label=f"{prefix}2P Raw (unregistered, optional) · {plane_title}",
                 kind="Imaging Stack (2P)",
-                coverage_group=cov_grp,
                 source_epoch=declared_epoch,
             )
         )
@@ -452,9 +447,8 @@ def _append_single_plane_items(
                 path=exp.preproc_h5 / plane_slug / "cellpose_F",
                 loader=ZebrafishROISource,
                 config=roi_cfg,
-                label=f"{prefix}Cellpose F traces · {plane.plane_label} ({n_units} ROIs)",
+                label=f"{prefix}Cellpose F traces · {plane_title} ({n_units} ROIs)",
                 kind="Calcium Traces (ROI)",
-                coverage_group=cov_grp,
                 source_epoch=declared_epoch,
             )
         )

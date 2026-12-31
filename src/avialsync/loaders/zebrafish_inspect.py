@@ -9,6 +9,7 @@ from typing import Any
 import h5py
 import numpy as np
 
+from avialsync.core.session_time import ABSOLUTE_EPOCH_FLOOR
 from avialsync.loaders.zebrafish_format import (
     FISH_GROUP_RE,
     PLANE_GROUP_RE,
@@ -16,6 +17,7 @@ from avialsync.loaders.zebrafish_format import (
     REPEAT_BEHAVIOR_RE,
     decode_h5_str,
     find_curated_roi_csvs,
+    group_raw_time_span,
     is_zebrafish_h5_file,
     parse_elabftw_json,
     parse_experiment_info_txt,
@@ -431,16 +433,49 @@ def _locate_h5_pair(target: Path) -> tuple[Path, Path | None, Path | None]:
     return folder, main_h5, preproc_h5
 
 
+def _collect_auxiliary_bounds(
+    main_h5: Path | None, preproc_h5: Path | None
+) -> list[tuple[float, float]]:
+    """Collect raw stimulus and tail-tracking bounds so master t=0 never underflows."""
+    spans: list[tuple[float, float]] = []
+    m_file = h5py.File(main_h5, "r") if main_h5 is not None else None
+    p_file = h5py.File(preproc_h5, "r") if preproc_h5 is not None else None
+    try:
+        gnames = {
+            k
+            for h5 in (m_file, p_file)
+            if h5 is not None
+            for k in h5.keys()
+            if REPEAT_BEHAVIOR_RE.match(k) or PLANE_GROUP_RE.match(k)
+        }
+        for gname in sorted(gnames):
+            m_grp = m_file[gname] if (m_file and gname in m_file) else None
+            p_grp = p_file[gname] if (p_file and gname in p_file) else None
+            if (span := group_raw_time_span(m_grp, p_grp)) is not None:
+                spans.append(span)
+    finally:
+        if m_file is not None:
+            m_file.close()
+        if p_file is not None:
+            p_file.close()
+    return spans
+
+
 def inspect_experiment(target: Path) -> ExperimentSummary:
     """Inspect a zebrafish experiment folder or standalone HDF5 file."""
     folder, main_h5, preproc_h5 = _locate_h5_pair(target)
     behavior_repeats = _inspect_behavior_repeats(folder, main_h5) if main_h5 is not None else []
     imaging_planes = _inspect_imaging_planes(main_h5, preproc_h5)
+    aux_spans = _collect_auxiliary_bounds(main_h5, preproc_h5)
     curated_csvs = find_curated_roi_csvs(folder)
     meta_lines = _compose_metadata_lines(folder, main_h5 or preproc_h5)
 
-    starts = [r.first_ts for r in behavior_repeats] + [p.first_ts for p in imaging_planes]
-    ends = [r.last_ts for r in behavior_repeats] + [p.last_ts for p in imaging_planes]
+    primary_starts = [r.first_ts for r in behavior_repeats] + [p.first_ts for p in imaging_planes]
+    primary_ends = [r.last_ts for r in behavior_repeats] + [p.last_ts for p in imaging_planes]
+    use_epoch = any(ts >= ABSOLUTE_EPOCH_FLOOR for ts in primary_starts)
+    valid_aux = [sp for sp in aux_spans if (not use_epoch or sp[0] >= ABSOLUTE_EPOCH_FLOOR)]
+    starts = primary_starts + [sp[0] for sp in valid_aux]
+    ends = primary_ends + [sp[1] for sp in valid_aux]
     first_ts = min(starts) if starts else 0.0
     last_ts = max(ends) if ends else first_ts
 

@@ -242,3 +242,189 @@ def resolve_single_mp4_timestamps(video_path: Path) -> tuple[Path, str] | None:
         except OSError:
             continue
     return None
+
+
+def read_pandas_block_column(pd_grp: h5py.Group, column_name: str) -> np.ndarray | None:
+    """Read a named column across PyTables/pandas ``block<N>_items`` / ``block<N>_values``.
+
+    Automatically converts integer ``datetime64[ns]`` Unix timestamps (``> 1e14``)
+    into float64 Unix epoch seconds so stimulus-aligned pandas tables retain their
+    true wall-clock timeline positions.
+    """
+    block_idx = 0
+    while f"block{block_idx}_items" in pd_grp and f"block{block_idx}_values" in pd_grp:
+        items_ds = pd_grp[f"block{block_idx}_items"]
+        vals_ds = pd_grp[f"block{block_idx}_values"]
+        if isinstance(items_ds, h5py.Dataset) and isinstance(vals_ds, h5py.Dataset):
+            items = decode_h5_str_list(items_ds[:])
+            if column_name in items and vals_ds.ndim == 2 and vals_ds.shape[0] > 0:
+                col_i = items.index(column_name)
+                arr = np.asarray(vals_ds[:, col_i], dtype=np.float64)
+                if vals_ds.dtype.kind in ("i", "u"):
+                    finite = arr[np.isfinite(arr)]
+                    if finite.size > 0 and float(np.median(np.abs(finite[:64]))) > 1e14:
+                        arr = arr * 1e-9
+                return np.ascontiguousarray(arr, dtype=np.float64)
+        block_idx += 1
+    return None
+
+
+def pandas_block_bounds(pd_grp: h5py.Group, *column_names: str) -> tuple[float, float] | None:
+    """Return ``(min_ts, max_ts)`` across one or more columns in a pandas HDFStore group."""
+    mins: list[float] = []
+    maxs: list[float] = []
+    for name in column_names:
+        col = read_pandas_block_column(pd_grp, name)
+        if col is None or col.size == 0:
+            continue
+        finite = col[np.isfinite(col)]
+        if finite.size > 0:
+            mins.append(float(np.min(finite)))
+            maxs.append(float(np.max(finite)))
+    if not mins:
+        return None
+    return min(mins), max(maxs)
+
+
+def paint_interval_grid(
+    intervals: np.ndarray,
+    baseline: float,
+    span: tuple[float, float] | None = None,
+    rate_hz: float = 25.0,
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """Sample ``(t_start, t_end, value)`` intervals onto a uniform time grid.
+
+    A uniform step grid (default 25 Hz, 40 ms spacing) avoids bimodal sub-millisecond
+    step-edge timestamps that ``build_gap_mask`` would otherwise misclassify as
+    recording dropouts across every hold plateau and inter-bout baseline.
+    """
+    if intervals.ndim != 2 or intervals.shape[0] == 0 or intervals.shape[1] < 3:
+        return None
+    finite_mask = (
+        np.isfinite(intervals[:, 0])
+        & np.isfinite(intervals[:, 1])
+        & np.isfinite(intervals[:, 2])
+        & (intervals[:, 1] >= intervals[:, 0])
+    )
+    valid = intervals[finite_mask]
+    if valid.shape[0] == 0 and span is None:
+        return None
+    dt = 1.0 / max(rate_hz, 1.0)
+    t_candidates_min: list[float] = []
+    t_candidates_max: list[float] = []
+    if valid.shape[0] > 0:
+        t_candidates_min.append(float(np.min(valid[:, 0])))
+        t_candidates_max.append(float(np.max(valid[:, 1])))
+    if span is not None and np.isfinite(span[0]) and np.isfinite(span[1]) and span[1] > span[0]:
+        t_candidates_min.append(float(span[0]))
+        t_candidates_max.append(float(span[1]))
+    if not t_candidates_min:
+        return None
+    g0, g1 = min(t_candidates_min), max(t_candidates_max)
+    n_pts = max(2, int(round((g1 - g0) / dt)) + 1)
+    grid_t = np.ascontiguousarray(g0 + np.arange(n_pts, dtype=np.float64) * dt, dtype=np.float64)
+    grid_v = np.full(n_pts, baseline, dtype=np.float64)
+    if valid.shape[0] > 0:
+        order = np.argsort(valid[:, 0], kind="mergesort")
+        ordered = valid[order]
+        starts = np.searchsorted(grid_t, ordered[:, 0], side="left")
+        stops = np.searchsorted(grid_t, ordered[:, 1], side="right")
+        for i0, i1, val in zip(
+            starts.tolist(), stops.tolist(), ordered[:, 2].tolist(), strict=True
+        ):
+            clamped0 = min(max(0, i0), n_pts - 1)
+            clamped1 = max(clamped0 + 1, min(n_pts, i1))
+            grid_v[clamped0:clamped1] = val
+    return grid_t, grid_v
+
+
+def dataset_end_bounds(ds: Any) -> tuple[float, float] | None:
+    """Return ``(min, max)`` from the first/last entries of a 1D or 2D time-column dataset."""
+    if not isinstance(ds, h5py.Dataset) or ds.shape[0] == 0:
+        return None
+    t0 = float(ds[0] if ds.ndim == 1 else ds[0, 0])
+    t1 = float(ds[-1] if ds.ndim == 1 else ds[-1, 0])
+    if np.isfinite(t0) and np.isfinite(t1):
+        return min(t0, t1), max(t0, t1)
+    return None
+
+
+def stimulus_bounds(ds: Any) -> tuple[float, float] | None:
+    """Return ``(min_start, max_end)`` from a ``(N, >=2)`` stimulus table."""
+    if not isinstance(ds, h5py.Dataset) or ds.ndim != 2 or ds.shape[0] == 0 or ds.shape[1] < 2:
+        return None
+    arr = np.asarray(ds[:, :2], dtype=np.float64)
+    finite = arr[np.isfinite(arr)]
+    return (float(np.min(finite)), float(np.max(finite))) if finite.size > 0 else None
+
+
+def group_raw_time_span(m_grp: Any, p_grp: Any) -> tuple[float, float] | None:
+    """Return ``(min_ts, max_ts)`` across raw imaging, tracking, tail, and stimulus tables."""
+    spans: list[tuple[float, float]] = []
+    if isinstance(m_grp, h5py.Group):
+        for rel in (
+            "raw_data/fish00/imaging_information",
+            "raw_data/freely_swimming_full_movie_timestamps",
+            "raw_data/fish00/freely_swimming_tracking_data",
+            "raw_data/fish00/tail_tracking_data",
+        ):
+            if (b := dataset_end_bounds(m_grp.get(rel))) is not None:
+                spans.append(b)
+        if (sb := stimulus_bounds(m_grp.get("raw_data/stimulus_information"))) is not None:
+            spans.append(sb)
+    if isinstance(p_grp, h5py.Group):
+        if (
+            ib := dataset_end_bounds(p_grp.get("preprocessed_data/fish00/imaging_information"))
+        ) is not None:
+            spans.append(ib)
+        if (
+            psb := stimulus_bounds(p_grp.get("preprocessed_data/stimulus_information"))
+        ) is not None:
+            spans.append(psb)
+        has_raw_tail = (
+            isinstance(m_grp, h5py.Group) and "raw_data/fish00/tail_tracking_data" in m_grp
+        )
+        pd_tail = p_grp.get("all_tail_data_pandas")
+        if not has_raw_tail and isinstance(pd_tail, h5py.Group):
+            if (tb := pandas_block_bounds(pd_tail, "time_absolute")) is not None:
+                spans.append(tb)
+    if not spans:
+        return None
+    return min(s[0] for s in spans), max(s[1] for s in spans)
+
+
+def extract_bout_intervals(m_grp: Any, p_grp: Any, metric_col: str = "") -> np.ndarray | None:
+    """Extract ``(start_ts, end_ts, metric_val)`` rows from interpolated or pandas bout tables."""
+    for grp in (m_grp, p_grp):
+        if not isinstance(grp, h5py.Group):
+            continue
+        interp = grp.get("interpolated_data")
+        if isinstance(interp, h5py.Group):
+            rows: list[np.ndarray] = []
+            for fkey in sorted(interp.keys()):
+                bds = (
+                    interp[fkey].get("bout_data") if isinstance(interp[fkey], h5py.Group) else None
+                )
+                if isinstance(bds, h5py.Dataset) and bds.shape[0] > 0:
+                    cols = decode_h5_str_list(bds.attrs.get("column_names"))
+                    s_i = cols.index("start_time") if "start_time" in cols else 0
+                    e_i = cols.index("end_time") if "end_time" in cols else 3
+                    m_i = cols.index(metric_col) if (metric_col and metric_col in cols) else s_i
+                    mat = np.asarray(bds[:, :], dtype=np.float64)
+                    rows.append(np.column_stack((mat[:, s_i], mat[:, e_i], mat[:, m_i])))
+            if rows:
+                return np.vstack(rows)
+        pd_grp = grp.get("all_bout_data_pandas")
+        if isinstance(pd_grp, h5py.Group):
+            s_col = read_pandas_block_column(pd_grp, "start_time_absolute")
+            if s_col is None:
+                s_col = read_pandas_block_column(pd_grp, "start_time")
+            e_col = read_pandas_block_column(pd_grp, "end_time_absolute")
+            if e_col is None:
+                e_col = read_pandas_block_column(pd_grp, "end_time")
+            if s_col is not None and e_col is not None and 0 < s_col.size == e_col.size:
+                m_col = read_pandas_block_column(pd_grp, metric_col) if metric_col else None
+                if m_col is None or m_col.size != s_col.size:
+                    m_col = s_col
+                return np.column_stack((s_col, e_col, m_col))
+    return None
