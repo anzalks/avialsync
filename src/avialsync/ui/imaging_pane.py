@@ -112,6 +112,7 @@ class ImagingPane(QWidget):
         self._current_planes: tuple[np.ndarray, ...] = ()
         self._highlighted_roi: str | None = None
         self._show_all_rois = False
+        self._user_toggled_all_rois = False
         self._out_of_range = False
         self._reported_frame_failure = False
 
@@ -299,6 +300,9 @@ class ImagingPane(QWidget):
         self._projections.clear()
         self.source_choice.clear()
         self.controls.set_has_rois(False)
+        self.controls.set_all_rois_checked(False)
+        self._show_all_rois = False
+        self._user_toggled_all_rois = False
         self.controls.set_projection_mode(PROJECTION_MEAN)
         self.controls.set_view(ImagingView())
         self._show_message(tr("No imaging source"))
@@ -366,6 +370,7 @@ class ImagingPane(QWidget):
 
     @Slot(bool)
     def _on_all_rois_toggled(self, checked: bool) -> None:
+        self._user_toggled_all_rois = True
         self._show_all_rois = bool(checked)
         self.frame_label.set_show_all_rois(self._show_all_rois)
 
@@ -490,7 +495,13 @@ class ImagingPane(QWidget):
         self.controls.set_value_range(
             (float(np.iinfo(kind).min), float(np.iinfo(kind).max)) if kind.kind in "ui" else None
         )
-        self.controls.set_has_rois(bool(stack.info.roi_boxes))
+        has_rois = bool(stack.info.roi_boxes or stack.info.roi_contours)
+        self.controls.set_has_rois(has_rois)
+        if not self._user_toggled_all_rois:
+            self._show_all_rois = bool(
+                has_rois and (stack.config.get("show_rois_by_default") or stack.info.roi_contours)
+            )
+        self.controls.set_all_rois_checked(self._show_all_rois)
         self.controls.set_projection_mode(self._projections.get(path, PROJECTION_MEAN))
         self.controls.set_view(stack.view)
         um_px = stack.config.get("pixel_size_um")
@@ -629,7 +640,11 @@ class ImagingPane(QWidget):
             (rid, left * sx, top * sy, width * sx, height * sy)
             for rid, (left, top, width, height) in stack.info.roi_boxes.items()
         ]
-        self.frame_label.set_all_rois(scaled)
+        scaled_contours = {
+            rid: tuple((px * sx, py * sy) for px, py in pts)
+            for rid, pts in stack.info.roi_contours.items()
+        }
+        self.frame_label.set_all_rois(scaled, contours=scaled_contours)
 
     def _roi_spatial_index(
         self, roi_boxes: dict[str, tuple[int, int, int, int]]
@@ -662,10 +677,16 @@ class ImagingPane(QWidget):
         fy = iy * sy
         cell, grid = self._roi_spatial_index(stack.info.roi_boxes)
         candidates = grid.get((int(fx) // cell, int(fy) // cell), ())
+        bbox_fallback: str | None = None
         for roi_id, left, top, width, height in candidates:
             if left <= fx < left + width and top <= fy < top + height:
-                return roi_id
-        return None
+                contour = stack.info.roi_contours.get(roi_id)
+                if contour and len(contour) >= 3:
+                    if _point_in_or_on_polygon(fx, fy, contour):
+                        return roi_id
+                elif bbox_fallback is None:
+                    bbox_fallback = roi_id
+        return bbox_fallback
 
     def _on_pixel_hovered(self, coords: object) -> None:
         if not isinstance(coords, tuple) or len(coords) != 2:
@@ -709,6 +730,34 @@ class ImagingPane(QWidget):
         left, top, width, height = stack.info.roi_boxes[self._highlighted_roi]
         sx = self._image.width() / max(1, stack.info.width)
         sy = self._image.height() / max(1, stack.info.height)
-        self.frame_label.set_roi_highlight(
-            (left * sx, top * sy, width * sx, height * sy), self._highlighted_roi
+        raw_contour = stack.info.roi_contours.get(self._highlighted_roi)
+        scaled_contour = (
+            tuple((px * sx, py * sy) for px, py in raw_contour) if raw_contour else None
         )
+        self.frame_label.set_roi_highlight(
+            (left * sx, top * sy, width * sx, height * sy),
+            self._highlighted_roi,
+            contour=scaled_contour,
+        )
+
+
+def _point_in_or_on_polygon(px: float, py: float, contour: tuple[tuple[float, float], ...]) -> bool:
+    """Return True if ``(px, py)`` lies inside or within 0.75 px of polygon *contour*."""
+    inside = False
+    n = len(contour)
+    x0, y0 = contour[-1]
+    for i in range(n):
+        x1, y1 = contour[i]
+        dx, dy = x1 - x0, y1 - y0
+        seg_len2 = dx * dx + dy * dy
+        if seg_len2 > 0.0:
+            t = min(max(((px - x0) * dx + (py - y0) * dy) / seg_len2, 0.0), 1.0)
+            dist2 = (px - (x0 + t * dx)) ** 2 + (py - (y0 + t * dy)) ** 2
+            if dist2 <= 0.5625:
+                return True
+        elif (px - x0) ** 2 + (py - y0) ** 2 <= 0.5625:
+            return True
+        if ((y1 > py) != (y0 > py)) and (px < (x0 - x1) * (py - y1) / (y0 - y1) + x1):
+            inside = not inside
+        x0, y0 = x1, y1
+    return inside

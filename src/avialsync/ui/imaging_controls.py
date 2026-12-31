@@ -297,6 +297,12 @@ class ImagingControls(QWidget):
             else tr("This imaging source carries no ROI bounding boxes")
         )
 
+    def set_all_rois_checked(self, checked: bool) -> None:
+        """Synchronize the All ROIs checkbox without emitting a user-toggle signal."""
+        blocked = self.all_rois_check.blockSignals(True)
+        self.all_rois_check.setChecked(bool(checked))
+        self.all_rois_check.blockSignals(blocked)
+
     def set_projection_mode(self, mode: str) -> None:
         """Display *mode* in the projection selector without emitting a change signal."""
         idx = self.projection_combo.findData(mode)

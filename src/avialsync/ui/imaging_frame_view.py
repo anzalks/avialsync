@@ -12,7 +12,7 @@ whole rows and columns would alias the picture.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
@@ -56,8 +56,10 @@ class ImagingFrameView(QWidget):
         self._pan_origin: QPointF | None = None
         self._pan_button: Qt.MouseButton | None = None
         self._roi_highlight: tuple[float, float, float, float] | None = None
+        self._roi_highlight_contour: tuple[tuple[float, float], ...] | None = None
         self._roi_label = ""
         self._all_rois: tuple[tuple[str, float, float, float, float], ...] = ()
+        self._all_roi_contours: dict[str, tuple[tuple[float, float], ...]] = {}
         self._show_all_rois = False
         self._pixel_size_um: float | None = None
 
@@ -95,20 +97,39 @@ class ImagingFrameView(QWidget):
         self.update()
 
     def set_roi_highlight(
-        self, box: tuple[float, float, float, float] | None, label: str = ""
+        self,
+        box: tuple[float, float, float, float] | None,
+        label: str = "",
+        contour: Sequence[tuple[float, float]] | None = None,
     ) -> None:
-        """Outline *box* ``(left, top, width, height)`` in image pixels for ROI linking."""
-        if box == self._roi_highlight and label == self._roi_label:
+        """Outline *box* (or polygon *contour*) in image pixels for ROI linking."""
+        poly = tuple((float(x), float(y)) for x, y in contour) if contour else None
+        if (
+            box == self._roi_highlight
+            and label == self._roi_label
+            and poly == self._roi_highlight_contour
+        ):
             return
         self._roi_highlight = box
+        self._roi_highlight_contour = poly
         self._roi_label = label
         self.update()
 
-    def set_all_rois(self, boxes: Sequence[tuple[str, float, float, float, float]]) -> None:
-        """Supply scaled ``(roi_id, left, top, width, height)`` boxes for the All ROIs overlay."""
+    def set_all_rois(
+        self,
+        boxes: Sequence[tuple[str, float, float, float, float]],
+        contours: Mapping[str, Sequence[tuple[float, float]]] | None = None,
+    ) -> None:
+        """Supply scaled ROI boxes and optional polygon contours for the All ROIs overlay."""
         updated = tuple(boxes)
-        if updated != self._all_rois:
+        updated_contours = (
+            {rid: tuple((float(x), float(y)) for x, y in pts) for rid, pts in contours.items()}
+            if contours
+            else {}
+        )
+        if updated != self._all_rois or updated_contours != self._all_roi_contours:
             self._all_rois = updated
+            self._all_roi_contours = updated_contours
             if self._show_all_rois:
                 self.update()
 
@@ -251,6 +272,8 @@ class ImagingFrameView(QWidget):
                 self._roi_label,
                 self._zoom,
                 self._pixel_size_um,
+                all_roi_contours=self._all_roi_contours,
+                roi_highlight_contour=self._roi_highlight_contour,
             )
         elif self._message:
             painter.setPen(self.palette().windowText().color())

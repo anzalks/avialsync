@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import dataclasses
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 
 from avialsync.core.imaging_display import (
     ImagingView,
@@ -228,6 +228,9 @@ def draw_imaging_overlays(
     roi_label: str,
     zoom: float,
     um_per_px: float | None,
+    *,
+    all_roi_contours: Mapping[str, Sequence[tuple[float, float]]] | None = None,
+    roi_highlight_contour: Sequence[tuple[float, float]] | None = None,
 ) -> None:
     """Paint All-ROIs contours, active ROI highlight, and spatial scale/zoom readout."""
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -245,10 +248,18 @@ def draw_imaging_overlays(
                 max(3.0, rw * scale),
                 max(3.0, rh * scale),
             )
-            painter.setPen(under_pen)
-            painter.drawRect(rect)
-            painter.setPen(roi_pen)
-            painter.drawRect(rect)
+            pts = all_roi_contours.get(label) if all_roi_contours else None
+            if pts and len(pts) >= 3:
+                poly = QPolygonF([QPointF(left + px * scale, top + py * scale) for px, py in pts])
+                painter.setPen(under_pen)
+                painter.drawPolygon(poly)
+                painter.setPen(roi_pen)
+                painter.drawPolygon(poly)
+            else:
+                painter.setPen(under_pen)
+                painter.drawRect(rect)
+                painter.setPen(roi_pen)
+                painter.drawRect(rect)
             if show_labels and label:
                 painter.drawText(rect.adjusted(1, -2, 64, 0).topLeft(), label)
 
@@ -260,11 +271,20 @@ def draw_imaging_overlays(
             max(4.0, rw * scale),
             max(4.0, rh * scale),
         )
-        painter.setPen(QPen(QColor(0, 0, 0, 200), 4.0))
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawRect(box_rect)
-        painter.setPen(QPen(QColor(0, 255, 255, 240), 2.0))
-        painter.drawRect(box_rect)
+        if roi_highlight_contour and len(roi_highlight_contour) >= 3:
+            hl_poly = QPolygonF(
+                [QPointF(left + px * scale, top + py * scale) for px, py in roi_highlight_contour]
+            )
+            painter.setPen(QPen(QColor(0, 0, 0, 200), 4.0))
+            painter.drawPolygon(hl_poly)
+            painter.setPen(QPen(QColor(0, 255, 255, 240), 2.0))
+            painter.drawPolygon(hl_poly)
+        else:
+            painter.setPen(QPen(QColor(0, 0, 0, 200), 4.0))
+            painter.drawRect(box_rect)
+            painter.setPen(QPen(QColor(0, 255, 255, 240), 2.0))
+            painter.drawRect(box_rect)
         if roi_label:
             painter.setPen(QColor(0, 255, 255))
             painter.drawText(box_rect.adjusted(0, -16, 80, 0).topLeft(), roi_label)
