@@ -139,6 +139,11 @@ nwb = "avialsync.loaders.nwb_loader:NWBLoader"
 nwb_imaging = "avialsync.loaders.nwb_imaging:NWBImagingSource"
 nwb_stack = "avialsync.loaders.nwb_stack:NWBStackSource"
 nwb_roi_grid = "avialsync.loaders.nwb_roi_grid:NWBRoiGridSource"
+zebrafish_video = "avialsync.loaders.zebrafish_video:ZebrafishVideoSource"
+zebrafish_pose = "avialsync.loaders.zebrafish_pose:ZebrafishPoseSource"
+zebrafish_behavior = "avialsync.loaders.zebrafish_tracking:ZebrafishBehaviorSource"
+zebrafish_imaging = "avialsync.loaders.zebrafish_imaging:ZebrafishImagingSource"
+zebrafish_roi = "avialsync.loaders.zebrafish_roi:ZebrafishROISource"
 
 # Session scanners lay out a whole recording folder (D-068). A lab adds support
 # for its own directory layout by publishing here; nothing in the application
@@ -149,6 +154,7 @@ aol_microscope = "avialsync.loaders.aol_microscope_session:AOLMicroscopeTrialSou
 open_ephys = "avialsync.loaders.open_ephys_session:OpenEphysSessionSource"
 vicon = "avialsync.loaders.vicon_session_loader:ViconSessionSource"
 nwb = "avialsync.loaders.nwb_session:NWBSessionSource"
+zebrafish = "avialsync.loaders.zebrafish_session:ZebrafishSessionSource"
 
 [project.entry-points."avialsync.analyzers"]
 particle_tracker = "avialsync.analyzers.particle_tracker:ClassicalParticleTrackerPlugin"

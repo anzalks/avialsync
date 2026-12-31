@@ -53,6 +53,11 @@ class CSVLoader(TimeSeriesSource):
             return 0.0
         suffix = path.suffix.lower()
         if suffix in [".csv", ".txt", ".tsv"]:
+            if suffix == ".csv":
+                from avialsync.loaders.zebrafish_format import is_curated_roi_csv
+
+                if is_curated_roi_csv(path):
+                    return 0.0
             # Could peek at the file, but for now just check extension
             return 0.8
         return 0.0

@@ -91,10 +91,13 @@ _BUILTIN_LOADERS: tuple[tuple[str, str], ...] = (
     ("avialsync.loaders.aol_metric_loader", "AOLMetricLoader"),
     ("avialsync.loaders.aol_video_extraction_loader", "AOLVideoExtractionLoader"),
     ("avialsync.loaders.csv_loader", "CSVLoader"),
+    ("avialsync.loaders.zebrafish_video", "ZebrafishVideoSource"),
     ("avialsync.loaders.video_standard", "VideoStandardLoader"),
     ("avialsync.loaders.aol_camera_join", "AOLJoinedCameraSource"),
     ("avialsync.loaders.joined_parts", "JoinedVideoSource"),
     ("avialsync.loaders.tracking_loader", "TrackingLoader"),
+    ("avialsync.loaders.zebrafish_pose", "ZebrafishPoseSource"),
+    ("avialsync.loaders.zebrafish_tracking", "ZebrafishBehaviorSource"),
     ("avialsync.loaders.vicon_c3d_loader", "ViconC3DLoader"),
     ("avialsync.loaders.joined_parts", "JoinedTimeSeriesSource"),
     ("avialsync.loaders.neo_loader", "NeoLoader"),
@@ -102,6 +105,8 @@ _BUILTIN_LOADERS: tuple[tuple[str, str], ...] = (
     ("avialsync.loaders.nwb_imaging", "NWBImagingSource"),
     ("avialsync.loaders.nwb_stack", "NWBStackSource"),
     ("avialsync.loaders.nwb_roi_grid", "NWBRoiGridSource"),
+    ("avialsync.loaders.zebrafish_imaging", "ZebrafishImagingSource"),
+    ("avialsync.loaders.zebrafish_roi", "ZebrafishROISource"),
     ("avialsync.loaders.imaging_loader", "HDF5ImagingLoader"),
     ("avialsync.loaders.aol_ribbon_scan", "AOLRibbonScanSource"),
     ("avialsync.loaders.aol_trial_encoder", "AOLTrialEncoderSource"),
@@ -121,6 +126,7 @@ _BUILTIN_SESSIONS: tuple[tuple[str, str], ...] = (
     ("avialsync.loaders.open_ephys_session", "OpenEphysSessionSource"),
     ("avialsync.loaders.vicon_session_loader", "ViconSessionSource"),
     ("avialsync.loaders.nwb_session", "NWBSessionSource"),
+    ("avialsync.loaders.zebrafish_session", "ZebrafishSessionSource"),
 )
 
 #: The built-in active video analyzers shipped inside the package and frozen bundles.

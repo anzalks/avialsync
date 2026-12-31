@@ -1,0 +1,236 @@
+"""Qt UI integration tests for zebrafish BatchImportDialog and ImagingPane ROI contours."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtGui import QImage, QPainter
+
+from avialsync.core.registry import LoaderRegistry
+from avialsync.loaders.zebrafish_imaging import ZebrafishImagingSource
+from avialsync.loaders.zebrafish_pose import ZebrafishPoseSource
+from avialsync.loaders.zebrafish_roi import ZebrafishROISource
+from avialsync.loaders.zebrafish_session import ZebrafishSessionSource
+from avialsync.loaders.zebrafish_tracking import ZebrafishBehaviorSource
+from avialsync.loaders.zebrafish_video import ZebrafishVideoSource
+from avialsync.ui.batch_import_dialog import BatchImportDialog
+from avialsync.ui.imaging_pane import ImagingPane, _point_in_or_on_polygon
+from avialsync.ui.imaging_projection import draw_imaging_overlays
+from tests.test_zebrafish_session import (
+    build_2p_imaging_dir,
+    build_2026_freely_swimming_dir,
+)
+
+
+def test_batch_import_dialog_preselects_media_and_skips_optional_streams(
+    qtbot, tmp_path: Path
+) -> None:
+    registry = LoaderRegistry(plugin_dirs=[])
+    beh_dir = build_2026_freely_swimming_dir(tmp_path)
+    img_dir = build_2p_imaging_dir(tmp_path, include_main_h5=True, include_curated_csv=True)
+
+    beh_layout = ZebrafishSessionSource().scan(beh_dir, registry)
+    img_layout = ZebrafishSessionSource().scan(img_dir, registry)
+    combined_items = [*beh_layout.items, *img_layout.items]
+
+    candidates = [(item.path, item.loader, dict(item.config)) for item in combined_items]
+    labels = {str(item.path): item.label for item in combined_items if item.label}
+    kinds = {str(item.path): item.kind for item in combined_items if item.kind}
+
+    dialog = BatchImportDialog(candidates, labels=labels, kinds=kinds, registry=registry)
+    qtbot.addWidget(dialog)
+
+    initial = dialog.get_selections()
+    selected_loaders = [loader for _path, loader, _cfg in initial]
+    # Both Video and 2P Imaging are pre-selected, alongside pose, behavior, and ROI traces
+    assert ZebrafishVideoSource in selected_loaders
+    assert ZebrafishPoseSource in selected_loaders
+    assert ZebrafishBehaviorSource in selected_loaders
+    assert ZebrafishImagingSource in selected_loaders
+    assert ZebrafishROISource in selected_loaders
+
+    selected_paths = {str(path) for path, _loader, _cfg in initial}
+    # Optional background movie and raw unregistered 2P stacks default to Skip
+    assert not any("background_movie" in p for p in selected_paths)
+    assert not any(p.endswith("/raw") for p in selected_paths)
+
+    # Clicking Load All keeps optional _exclusive_group items skipped
+    dialog.select_all()
+    after_load_all = {str(path) for path, _loader, _cfg in dialog.get_selections()}
+    assert after_load_all == selected_paths
+
+
+def test_imaging_pane_polygon_roi_contours_and_click_hit_testing(qtbot, tmp_path: Path) -> None:
+    registry = LoaderRegistry(plugin_dirs=[])
+    img_dir = build_2p_imaging_dir(tmp_path, include_main_h5=True, include_curated_csv=True)
+    layout = ZebrafishSessionSource().scan(img_dir, registry)
+    mc_item = next(
+        item
+        for item in layout.items
+        if item.loader is ZebrafishImagingSource and item.config.get("mode") == "mc_rois"
+    )
+    src = ZebrafishImagingSource()
+    metadata = src.open(mc_item.path, dict(mc_item.config))
+    src.close()
+
+    pane = ImagingPane()
+    qtbot.addWidget(pane)
+    pane.resize(360, 320)
+    pane.show()
+
+    clicked_rois: list[str] = []
+    pane.roi_clicked.connect(clicked_rois.append)
+
+    pane.add_source(
+        str(mc_item.path),
+        ZebrafishImagingSource,
+        dict(mc_item.config),
+        metadata,
+        label=mc_item.label,
+    )
+    try:
+        qtbot.waitUntil(lambda: pane._image is not None, timeout=4000)
+        # 2-channel stack defaults to ("green", "magenta") and auto-enables All ROIs
+        view = pane.view_for(str(mc_item.path))
+        assert [ch.color for ch in view.channels] == ["green", "magenta"]
+        assert pane.controls.all_rois_check.isEnabled()
+        assert pane.controls.all_rois_check.isChecked()
+
+        # unit 10002 polygon is [[10, 10], [12, 10], [12, 12], [10, 12]]
+        assert pane._roi_at_image_pixel(11, 11) == "roi10002"
+        assert pane._roi_at_image_pixel(0, 0) is None
+        pane._on_pixel_clicked(11, 11)
+        assert clicked_rois == ["roi10002"]
+
+        # Verify offscreen polygon painting executes cleanly for both All ROIs and highlight
+        canvas = QImage(200, 200, QImage.Format.Format_ARGB32)
+        painter = QPainter(canvas)
+        try:
+            draw_imaging_overlays(
+                painter,
+                200,
+                200,
+                10.0,
+                10.0,
+                4.0,
+                20,
+                [("roi10000", 2.0, 4.0, 3.0, 3.0), ("roi10002", 10.0, 10.0, 3.0, 3.0)],
+                True,
+                (10.0, 10.0, 3.0, 3.0),
+                "roi10002",
+                1.0,
+                0.231,
+                all_roi_contours=metadata.roi_contours,
+                roi_highlight_contour=metadata.roi_contours["roi10002"],
+            )
+        finally:
+            painter.end()
+
+        # Verify non-convex / diagonal triangle polygon test rejects outer bbox corner
+        triangle = ((0.0, 0.0), (10.0, 0.0), (0.0, 10.0))
+        assert _point_in_or_on_polygon(2.0, 2.0, triangle)
+        assert not _point_in_or_on_polygon(9.0, 9.0, triangle)
+    finally:
+        pane.shutdown()
+
+
+def test_mainwindow_end_to_end_2p_curated_rois(qtbot, tmp_path: Path) -> None:
+    from avialsync.core.channel_reader import ChannelKey
+    from avialsync.ui.controllers.drop_controller import apply_session_layout
+    from avialsync.ui.main_window import MainWindow
+
+    registry = LoaderRegistry(plugin_dirs=[])
+    img_dir = build_2p_imaging_dir(
+        tmp_path / "m_2p", include_main_h5=True, include_curated_csv=True
+    )
+    img_layout = ZebrafishSessionSource().scan(img_dir, registry)
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.resize(1100, 720)
+    window.show()
+
+    apply_session_layout(window, img_layout)
+    for item in img_layout.items:
+        if "_exclusive_group" in item.config:
+            continue
+        window._route_import_candidate(item.path, item.loader, dict(item.config))
+
+    qtbot.waitUntil(
+        lambda: (
+            len(window.imaging_pane.source_paths()) == 2
+            and window.import_state.active_thread is None
+            and not window.import_state.pending
+        ),
+        timeout=8000,
+    )
+    qtbot.waitUntil(lambda: not window.plot_pane._pending_rows, timeout=4000)
+
+    # Select first chronological plane (z001) and verify curated vs hidden ROI visibility
+    window.imaging_pane.source_choice.setCurrentIndex(0)
+    qtbot.waitUntil(lambda: window.imaging_pane._image is not None, timeout=4000)
+
+    z1_roi_path = str(
+        next(
+            it.path
+            for it in img_layout.items
+            if it.loader is ZebrafishROISource and it.config.get("z_tag") == "z001"
+        )
+    )
+    assert window.plot_pane.is_channel_visible(ChannelKey(z1_roi_path, "z001_cell002.roi10002"))
+    assert not window.plot_pane.is_channel_visible(ChannelKey(z1_roi_path, "z001_cell000.roi10000"))
+
+    # Clicking hidden unit 10000 at (3, 5) in ImagingPane reveals its trace and highlights polygon
+    window.imaging_pane._on_pixel_clicked(3, 5)
+    assert window.plot_pane.is_channel_visible(ChannelKey(z1_roi_path, "z001_cell000.roi10000"))
+    assert window.imaging_pane.frame_label._roi_highlight_contour is not None
+    assert len(window.message_store.messages()) >= 2
+
+    window.imaging_pane.shutdown()
+    window.plot_pane.clear_sources()
+
+
+def test_mainwindow_end_to_end_joined_multi_trial_video(qtbot, tmp_path: Path) -> None:
+    from avialsync.ui.controllers.drop_controller import apply_session_layout
+    from avialsync.ui.main_window import MainWindow
+    from tests.test_zebrafish_session import build_2025_freely_swimming_dir
+
+    registry = LoaderRegistry(plugin_dirs=[])
+    coll = tmp_path / "m_beh"
+    build_2025_freely_swimming_dir(coll)
+    build_2026_freely_swimming_dir(coll)
+    beh_layout = ZebrafishSessionSource().scan(coll, registry)
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.resize(1100, 720)
+    window.show()
+
+    apply_session_layout(window, beh_layout)
+    for item in beh_layout.items:
+        if "_exclusive_group" in item.config:
+            continue
+        window._route_import_candidate(item.path, item.loader, dict(item.config))
+
+    qtbot.waitUntil(
+        lambda: (
+            len(window.video_grid.panes) == 1
+            and window.video_load_state.pane_initializing is None
+            and window.import_state.active_thread is None
+            and not window.import_state.pending
+        ),
+        timeout=10000,
+    )
+    qtbot.waitUntil(lambda: not window.plot_pane._pending_rows, timeout=4000)
+
+    pane = window.video_grid.panes[0]
+    assert len(pane.paint_canvas.tracks) == 1
+    assert "fish00_pt00" in pane.paint_canvas.tracks[0].points
+
+    # Seek into Trial 1 (128x128) then Trial 2 (192x192, after ~0.383 s + 1.0 s gap)
+    window.player.seek(0.1, exact=True)
+    qtbot.waitUntil(lambda: pane.surface.video_size == (128, 128), timeout=4000)
+    window.player.seek(1.5, exact=True)
+    qtbot.waitUntil(lambda: pane.surface.video_size == (192, 192), timeout=4000)
+
+    window.plot_pane.clear_sources()
