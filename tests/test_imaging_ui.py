@@ -526,11 +526,15 @@ def test_stopped_reader_threads_are_released_without_connecting_to_them(qtbot):
 
 def test_slow_imaging_reader_never_starves_under_rapid_cursor_bursts(window, qtbot, tmp_path):
     """An ImagingSource slower than key-repeat ticks still paints intermediate frames."""
-    import time
+    import threading
 
     from avialsync.core.source import ImagingMetadata, ImagingSource
 
-    class _SlowSource(ImagingSource):
+    f1_started = threading.Event()
+    f1_release = threading.Event()
+    f12_release = threading.Event()
+
+    class _GatedSlowSource(ImagingSource):
         @classmethod
         def can_open(cls, path: Path) -> float:
             return 0.0
@@ -547,7 +551,11 @@ def test_slow_imaging_reader_never_starves_under_rapid_cursor_bursts(window, qtb
 
         def read_frame(self, index: int, channel: int = 0) -> np.ndarray:
             del channel
-            time.sleep(0.030)
+            if index == 1:
+                f1_started.set()
+                f1_release.wait(timeout=5.0)
+            elif index == 12:
+                f12_release.wait(timeout=5.0)
             return np.full((24, 24), min(255, 20 + index * 15), dtype=np.uint8)
 
         def close(self) -> None:
@@ -555,44 +563,54 @@ def test_slow_imaging_reader_never_starves_under_rapid_cursor_bursts(window, qtb
 
     dummy = tmp_path / "slow.bin"
     dummy.write_bytes(b"slow")
-    window.load_imaging(dummy, _SlowSource, {})
+    window.load_imaging(dummy, _GatedSlowSource, {})
     pane = window.imaging_pane
     qtbot.waitUntil(lambda: pane._image is not None, timeout=_TIMEOUT)
+    f1_started.clear()
+    f1_release.clear()
+    f12_release.clear()
 
-    seen_statuses: list[str] = []
-    orig_on_frame = pane._on_frame
+    try:
+        t1 = 1 * 0.25 + 1e-4
+        window.clock.seek(t1)
+        pane.set_cursor(t1)
+        assert f1_started.wait(timeout=5.0)
+        # Advance playhead rapidly through frames 2..12 while frame 1 is still decoding.
+        for step_idx in range(2, 13):
+            t_step = step_idx * 0.25 + 1e-4
+            window.clock.seek(t_step)
+            pane.set_cursor(t_step)
+        assert pane._last_index == 12
 
-    def _record(path_s: str, idx: int, img: object) -> None:
-        orig_on_frame(path_s, idx, img)
-        seen_statuses.append(f"f {idx}")
+        # Frame 1 finishes first and must still paint live rather than being discarded.
+        f1_release.set()
+        qtbot.waitUntil(lambda: "f 1 / 15" in pane.status_label.text(), timeout=_TIMEOUT)
 
-    pane._on_frame = _record  # type: ignore[method-assign]
-    for step_idx in range(1, 13):
-        pane.set_cursor(step_idx * 0.25 + 1e-4)
-        qtbot.wait(8)
-
-    # Intermediate completed frames must have painted while the burst was still in flight!
-    assert len(seen_statuses) >= 2, f"expected live intermediate frames, got {seen_statuses}"
-    qtbot.waitUntil(lambda: "f 12 / 15" in pane.status_label.text(), timeout=_TIMEOUT)
+        f12_release.set()
+        qtbot.waitUntil(lambda: "f 12 / 15" in pane.status_label.text(), timeout=_TIMEOUT)
+    finally:
+        f1_release.set()
+        f12_release.set()
 
 
 def test_out_of_order_multi_stack_probes_keep_playhead_and_step_across_stacks(
     window, qtbot, tmp_path
 ):
     """Out-of-order multi-stack probes preserve t=0, sort chronologically, and step across."""
-    import time
+    import threading
 
     from avialsync.core.source import ImagingMetadata, ImagingSource
 
-    class _DelayedMultiStackSource(ImagingSource):
+    allow_early = threading.Event()
+
+    class _GatedMultiStackSource(ImagingSource):
         @classmethod
         def can_open(cls, path: Path) -> float:
             return 0.0
 
         def open(self, path: Path, config: dict) -> ImagingMetadata:
-            delay_s = float(config.get("probe_delay_s", 0.0))
-            if delay_s > 0.0:
-                time.sleep(delay_s)
+            if config.get("wait_for_late"):
+                allow_early.wait(timeout=5.0)
             start_s = float(config["start_s"])
             return ImagingMetadata(
                 frame_count=6,
@@ -615,17 +633,19 @@ def test_out_of_order_multi_stack_probes_keep_playhead_and_step_across_stacks(
     early_file.write_bytes(b"early")
     late_file.write_bytes(b"late")
 
-    # Probe the later stack (50..52.5 s) immediately and the earlier stack (0..2.5 s) after 90 ms.
-    window.load_imaging(
-        late_file, _DelayedMultiStackSource, {"start_s": 50.0, "probe_delay_s": 0.0}
-    )
-    window.load_imaging(
-        early_file, _DelayedMultiStackSource, {"start_s": 0.0, "probe_delay_s": 0.09}
-    )
     pane = window.imaging_pane
-    qtbot.waitUntil(
-        lambda: len(pane.source_paths()) == 2 and not window.imaging_pending, timeout=_TIMEOUT
-    )
+    try:
+        window.load_imaging(late_file, _GatedMultiStackSource, {"start_s": 50.0})
+        window.load_imaging(
+            early_file, _GatedMultiStackSource, {"start_s": 0.0, "wait_for_late": True}
+        )
+        qtbot.waitUntil(lambda: str(late_file) in pane.source_paths(), timeout=_TIMEOUT)
+        allow_early.set()
+        qtbot.waitUntil(
+            lambda: len(pane.source_paths()) == 2 and not window.imaging_pending, timeout=_TIMEOUT
+        )
+    finally:
+        allow_early.set()
 
     assert window.clock.state.t == pytest.approx(0.0, abs=1e-4)
     assert pane.source_choice.itemData(0) == str(early_file)

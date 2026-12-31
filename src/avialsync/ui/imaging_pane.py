@@ -16,7 +16,7 @@ from typing import Any
 
 import numpy as np
 from PySide6.QtCore import QObject, Qt, QThread, Signal, Slot
-from PySide6.QtGui import QAccessible, QImage
+from PySide6.QtGui import QAccessible, QCloseEvent, QImage
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -62,7 +62,7 @@ def _release_finished_threads() -> None:
     """
     for entry in list(_ABANDONED):
         try:
-            finished = entry[0].isFinished()
+            finished = entry[0].isFinished() and entry[0].wait(100)
         except RuntimeError:
             finished = True
         if finished:
@@ -413,6 +413,11 @@ class ImagingPane(QWidget):
                 pass
         _release_finished_threads()
 
+    def closeEvent(self, event: QCloseEvent) -> None:
+        """Stop the active reader when a standalone pane closes directly."""
+        self._stop_worker()
+        super().closeEvent(event)
+
     # ── mapping and display ──────────────────────────────────────────
 
     def set_mapping(self, path: str, offset: float, drift_ms_per_hour: float) -> None:
@@ -466,6 +471,9 @@ class ImagingPane(QWidget):
 
     @Slot(str, float, float)
     def _on_range_measured(self, path: str, low: float, high: float) -> None:
+        sender = self.sender()
+        if sender is not None and sender is not self._worker:
+            return
         if path == self.source_choice.currentData():
             self.controls.set_measured_range((low, high))
 
@@ -642,7 +650,10 @@ class ImagingPane(QWidget):
         worker = ProjectingImagingReadWorker(
             Path(path), stack.loader, stack.config, stack.info.frame_count
         )
-        thread = QThread(self)
+        # Unparented, like JobManager's threads: Python owns the pair in
+        # ``self._thread``/``_ABANDONED`` so rapid plane switches never call
+        # ``setParent(None)`` on a concurrently starting or exiting QThread.
+        thread = QThread()
         thread.setObjectName(f"avialsync-imaging:{Path(path).name}")
         worker.moveToThread(thread)
         self._worker, self._thread = worker, thread
@@ -674,19 +685,23 @@ class ImagingPane(QWidget):
         thread.quit()
         _release_finished_threads()
         if not wait or not thread.wait(3000):
-            thread.setParent(None)
             _ABANDONED.add((thread, worker))
-            _release_finished_threads()
         self._last_index = None
 
     @Slot(str)
     def _on_worker_opened(self, path: str) -> None:
         """Request the current frame after the reader opens on its thread."""
+        sender = self.sender()
+        if sender is not None and sender is not self._worker:
+            return
         if path == self.source_choice.currentData():
             self.set_cursor(self._last_time)
 
     @Slot(str, str)
     def _on_worker_failed(self, path: str, message: str) -> None:
+        sender = self.sender()
+        if sender is not None and sender is not self._worker:
+            return
         if path != self.source_choice.currentData():
             return
         self._show_message(tr("Could not open imaging source"))
@@ -695,6 +710,9 @@ class ImagingPane(QWidget):
     @Slot(str, int, str)
     def _on_frame_failed(self, path: str, index: int, message: str) -> None:
         """Keep a damaged page from masquerading as the preceding frame."""
+        sender = self.sender()
+        if sender is not None and sender is not self._worker:
+            return
         if path != self.source_choice.currentData() or index != self._last_index:
             return
         self._show_message(tr("Imaging frame unavailable"))
