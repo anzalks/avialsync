@@ -1822,9 +1822,7 @@ class MainWindow(QMainWindow):
 
     def _on_jump_requested(self, delta: float) -> None:
         """Clamp and seek relative to the current playhead."""
-        t = self.clock.state.t + delta
-        bounds = self.clock.state.bounds
-        self.player.seek(max(bounds[0], min(bounds[1], t)), exact=True)
+        self.player.jump_relative(delta)
 
     def _on_pane_right_clicked(self, path: str, pos: Any) -> None:
         pane_menu.show_pane_menu(self, path, pos)

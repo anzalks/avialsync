@@ -277,6 +277,7 @@ def process_drop_candidates(
     from PySide6.QtWidgets import QDialog
 
     from avialsync.ui.batch_import_dialog import BatchImportDialog
+    from avialsync.ui.controllers import window_shortcuts
 
     dialog = BatchImportDialog(
         candidates,
@@ -288,8 +289,13 @@ def process_drop_candidates(
         # every loader on the UI thread, about 0.4 s on the first drop.
         registry=window.registry,
     )
-    if dialog.exec() == QDialog.DialogCode.Accepted:
-        selections = dialog.get_selections()
+    try:
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        selections = dialog.get_selections() if accepted else []
+    finally:
+        dialog.deleteLater()
+        window_shortcuts.restore_workspace_focus(window)
+    if accepted:
         window.video_grid.begin_batch_add()
         try:
             for path, loader_cls, config in selections:

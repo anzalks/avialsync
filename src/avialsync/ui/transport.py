@@ -1861,6 +1861,10 @@ class Transport(QWidget):
             self.rate_combo,
         )
         for index, button in enumerate(self._playhead_buttons):
+            if button is not self.play_btn:
+                button.setAutoRepeat(True)
+                button.setAutoRepeatDelay(250)
+                button.setAutoRepeatInterval(40)
             self._timeline_layout.insertWidget(index, button)
         self._timeline_layout.addWidget(self._reverse_badge)
         for control in self._loop_rate_controls:

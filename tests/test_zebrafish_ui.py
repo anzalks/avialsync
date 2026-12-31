@@ -340,3 +340,74 @@ def test_multiplane_keyboard_stepping_and_focus_release(qtbot, tmp_path: Path) -
     window.imaging_pane.shutdown()
     window.plot_pane.clear_sources()
     window.close()
+
+
+def test_fast_playback_jump_scaling_and_inflight_imaging_delivery(qtbot, tmp_path: Path) -> None:
+    import numpy as np
+    import pytest
+
+    from avialsync.ui.controllers.drop_controller import apply_session_layout
+    from avialsync.ui.main_window import MainWindow
+
+    registry = LoaderRegistry(plugin_dirs=[])
+    img_dir = build_2p_imaging_dir(
+        tmp_path / "m_fast", include_main_h5=True, include_curated_csv=True
+    )
+    img_layout = ZebrafishSessionSource().scan(img_dir, registry)
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.resize(1100, 720)
+    window.show()
+    qtbot.waitExposed(window)
+
+    apply_session_layout(window, img_layout)
+    for item in img_layout.items:
+        if "_exclusive_group" in item.config:
+            continue
+        window._route_import_candidate(item.path, item.loader, dict(item.config))
+
+    qtbot.waitUntil(
+        lambda: (
+            len(window.imaging_pane.source_paths()) == 2 and window.imaging_pane._image is not None
+        ),
+        timeout=8000,
+    )
+    for btn in (
+        window.transport._jump_back_btn,
+        window.transport._step_back_btn,
+        window.transport._step_fwd_btn,
+        window.transport._jump_fwd_btn,
+    ):
+        assert btn.autoRepeat()
+
+    window.player.seek(0.0, exact=True)
+    qtbot.waitUntil(lambda: "f 0 /" in window.imaging_pane.status_label.text(), timeout=4000)
+    _ = window.imaging_pane.frame_label.grab()
+    cached_overlay = window.imaging_pane.frame_label._rois_pixmap_cache
+    assert cached_overlay is not None
+
+    img_h = window.imaging_pane._image.height()
+    img_w = window.imaging_pane._image.width()
+    window.imaging_pane._last_index = 5
+    synth = np.full((img_h, img_w, 3), 180, dtype=np.uint8)
+    window.imaging_pane._on_frame(str(window.imaging_pane.current_source_path()), 2, synth)
+    assert "f 2 /" in window.imaging_pane.status_label.text()
+    _ = window.imaging_pane.frame_label.grab()
+    assert window.imaging_pane.frame_label._rois_pixmap_cache is not None
+    assert (
+        window.imaging_pane.frame_label._rois_pixmap_cache[1].cacheKey()
+        == cached_overlay[1].cacheKey()
+    )
+
+    window.player.seek(0.5, exact=True)
+    window.player.set_rate(4.0)
+    window.player.set_playing(True)
+    window.transport.jump_requested.emit(1.0)
+    assert window.clock.state.playing
+    assert window.clock.state.t == pytest.approx(4.5, abs=0.2)
+    window.player.set_playing(False)
+
+    window.imaging_pane.shutdown()
+    window.plot_pane.clear_sources()
+    window.close()

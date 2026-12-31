@@ -185,6 +185,11 @@ class Player(QObject):
 
         # Coalescing: newest pending keyframe-seek target during drag; flushed when seeker settles
         self._pending_scrub_t: float | None = None
+        self._last_burst_step_at = 0.0
+        self._burst_settle_timer = QTimer(self)
+        self._burst_settle_timer.setSingleShot(True)
+        self._burst_settle_timer.setInterval(60)
+        self._burst_settle_timer.timeout.connect(self._flush_burst_presentation)
 
     def start(self) -> None:
         self._timer.start()
@@ -216,6 +221,7 @@ class Player(QObject):
         self.clock.pause()
         self.clock.set_direction(1)
         self._pending_scrub_t = None
+        self._burst_settle_timer.stop()
         self._playing_pane_ids.clear()
         self._is_scrubbing = False
         self.plot_pane.set_scrubbing(False)
@@ -257,7 +263,28 @@ class Player(QObject):
         """Start playback for programmatic callers such as the demo launcher."""
         self.set_playing(True)
 
-    def seek(self, t: float, exact: bool = True, *, snap_to_evidence: bool = True) -> None:
+    def _flush_burst_presentation(self) -> None:
+        """Flush exact UI presentation once a held arrow-key repeat burst settles."""
+        self._update_timeline_views(self.clock.state.t, _now(), force=True)
+
+    def _consume_burst_force_flag(self, now: float) -> bool:
+        """Return True on the leading press of a key burst, throttling rapid repeats."""
+        in_burst = (now - self._last_burst_step_at) < 0.055
+        self._last_burst_step_at = now
+        if in_burst:
+            self._burst_settle_timer.start()
+            return False
+        self._burst_settle_timer.stop()
+        return True
+
+    def seek(
+        self,
+        t: float,
+        exact: bool = True,
+        *,
+        snap_to_evidence: bool = True,
+        force_presentation: bool = True,
+    ) -> None:
         """Seek with exact decoding and optional snapping to accepted frame evidence.
 
         A frame/sample step already names its own evidence-backed instant; it must
@@ -267,7 +294,13 @@ class Player(QObject):
         self.plot_pane.set_scrubbing(not exact)
         if exact and snap_to_evidence:
             t = self._snap_to_frame_evidence(t)
+        was_playing = self.clock.state.playing
         self.clock.seek(t)
+        now = _now()
+        if was_playing and self.clock.state.playing:
+            # Re-anchor monotonic clock immediately so continuous Shift+arrow jumps
+            # during active playback never starve _on_tick clock advancement.
+            self.clock.advance(now)
 
         # Coalesce fast keyframe seeks: if a seek is already in flight and this
         # is a non-exact (drag) seek, remember only the newest target and skip
@@ -280,8 +313,21 @@ class Player(QObject):
             self.seeker.seek(t, exact=exact)
 
         # Update UI instantly (cursor + readout follow live during drag)
-        now = _now()
-        self._update_timeline_views(self.clock.state.t, now, force=True)
+        self._update_timeline_views(self.clock.state.t, now, force=force_presentation)
+
+    def jump_relative(self, delta: float) -> None:
+        """Jump relative to the current playhead, scaling by playback rate while playing."""
+        state = self.clock.state
+        step = delta * max(1.0, state.rate) if state.playing else delta
+        low, high = state.bounds
+        target = max(low, min(high, state.t + step))
+        force = self._consume_burst_force_flag(_now())
+        self.seek(
+            target,
+            exact=True,
+            snap_to_evidence=not state.playing,
+            force_presentation=force,
+        )
 
     def _snap_to_frame_evidence(self, t_master: float) -> float:
         """Use the first active exact mapping as the reference frame clock.
@@ -325,9 +371,18 @@ class Player(QObject):
             else self._data_step_target(direction)
         )
         if self.clock.state.playing:
-            self.set_playing(False)
+            if target is None:
+                self.set_playing(False)
+                return
+            self.clock.pause()
+            for pane in self.video_grid.panes:
+                pane.pause()
+            self._playing_pane_ids.clear()
+            self.plot_pane.set_playing(False)
+            self.transport.set_playing(False)
         if target is not None:
-            self.seek(target, exact=True, snap_to_evidence=False)
+            force = self._consume_burst_force_flag(_now())
+            self.seek(target, exact=True, snap_to_evidence=False, force_presentation=force)
 
     def _frame_step_target(self, panes: list[VideoPane], direction: int) -> float | None:
         """Where one frame step goes: the chosen camera's next frame, else the nearest.
