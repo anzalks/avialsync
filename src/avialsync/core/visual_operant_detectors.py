@@ -12,8 +12,6 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-from scipy.ndimage import binary_closing, binary_dilation, binary_opening
-from scipy.signal import find_peaks
 
 from avialsync.core.errors import PropModelError
 
@@ -117,6 +115,8 @@ def _schmitt_debounce(
         state[i] = active
     width = max(1, int(min_pulse_frames))
     if width >= 2 and len(state) >= width:
+        from scipy.ndimage import binary_closing, binary_opening
+
         kernel = np.ones(width, dtype=bool)
         state = np.asarray(binary_opening(state, structure=kernel), dtype=bool)
         state = np.asarray(binary_closing(state, structure=kernel), dtype=bool)
@@ -155,6 +155,8 @@ def detect_roi_led_or_beam(
         if cand.shape == mask.shape and np.any(cand):
             ref_mask = cand
     else:
+        from scipy.ndimage import binary_dilation
+
         ring = np.asarray(binary_dilation(mask, iterations=4), dtype=bool) & (~mask)
         if np.any(ring):
             ref_mask = ring
@@ -260,6 +262,8 @@ def detect_lickspout_bouts(
     if emax <= 1e-6:
         z = np.zeros(n, dtype=np.float64)
         return OperantDetectionResult(times, z, z, np.empty(0, dtype=np.float64), rate_hz=z)
+    from scipy.signal import find_peaks
+
     prom = max(0.18 * emax, med + 2.0 * mad) if mad > 0 else 0.25 * emax
     peaks, _props = find_peaks(energy, distance=min_dist, prominence=min(prom, 0.6 * emax))
     event_t = np.asarray(times[peaks], dtype=np.float64).copy()

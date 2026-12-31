@@ -8,8 +8,6 @@ from dataclasses import dataclass, replace
 from typing import Any, Final, TypeAlias
 
 import numpy as np
-from scipy.optimize import least_squares
-from scipy.spatial.transform import Rotation
 
 from avialsync.core import calibration as _cal
 from avialsync.core import toml_format
@@ -171,6 +169,8 @@ def fit_planar_homography(
             return np.full(2 * len(px), 1e6)
         return (_warp_px(pred, camera_model, distort=True) - px).ravel()
 
+    from scipy.optimize import least_squares
+
     sol = least_squares(_res, np.zeros(8), loss="soft_l1", f_scale=2.0, max_nfev=1500)
     gf = ti_inv @ (gn0 + np.append(sol.x, 0.0).reshape(3, 3)) @ t_w
     worse = float(np.sum(_res(sol.x) ** 2)) > float(np.sum(_res(np.zeros(8)) ** 2))
@@ -197,6 +197,8 @@ def _seed_pnp(
     rot, sc = u_m @ np.diag([1.0, 1.0, sgn]) @ vt_m, float(s_m[0] + s_m[1] + sgn * s_m[2]) / 3.0
     if sc <= 1e-12 or np.any((world @ rot.T + pm[:, 3] / sc)[:, 2] <= 1e-3):
         return None
+    from scipy.spatial.transform import Rotation
+
     tvec, rvec = pm[:, 3] / sc, Rotation.from_matrix(rot).as_rotvec()
     km = np.array([[f_px, 0.0, cx], [0.0, f_px, cy], [0.0, 0.0, 1.0]])
     cam = CameraModel("s", (int(2 * cx), int(2 * cy)), km, rotation=rvec, translation=tvec)
@@ -245,6 +247,8 @@ def fit_camera_from_roi_3d(
         ct = _cam(v)
         ok_d = bool(np.all((world @ ct.rotation_matrix().T + ct.translation)[:, 2] > 1e-3))
         return (ct.project(world) - pixels).ravel() if ok_d else np.full(2 * len(pixels), 1e6)
+
+    from scipy.optimize import least_squares
 
     bnds = ([-np.inf] * 6 + [math.log(0.15 * mdim)], [np.inf] * 6 + [math.log(15.0 * mdim)])
     sol = least_squares(_res, np.concatenate([br, bt, [math.log(bf)]]), bounds=bnds, loss="soft_l1")
@@ -326,6 +330,8 @@ def _resolve_3d_cam(
     u_m, _, vt_m = np.linalg.svd(np.column_stack([r1, r2, np.cross(r1, r2)]))
     rot = u_m @ np.diag([1.0, 1.0, 1.0 if np.linalg.det(u_m @ vt_m) >= 0.0 else -1.0]) @ vt_m
     tf = lam * m_m[:, 2] - rot[:, 2] * z0
+    from scipy.spatial.transform import Rotation
+
     pc = replace(cam, rotation=Rotation.from_matrix(rot).as_rotvec(), translation=tf)
     return pc, z0, (1.0 if float((-rot.T @ tf)[2]) >= z0 else -1.0)
 

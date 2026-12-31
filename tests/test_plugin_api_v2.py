@@ -272,3 +272,27 @@ def test_the_tutorial_trial_plugin_lays_out_its_rig_and_passes_the_check(
     joined.open(daq.path, daq.config)
     strobe = next(c for c in joined.channels() if c.name == "cam_strobe")
     assert strobe.trigger == "frame_strobe"
+
+
+def test_seed_plugin_menu_defers_discovery_until_menu_opens(qapp, tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from PySide6.QtWidgets import QMenu
+
+    from avialsync.ui.controllers.plugin_controller import fill_plugin_menu, seed_plugin_menu
+
+    registry = LoaderRegistry(plugin_dirs=[tmp_path])
+    fake_win = SimpleNamespace(
+        registry=registry,
+        notifications=SimpleNamespace(),
+        analyzer_host=SimpleNamespace(dialog=None),
+    )
+    menu = QMenu()
+    seed_plugin_menu(fake_win, menu)  # type: ignore[arg-type]
+    assert registry._discovered is False
+    labels = [act.text() for act in menu.actions() if act.text()]
+    assert labels == ["Open Plugins Folder", "Reload Plugins"]
+
+    fill_plugin_menu(fake_win, menu)  # type: ignore[arg-type]
+    assert registry._discovered is True
+    assert len(menu.actions()) > 3

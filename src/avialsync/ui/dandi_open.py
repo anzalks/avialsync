@@ -18,7 +18,6 @@ from PySide6.QtWidgets import (
 )
 
 from avialsync.core.errors import FileUnreadableError
-from avialsync.engine.dandi_worker import DANDILinkWorker
 from avialsync.ui.i18n import tr
 from avialsync.ui.job_manager import on_ui_thread
 
@@ -108,6 +107,8 @@ def open_nwb(window: MainWindow) -> None:
     if "://" not in location:
         window.open_path(Path(location).expanduser())
         return
+    from avialsync.engine.dandi_worker import DANDILinkWorker
+
     worker = DANDILinkWorker(location)
 
     def report_error(message: str) -> None:

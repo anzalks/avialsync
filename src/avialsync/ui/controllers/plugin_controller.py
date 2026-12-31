@@ -102,14 +102,27 @@ def _set_enabled(window: MainWindow, key: str, enabled: bool) -> None:
         window.analyzer_host.dialog.refresh()
 
 
-def fill_plugin_menu(window: MainWindow, menu: QMenu) -> None:
-    """List every plugin as a switch, after the folder and reload actions."""
-    menu.clear()
+def _add_static_plugin_actions(window: MainWindow, menu: QMenu) -> None:
     act = menu.addAction(tr("Open Plugins Folder"))
     act.setToolTip(str(plugin_folder()))
     act.triggered.connect(lambda: open_plugin_folder(window))
     act = menu.addAction(tr("Reload Plugins"))
     act.triggered.connect(lambda: reload_plugins(window))
+
+
+def seed_plugin_menu(window: MainWindow, menu: QMenu) -> None:
+    """Populate static plugin actions without blocking window startup on discovery."""
+    if getattr(window.registry, "_discovered", False):
+        fill_plugin_menu(window, menu)
+        return
+    menu.clear()
+    _add_static_plugin_actions(window, menu)
+
+
+def fill_plugin_menu(window: MainWindow, menu: QMenu) -> None:
+    """List every plugin as a switch, after the folder and reload actions."""
+    menu.clear()
+    _add_static_plugin_actions(window, menu)
     menu.addSeparator()
     registry = window.registry
     for kind, cls, origin in registry.plugins():

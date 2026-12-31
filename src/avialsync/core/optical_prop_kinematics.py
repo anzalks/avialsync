@@ -8,8 +8,6 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-from scipy.fft import irfft, rfft
-from scipy.ndimage import gaussian_filter, map_coordinates, uniform_filter1d
 
 from avialsync.core import physical_props as _pp
 from avialsync.core.calibration import CameraModel
@@ -167,12 +165,16 @@ def _ball_cap_geometry(
 
 
 def _samp2(im: np.ndarray, ys: np.ndarray, xs: np.ndarray) -> np.ndarray:
+    from scipy.ndimage import map_coordinates
+
     return np.asarray(map_coordinates(im, [ys, xs], order=1, mode="nearest"), dtype=np.float64)
 
 
 def _solve_ball_gn(
     imgs: tuple[np.ndarray, np.ndarray], cam: CamOpt, geom: Any, w0: np.ndarray
 ) -> tuple[np.ndarray, float]:
+    from scipy.ndimage import gaussian_filter, map_coordinates
+
     centre, uv0, rv0, a_mats = geom
     w_vec, q_corr = w0.copy(), 0.0
     ux, uy = uv0[:, 0], uv0[:, 1]
@@ -313,6 +315,9 @@ def _belt_rectification_grid(
 
 
 def _shift_1d_subpixel(prev_1d: np.ndarray, cur_1d: np.ndarray) -> tuple[float, float]:
+    from scipy.fft import irfft, rfft
+    from scipy.ndimage import map_coordinates
+
     n_s = len(prev_1d)
     a0, b0 = prev_1d - float(np.mean(prev_1d)), cur_1d - float(np.mean(cur_1d))
     if float(np.std(a0)) <= 1e-6 or float(np.std(b0)) <= 1e-6:
@@ -370,6 +375,8 @@ def track_optical_belt(
     f_idx = np.array([it[0] for it in items], dtype=np.int64)
     times = np.array([it[1] for it in items], dtype=np.float64)
     grid_yx = [y_px, x_px]
+    from scipy.ndimage import map_coordinates
+
     kymo = np.vstack(
         [
             np.median(map_coordinates(it[2], grid_yx, order=1, mode="nearest"), axis=0)
@@ -471,6 +478,8 @@ def track_optical_wheel(
     y_px, x_px, exp_main, sides, det_w = _wheel_rim_sampling(wheel, camera_model, items[0][2].shape)
     phasors = np.zeros(len(items), dtype=np.complex128)
     snr = np.zeros(len(items), dtype=np.float64)
+    from scipy.ndimage import map_coordinates, uniform_filter1d
+
     for k, (_fi, _ts, img) in enumerate(items):
         prof = np.median(map_coordinates(img, [y_px, x_px], order=1, mode="nearest"), axis=0)
         det = prof - uniform_filter1d(prof, size=det_w, mode="nearest")

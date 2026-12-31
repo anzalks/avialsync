@@ -384,10 +384,9 @@ def _file_application(window: MainWindow, file_menu: QMenu, _reg: Register) -> N
     # Plugins: their folder, a reload, and a switch for each. Filled when
     # opened, so it lists what discovery found rather than what it had found
     # when the window was built.
-    from avialsync.ui.controllers.plugin_controller import fill_plugin_menu
+    from avialsync.ui.controllers.plugin_controller import fill_plugin_menu, seed_plugin_menu
 
-    def _refresh_plugins_menu(target_menu: QMenu) -> None:
-        fill_plugin_menu(window, target_menu)
+    def _register_plugin_actions(target_menu: QMenu) -> None:
         window._all_actions[:] = [
             item for item in window._all_actions if not item.property("av_plugin_dynamic")
         ]
@@ -397,8 +396,13 @@ def _file_application(window: MainWindow, file_menu: QMenu, _reg: Register) -> N
             plugin_act.setProperty("av_plugin_dynamic", True)
             _reg(plugin_act, "File")
 
+    def _refresh_plugins_menu(target_menu: QMenu) -> None:
+        fill_plugin_menu(window, target_menu)
+        _register_plugin_actions(target_menu)
+
     plugins_menu = _attach_menu(window, file_menu, QMenu(tr("Plugins"), file_menu))
-    _refresh_plugins_menu(plugins_menu)
+    seed_plugin_menu(window, plugins_menu)
+    _register_plugin_actions(plugins_menu)
     plugins_menu.aboutToShow.connect(lambda: _refresh_plugins_menu(plugins_menu))
 
     file_menu.addSeparator()
