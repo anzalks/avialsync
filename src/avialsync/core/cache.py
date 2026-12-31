@@ -219,11 +219,14 @@ class CacheManager:
 
     def generate_key(self, path: Path) -> str:
         """Generate the cache invalidation key: size, mtime, and a content-hash tail."""
-        if not path.exists():
+        from avialsync.core.source import container_of
+
+        target = path if path.exists() else container_of(path)
+        if target is None:
             raise FileNotFoundError(f"Source file not found: {path}")
 
-        stat = path.stat()
-        edge_hash = self._hash_file_edges(path)
+        stat = target.stat()
+        edge_hash = self._hash_file_edges(target)
 
         key_data = {
             "path": str(path.absolute()),
