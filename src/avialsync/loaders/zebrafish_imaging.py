@@ -15,6 +15,9 @@ from avialsync.loaders.zebrafish_format import strictly_increasing_indices
 
 _CELLPOSE_BG_LABEL = 9999
 _MAX_CACHED_F_ELEMENTS = 8_000_000
+#: Raw-data chunk cache sized for multi-frame gzipped 2P chunks (e.g. 52x799x399 uint16 = 33 MB).
+_HDF5_RDCC_NBYTES = 128 * 1024 * 1024
+_HDF5_RDCC_NSLOTS = 10007
 
 
 @dataclass
@@ -141,7 +144,13 @@ class ZebrafishImagingSource(ImagingSource):
             return None
         resolved = path.resolve()
         if resolved not in self._handles:
-            self._handles[resolved] = h5py.File(resolved, "r")
+            self._handles[resolved] = h5py.File(
+                resolved,
+                "r",
+                rdcc_nbytes=_HDF5_RDCC_NBYTES,
+                rdcc_nslots=_HDF5_RDCC_NSLOTS,
+                rdcc_w0=0.75,
+            )
         return self._handles[resolved]
 
     def open(self, path: Path, config: dict[str, Any]) -> ImagingMetadata:

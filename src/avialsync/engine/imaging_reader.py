@@ -16,7 +16,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 import threading
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from pathlib import Path
 from typing import Any
 
@@ -71,8 +71,9 @@ class ImagingReadWorker(QObject):
         self._config = config
         self._frame_count = frame_count
         self._reader: ImagingSource | None = None
-        self._pending: tuple[int, ImagingView] | None = None
+        self._pending: tuple[int, ImagingView, int] | None = None
         self._lock = threading.Lock()
+        self._emitted_revisions: deque[int] = deque()
         self._planes: OrderedDict[tuple[int, int], np.ndarray] = OrderedDict()
         self._cached_bytes = 0
 
@@ -87,10 +88,15 @@ class ImagingReadWorker(QObject):
             return
         self.opened.emit(str(self._path))
 
-    def request(self, index: int, view: ImagingView) -> None:
+    def request(self, index: int, view: ImagingView, revision: int = 0) -> None:
         """Replace any outstanding request; safe to call from any thread."""
         with self._lock:
-            self._pending = (index, view)
+            self._pending = (index, view, int(revision))
+
+    def take_emitted_revision(self) -> int | None:
+        """Pop the view revision belonging to the next queued ``frame_ready`` delivery."""
+        with self._lock:
+            return self._emitted_revisions.popleft() if self._emitted_revisions else None
 
     @Slot()
     def decode_pending(self) -> None:
@@ -99,7 +105,7 @@ class ImagingReadWorker(QObject):
             pending, self._pending = self._pending, None
         if pending is None or self._reader is None:
             return
-        index, view = pending
+        index, view, revision = pending
         try:
             image, raw_planes = self._render_with_planes(index, view)
         except Exception as error:  # noqa: BLE001 - a damaged page is one frame's failure
@@ -108,6 +114,8 @@ class ImagingReadWorker(QObject):
             )
             self.frame_failed.emit(str(self._path), index, str(error))
             return
+        with self._lock:
+            self._emitted_revisions.append(revision)
         self.planes_ready.emit(str(self._path), index, raw_planes)
         self.frame_ready.emit(str(self._path), index, image)
 

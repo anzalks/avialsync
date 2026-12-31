@@ -235,7 +235,13 @@ class HDF5ImagingLoader(ImagingSource):
         """Choose a dataset and resolve axes and timing from metadata/config."""
         self.close()
         try:
-            handle = h5py.File(path, "r")
+            handle = h5py.File(
+                path,
+                "r",
+                rdcc_nbytes=128 * 1024 * 1024,
+                rdcc_nslots=10007,
+                rdcc_w0=0.75,
+            )
             self._file = handle
             dataset, chosen = self._dataset_for(handle, config)
             shape = tuple(int(length) for length in dataset.shape)

@@ -20,12 +20,13 @@ from PySide6.QtGui import (
     QMouseEvent,
     QPainter,
     QPaintEvent,
+    QPixmap,
     QResizeEvent,
     QWheelEvent,
 )
 from PySide6.QtWidgets import QGridLayout, QSizePolicy, QWidget
 
-from avialsync.ui.imaging_projection import draw_imaging_overlays
+from avialsync.ui.imaging_projection import draw_all_rois_layer, draw_imaging_overlays
 from avialsync.ui.zoom_controls import ZOOM_STEP, ZoomControls
 
 __all__ = ["ImagingFrameView"]
@@ -61,6 +62,7 @@ class ImagingFrameView(QWidget):
         self._roi_label = ""
         self._all_rois: tuple[tuple[str, float, float, float, float], ...] = ()
         self._all_roi_contours: dict[str, tuple[tuple[float, float], ...]] = {}
+        self._rois_pixmap_cache: tuple[tuple[object, ...], QPixmap] | None = None
         self._show_all_rois = False
         self._pixel_size_um: float | None = None
 
@@ -131,6 +133,7 @@ class ImagingFrameView(QWidget):
         if updated != self._all_rois or updated_contours != self._all_roi_contours:
             self._all_rois = updated
             self._all_roi_contours = updated_contours
+            self._rois_pixmap_cache = None
             if self._show_all_rois:
                 self.update()
 
@@ -249,6 +252,44 @@ class ImagingFrameView(QWidget):
 
     # ── Qt events ────────────────────────────────────────────────────
 
+    def _cached_all_rois_pixmap(self, left: float, top: float, scale: float) -> QPixmap | None:
+        w, h = self.width(), self.height()
+        if not (self._show_all_rois and self._all_rois) or w <= 0 or h <= 0:
+            return None
+        dpr = max(1.0, self.devicePixelRatioF())
+        skip = self._roi_label if self._roi_highlight is not None else ""
+        key = (
+            w,
+            h,
+            round(left, 3),
+            round(top, 3),
+            round(scale, 6),
+            round(dpr, 3),
+            skip,
+            round(self._zoom, 4),
+        )
+        if self._rois_pixmap_cache is not None and self._rois_pixmap_cache[0] == key:
+            return self._rois_pixmap_cache[1]
+        pixmap = QPixmap(max(1, round(w * dpr)), max(1, round(h * dpr)))
+        pixmap.setDevicePixelRatio(dpr)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        layer_painter = QPainter(pixmap)
+        draw_all_rois_layer(
+            layer_painter,
+            w,
+            h,
+            left,
+            top,
+            scale,
+            self._all_rois,
+            self._all_roi_contours,
+            skip,
+            self._zoom,
+        )
+        layer_painter.end()
+        self._rois_pixmap_cache = (key, pixmap)
+        return pixmap
+
     def paintEvent(self, event: QPaintEvent) -> None:
         """Draw the picture at its zoom, or the message centred."""
         painter = QPainter(self)
@@ -275,6 +316,7 @@ class ImagingFrameView(QWidget):
                 self._pixel_size_um,
                 all_roi_contours=self._all_roi_contours,
                 roi_highlight_contour=self._roi_highlight_contour,
+                cached_rois_pixmap=self._cached_all_rois_pixmap(left, top, scale),
             )
         elif self._message:
             painter.setPen(self.palette().windowText().color())

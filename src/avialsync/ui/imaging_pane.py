@@ -107,6 +107,8 @@ class ImagingPane(QWidget):
         self._thread: QThread | None = None
         self._worker: ProjectingImagingReadWorker | None = None
         self._last_index: int | None = None
+        self._view_revision: int = 0
+        self._synced_rois_key: tuple[str, int, int, int] | None = None
         self._last_time = 0.0
         self._image: QImage | None = None
         self._current_planes: tuple[np.ndarray, ...] = ()
@@ -365,6 +367,7 @@ class ImagingPane(QWidget):
             self._stop_worker()
         del self._sources[path]
         self._projections.pop(path, None)
+        self._synced_rois_key = None
         self.source_choice.removeItem(index)
         if not self._sources:
             self.clear_sources()
@@ -374,6 +377,7 @@ class ImagingPane(QWidget):
         self._stop_worker()
         self._sources.clear()
         self._projections.clear()
+        self._synced_rois_key = None
         self.source_choice.clear()
         self.controls.set_has_rois(False)
         self.controls.set_all_rois_checked(False)
@@ -555,13 +559,14 @@ class ImagingPane(QWidget):
         proj = self._projections.get(self.source_choice.currentData(), PROJECTION_MEAN)
         req_proj = getattr(self._worker, "request_projected", None)
         if callable(req_proj):
-            req_proj(index, stack.view, proj)
+            req_proj(index, stack.view, proj, self._view_revision)
         else:
-            self._worker.request(index, stack.view)
+            self._worker.request(index, stack.view, self._view_revision)
         self.decode_requested.emit()
 
     def _rerender(self) -> None:
         """Re-request the shown frame after a display change."""
+        self._view_revision += 1
         self._last_index = None
         self.set_cursor(self._last_time)
 
@@ -587,6 +592,8 @@ class ImagingPane(QWidget):
 
     def _activate_selected(self) -> None:
         self._stop_worker()
+        self._view_revision += 1
+        self._synced_rois_key = None
         self._out_of_range = False
         self._reported_frame_failure = False
         path = self.source_choice.currentData()
@@ -684,8 +691,20 @@ class ImagingPane(QWidget):
 
     @Slot(str, int, object)
     def _on_frame(self, path: str, index: int, image: object) -> None:
-        """Adopt a finished picture if it still belongs to the shown time."""
-        if path != self.source_choice.currentData() or index != self._last_index:
+        """Adopt a finished picture if it still belongs to the active stack and view."""
+        sender = self.sender()
+        if sender is not None and sender is not self._worker:
+            return
+        emitted_rev = (
+            self._worker.take_emitted_revision()
+            if (sender is self._worker and self._worker is not None)
+            else None
+        )
+        if (
+            path != self.source_choice.currentData()
+            or self._out_of_range
+            or (emitted_rev is not None and emitted_rev != self._view_revision)
+        ):
             return
         stack = self._sources[path]
         if not isinstance(image, np.ndarray):
@@ -702,8 +721,9 @@ class ImagingPane(QWidget):
         # The video overlay's own shape: when, the zero-based frame an
         # exported row carries, then what the picture is.
         info = stack.info
+        clamped_idx = max(0, min(int(index), info.frame_count - 1))
         status = (
-            f"{format_clock(float(info.frame_times[index]))} · f {index} / "
+            f"{format_clock(float(info.frame_times[clamped_idx]))} · f {clamped_idx} / "
             f"{info.frame_count - 1} · {describe_picture(info)}"
         )
         # The rate the file's own frame times give, as the video overlay shows its own.
@@ -721,7 +741,11 @@ class ImagingPane(QWidget):
 
     @Slot(str, int, object)
     def _on_planes_ready(self, path: str, index: int, planes: object) -> None:
-        if path == self.source_choice.currentData() and index == self._last_index:
+        del index
+        sender = self.sender()
+        if sender is not None and sender is not self._worker:
+            return
+        if path == self.source_choice.currentData() and not self._out_of_range:
             self._current_planes = tuple(planes) if isinstance(planes, tuple) else ()
 
     def _show_message(self, text: str) -> None:
@@ -737,10 +761,16 @@ class ImagingPane(QWidget):
             self._apply_roi_highlight()
 
     def _sync_all_rois(self) -> None:
-        stack = self._sources.get(self.source_choice.currentData())
+        current_path = self.source_choice.currentData()
+        stack = self._sources.get(current_path)
         if stack is None or self._image is None or not stack.info.roi_boxes:
+            self._synced_rois_key = None
             self.frame_label.set_all_rois(())
             return
+        roi_key = (str(current_path), id(stack.info), self._image.width(), self._image.height())
+        if roi_key == self._synced_rois_key:
+            return
+        self._synced_rois_key = roi_key
         sx = self._image.width() / max(1, stack.info.width)
         sy = self._image.height() / max(1, stack.info.height)
         scaled = [

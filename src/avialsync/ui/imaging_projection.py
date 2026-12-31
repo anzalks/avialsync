@@ -29,6 +29,7 @@ __all__ = [
     "PROJECTION_STD",
     "ProjectingImagingReadWorker",
     "compute_scale_bar",
+    "draw_all_rois_layer",
     "draw_imaging_overlays",
     "format_effective_windows",
 ]
@@ -60,13 +61,15 @@ class ProjectingImagingReadWorker(ImagingReadWorker):
         self._proj_windows: dict[tuple[str, int], tuple[float, float]] = {}
         self._measured_bounds: tuple[float, float] | None = None
 
-    def request_projected(self, index: int, view: ImagingView, projection: str) -> None:
+    def request_projected(
+        self, index: int, view: ImagingView, projection: str, revision: int = 0
+    ) -> None:
         """Queue a frame render using *projection* (``'mean'``, ``'max'``, or ``'std'``)."""
         mode = projection if projection in PROJECTION_MODES else PROJECTION_MEAN
         with self._lock:
             if mode != self._projection:
                 self._projection = mode
-            self._pending = (index, view)
+            self._pending = (index, view, int(revision))
 
     def _projection_frames(self, index: int, average: int, mode: str) -> range:
         if mode == PROJECTION_MEAN:
@@ -214,6 +217,55 @@ def compute_scale_bar(
     return bar_px, val_txt
 
 
+def draw_all_rois_layer(
+    painter: QPainter,
+    widget_width: int,
+    widget_height: int,
+    left: float,
+    top: float,
+    scale: float,
+    all_rois: Sequence[tuple[str, float, float, float, float]],
+    all_roi_contours: Mapping[str, Sequence[tuple[float, float]]] | None,
+    skip_label: str,
+    zoom: float,
+) -> None:
+    """Rasterize every non-highlighted ROI contour or bounding box onto *painter*."""
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    show_labels = len(all_rois) <= 24 or zoom >= 2.5
+    under_pen = QPen(QColor(0, 0, 0, 140), 2.5)
+    roi_pen = QPen(QColor(255, 205, 70, 175), 1.2)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    for label, rx, ry, rw, rh in all_rois:
+        if skip_label and label == skip_label:
+            continue
+        sx0 = left + rx * scale
+        sy0 = top + ry * scale
+        sw = max(3.0, rw * scale)
+        sh = max(3.0, rh * scale)
+        if (
+            sx0 + sw < -4.0
+            or sx0 > widget_width + 4.0
+            or sy0 + sh < -4.0
+            or sy0 > widget_height + 4.0
+        ):
+            continue
+        pts = all_roi_contours.get(label) if all_roi_contours else None
+        if pts and len(pts) >= 3:
+            poly = QPolygonF([QPointF(left + px * scale, top + py * scale) for px, py in pts])
+            painter.setPen(under_pen)
+            painter.drawPolygon(poly)
+            painter.setPen(roi_pen)
+            painter.drawPolygon(poly)
+        else:
+            rect = QRectF(sx0, sy0, sw, sh)
+            painter.setPen(under_pen)
+            painter.drawRect(rect)
+            painter.setPen(roi_pen)
+            painter.drawRect(rect)
+        if show_labels and label:
+            painter.drawText(QPointF(sx0 + 1.0, sy0 - 2.0), label)
+
+
 def draw_imaging_overlays(
     painter: QPainter,
     widget_width: int,
@@ -231,37 +283,27 @@ def draw_imaging_overlays(
     *,
     all_roi_contours: Mapping[str, Sequence[tuple[float, float]]] | None = None,
     roi_highlight_contour: Sequence[tuple[float, float]] | None = None,
+    cached_rois_pixmap: object | None = None,
 ) -> None:
     """Paint All-ROIs contours, active ROI highlight, and spatial scale/zoom readout."""
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     if show_all_rois and all_rois:
-        show_labels = len(all_rois) <= 24 or zoom >= 2.5
-        under_pen = QPen(QColor(0, 0, 0, 140), 2.5)
-        roi_pen = QPen(QColor(255, 205, 70, 175), 1.2)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        for label, rx, ry, rw, rh in all_rois:
-            if roi_highlight is not None and label == roi_label:
-                continue
-            rect = QRectF(
-                left + rx * scale,
-                top + ry * scale,
-                max(3.0, rw * scale),
-                max(3.0, rh * scale),
+        if cached_rois_pixmap is not None:
+            painter.drawPixmap(0, 0, cached_rois_pixmap)  # type: ignore[call-overload]
+        else:
+            skip = roi_label if roi_highlight is not None else ""
+            draw_all_rois_layer(
+                painter,
+                widget_width,
+                widget_height,
+                left,
+                top,
+                scale,
+                all_rois,
+                all_roi_contours,
+                skip,
+                zoom,
             )
-            pts = all_roi_contours.get(label) if all_roi_contours else None
-            if pts and len(pts) >= 3:
-                poly = QPolygonF([QPointF(left + px * scale, top + py * scale) for px, py in pts])
-                painter.setPen(under_pen)
-                painter.drawPolygon(poly)
-                painter.setPen(roi_pen)
-                painter.drawPolygon(poly)
-            else:
-                painter.setPen(under_pen)
-                painter.drawRect(rect)
-                painter.setPen(roi_pen)
-                painter.drawRect(rect)
-            if show_labels and label:
-                painter.drawText(rect.adjusted(1, -2, 64, 0).topLeft(), label)
 
     if roi_highlight is not None:
         rx, ry, rw, rh = roi_highlight
