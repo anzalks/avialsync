@@ -259,9 +259,12 @@ AvialSync opens it as one. Drop the file (or choose it with **File â†’ Open NWBâ
 - **NWB Imaging**: each imaging series stored in the file (two-photon, one-photon, any
   `ImageSeries`) opens in the imaging viewer, named after the series. It reads one plane at a time
   in its stored pixel type, so channels, display levels and centred averaging work without making
-  a copy of the full stack. The separate video-compatible proxy reader remains available to
-  plugins; its lossless copy reports progress and completes an in-progress encoding before a
-  cancellation takes effect.
+  a copy of the full stack. When the file stores an `ophys` `PlaneSegmentation` (`image_mask` or
+  `pixel_mask`) on the same `imaging_plane`, clickable cell polygon contours (**All ROIs**) appear
+  over both the full-field series and the **ROI Grid (NWB)** mosaic view, linking directly to
+  matching `roi<id>` response traces in the plot area. The separate video-compatible proxy reader
+  remains available to plugins, where its lossless copy reports progress and completes an
+  in-progress encoding before a cancellation takes effect.
 - **Videos the file points to**: an `ImageSeries` that names an external video file is opened from
   beside the NWB file, placed at the time the series says its first frame was.
 
