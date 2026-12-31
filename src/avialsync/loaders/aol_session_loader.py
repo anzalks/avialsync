@@ -271,8 +271,10 @@ def _hdf5_strings(handle: h5py.File, dataset: h5py.Dataset) -> list[str]:
 
 def _read_camera_report(path: Path) -> tuple[list[str], list[int], list[float]] | None:
     """Read only the plain camera summary arrays from MATLAB v7.3."""
+    from avialsync.loaders.hdf5_io import open_readonly_hdf5
+
     try:
-        with h5py.File(path, "r") as handle:
+        with open_readonly_hdf5(path) as handle:
             report = handle["timing_report"]
             names = _hdf5_strings(handle, report["camera_names"])
             counts = np.asarray(report["camera_frame_count"][()]).reshape(-1)

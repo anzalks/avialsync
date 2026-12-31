@@ -411,3 +411,160 @@ def test_fast_playback_jump_scaling_and_inflight_imaging_delivery(qtbot, tmp_pat
     window.imaging_pane.shutdown()
     window.plot_pane.clear_sources()
     window.close()
+
+
+def test_video_tracking_checkboxes_preserve_and_restore_fish_pose_overlays(
+    qtbot, tmp_path: Path
+) -> None:
+    from avialsync.ui.controllers.drop_controller import apply_session_layout
+    from avialsync.ui.main_window import MainWindow
+
+    registry = LoaderRegistry(plugin_dirs=[])
+    beh_dir = build_2026_freely_swimming_dir(tmp_path / "m_track_chk")
+    beh_layout = ZebrafishSessionSource().scan(beh_dir, registry)
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.resize(1100, 720)
+    window.show()
+    qtbot.waitExposed(window)
+
+    apply_session_layout(window, beh_layout)
+    pose_item = None
+    for item in beh_layout.items:
+        if "_exclusive_group" in item.config:
+            continue
+        if item.loader is ZebrafishPoseSource:
+            pose_item = item
+        window._route_import_candidate(item.path, item.loader, dict(item.config))
+
+    assert pose_item is not None
+    pose_path = str(pose_item.path)
+    qtbot.waitUntil(
+        lambda: (
+            len(window.video_grid.panes) == 1
+            and pose_path in window._tracking_visibility
+            and window.sidebar.sensor_widget(pose_path) is not None
+            and bool(window.video_grid.panes[0].paint_canvas.tracks)
+        ),
+        timeout=8000,
+    )
+
+    pane = window.video_grid.panes[0]
+    canvas = pane.paint_canvas
+    initial_point_count = len(canvas.tracks[0].points)
+    assert initial_point_count > 0
+
+    # 1. Video toolbar Tracking points checkbox mirrors View -> Overlays -> Tracking points
+    tp_box = window.view_toolbar.tracking_points_box
+    assert tp_box.action is window._overlay_actions["tracking.points"]
+    assert tp_box.isChecked() and canvas._points_visible
+    tp_box.click()
+    assert not tp_box.isChecked() and not canvas._points_visible
+    tp_box.click()
+    assert tp_box.isChecked() and canvas._points_visible
+
+    # 2. Sidebar pose card Show overlay checkbox hides and restores all fish points
+    pose_card = window.sidebar.sensor_widget(pose_path)
+    assert pose_card is not None
+    assert len(pose_card.checked_channels()) > 0
+    assert pose_card.show_overlay.isChecked()
+    pose_card.show_overlay.click()
+    assert not pose_card.show_overlay.isChecked()
+    assert canvas.tracks == []
+    pose_card.show_overlay.click()
+    assert pose_card.show_overlay.isChecked()
+    assert len(canvas.tracks) == 1
+    assert len(canvas.tracks[0].points) == initial_point_count
+
+    # 3. Video toolbar Show Original Tracking toggle never wipes overlaid points
+    orig_box = window.view_toolbar.original_tracker_box
+    orig_box.click()
+    assert orig_box.isChecked()
+    assert len(canvas.tracks) == 1 and len(canvas.tracks[0].points) == initial_point_count
+    orig_box.click()
+    assert not orig_box.isChecked()
+    assert len(canvas.tracks) == 1 and len(canvas.tracks[0].points) == initial_point_count
+
+    # 4. Sidebar pose card Show plot checkbox plots the checked coordinate channels on demand
+    assert not pose_card.show_plot.isChecked()
+    pose_card.show_plot.click()
+    window.plot_pane.wait_for_pending_rows()
+    plotted_pose = [
+        ch for ch in window.plot_pane.channels if ch.reader.source_id == pose_path and ch.visible
+    ]
+    assert len(plotted_pose) > 0
+
+    window.plot_pane.clear_sources()
+    window.close()
+
+
+def test_cache_deletion_restores_zebrafish_virtual_sources_and_cross_day_drops_stay_compact(
+    qtbot, tmp_path: Path, monkeypatch
+) -> None:
+    from avialsync.ui.controllers import cache_controller
+    from avialsync.ui.controllers.drop_controller import apply_session_layout
+    from avialsync.ui.main_window import MainWindow
+    from tests.test_zebrafish_session import build_2025_freely_swimming_dir
+
+    monkeypatch.setenv("AVIALSYNC_CACHE_DIR", str(tmp_path / "isolated_cache"))
+    registry = LoaderRegistry(plugin_dirs=[])
+    img_dir = build_2p_imaging_dir(
+        tmp_path / "m_cache_2p", include_main_h5=True, include_curated_csv=True
+    )
+    img_layout = ZebrafishSessionSource().scan(img_dir, registry)
+
+    # Cross-day drop (>24 h apart) onto an already-loaded session shifts onto session start
+    beh_2025 = build_2025_freely_swimming_dir(tmp_path / "m_cache_2025")
+    cross = ZebrafishSessionSource().scan_together([beh_2025], img_layout.items, registry)
+    assert cross is not None
+    cross_layout, claimed = cross
+    assert claimed == [beh_2025]
+    assert cross_layout.session_epoch == img_layout.session_epoch
+    assert any("24 h" in w for w in cross_layout.warnings)
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.resize(1100, 720)
+    window.show()
+    qtbot.waitExposed(window)
+
+    apply_session_layout(window, img_layout)
+    expected_sensor_paths: set[str] = set()
+    for item in img_layout.items:
+        if "_exclusive_group" in item.config:
+            continue
+        if item.loader in (ZebrafishBehaviorSource, ZebrafishROISource):
+            expected_sensor_paths.add(str(item.path))
+        window._route_import_candidate(item.path, item.loader, dict(item.config))
+
+    qtbot.waitUntil(
+        lambda: (
+            expected_sensor_paths <= set(window._sensor_cache_dirs)
+            and len(window.imaging_pane.source_paths()) == 2
+        ),
+        timeout=8000,
+    )
+    beh_path = next(p for p in expected_sensor_paths if p.endswith("zebrafish_behavior_traces"))
+    beh_card = window.sidebar.sensor_widget(beh_path)
+    assert beh_card is not None
+    expected_label = beh_card._display_name
+
+    # Delete all cache while session is loaded -> workspace resets, deletes cache, and re-imports
+    cache_controller.delete_all_cache(window)
+    qtbot.waitUntil(
+        lambda: (
+            not window.import_state.pending
+            and window.import_state.active_thread is None
+            and expected_sensor_paths <= set(window._sensor_cache_dirs)
+            and len(window.imaging_pane.source_paths()) == 2
+        ),
+        timeout=10000,
+    )
+    restored_card = window.sidebar.sensor_widget(beh_path)
+    assert restored_card is not None
+    assert restored_card._display_name == expected_label
+
+    window.imaging_pane.shutdown()
+    window.plot_pane.clear_sources()
+    window.close()

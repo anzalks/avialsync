@@ -33,6 +33,7 @@ import h5py
 import numpy as np
 
 from avialsync.loaders.aol_microscope_trial import MicroscopeTrial, analysis_file
+from avialsync.loaders.hdf5_io import open_readonly_hdf5
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +73,7 @@ def mosaic_roi_map(folder: Path) -> np.ndarray | None:
     if source is None:
         return None
     try:
-        with h5py.File(source, "r") as handle:
+        with open_readonly_hdf5(source) as handle:
             if "mosaic_info/source_roi_map" not in handle:
                 return None
             return np.asarray(handle["mosaic_info/source_roi_map"][()]).T
@@ -105,7 +106,7 @@ def _branch_lengths(folder: Path) -> list[int] | None:
     if not path.is_file():
         return None
     try:
-        with h5py.File(path, "r") as handle:
+        with open_readonly_hdf5(path) as handle:
             stored = handle.get("branch_projection")
             if not isinstance(stored, h5py.Dataset) or stored.dtype != h5py.ref_dtype:
                 return None
@@ -128,7 +129,7 @@ def first_population_roi(folder: Path) -> int | None:
     if source is None:
         return None
     try:
-        with h5py.File(source, "r") as handle:
+        with open_readonly_hdf5(source) as handle:
             for name in ("hybrid_layout/first_population_roi", "hybrid_info/first_population_roi"):
                 stored = handle.get(name)
                 if isinstance(stored, h5py.Dataset) and stored.size:

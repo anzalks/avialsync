@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 from shiboken6 import isValid
 
 from avialsync.core.document import SourceRecord
+from avialsync.core.source import TimeSeriesSource
 from avialsync.ui import prop_tracking_channels
 from avialsync.ui.camera_timing_dialog import CameraTimingDialog
 from avialsync.ui.imaging_integration import source_payload
@@ -27,12 +28,38 @@ def anything_loaded(window: MainWindow) -> bool:
     )
 
 
+def timeseries_loader_named(window: MainWindow, loader_id: str) -> type[TimeSeriesSource] | None:
+    """Return the registered :class:`TimeSeriesSource` matching *loader_id*, if any."""
+    if not loader_id:
+        return None
+    for cls in window._registry.loaders():
+        if cls.__name__ == loader_id and issubclass(cls, TimeSeriesSource):
+            return cls
+    return None
+
+
+def explicit_timeseries_loader_for(
+    window: MainWindow, path: Path, loader_id: str
+) -> type[TimeSeriesSource] | None:
+    """Return *loader_id*'s class only when auto-discovery on *path* would not pick it."""
+    named = timeseries_loader_named(window, loader_id)
+    if named is None:
+        return None
+    auto = window._registry.find_best_loader(path, kind=TimeSeriesSource)
+    return None if auto is named else named
+
+
 def source_record(window: MainWindow, source_id: str, kind: str) -> SourceRecord:
     """Capture a source's mapping and the import choices needed by undo."""
     offset, drift_ms_per_hour = window._recorded_mappings.get(source_id, (0.0, 0.0))
     payload: dict[str, Any] = {}
     if kind == "imaging" and source_id in window.imaging_pane.source_paths():
         payload, offset, drift_ms_per_hour = source_payload(window, source_id)
+    elif (ins := window._inspections.get(source_id)) is not None:
+        payload = {
+            "loader_id": ins.loader_id,
+            "config": dict(ins.import_config),
+        }
     return SourceRecord(
         source_id=source_id,
         path=source_id,

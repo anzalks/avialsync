@@ -11,23 +11,21 @@ import h5py
 import numpy as np
 
 from avialsync.core.errors import MissingColumnError, SourceOpenError
-from avialsync.core.interval_series import strictly_increasing_indices
 from avialsync.core.messages import Message
-from avialsync.core.session_time import ABSOLUTE_EPOCH_FLOOR
 from avialsync.core.source import ChannelInfo, TimeSeriesSource
 from avialsync.core.triggers import TriggerKind
 from avialsync.loaders.hdf5_io import open_readonly_hdf5
+from avialsync.loaders.zebrafish_behavior_chunks import (
+    build_shared_grid_chunk,
+    read_fish_group_chunks,
+    read_tail_group_chunks,
+)
 from avialsync.loaders.zebrafish_format import (
     FISH_GROUP_RE,
     decode_h5_str_list,
-    extract_bout_intervals,
-    group_raw_time_span,
-    paint_interval_grid,
-    read_pandas_block_column,
 )
 
-_CHUNK_ROWS = 65_536
-_STEP_GRID_HZ = 25.0
+_GRID_KINDS = frozenset(("stim_index", "stim_gate", "bout_active", "bout_metric"))
 
 
 def _sanitize_slug(text: str) -> str:
@@ -59,7 +57,7 @@ class ZebrafishBehaviorSource(TimeSeriesSource):
     @classmethod
     def prepare_import_config(cls, path: Path, config: dict[str, Any]) -> dict[str, Any]:
         del path
-        return {**config, "_zf_behavior_rev": 2}
+        return {**config, "_zf_behavior_rev": 3}
 
     def open(self, path: Path, config: dict[str, Any]) -> None:
         raw_parts = config.get("parts")
@@ -304,164 +302,90 @@ class ZebrafishBehaviorSource(TimeSeriesSource):
         untimed = [m for m in self._messages if m.time is None]
         return untimed + timed
 
+    def iter_channel_groups(
+        self,
+    ) -> Iterator[tuple[list[str], Iterator[dict[str, tuple[np.ndarray, np.ndarray]]]]]:
+        """Yield shared-clock channel groups so each HDF5 table and time axis is read once."""
+        by_fish: dict[str, list[str]] = {}
+        tail_names: list[str] = []
+        grid_names: list[str] = []
+        for ch in self._channels:
+            spec = self._specs[ch.name]
+            kind = spec["kind"]
+            if kind == "fish_col":
+                by_fish.setdefault(str(spec["fish"]), []).append(ch.name)
+            elif kind == "tail_trace":
+                tail_names.append(ch.name)
+            elif kind in _GRID_KINDS:
+                grid_names.append(ch.name)
+        for fish, names in by_fish.items():
+            yield names, self._iter_fish_group(fish, names)
+        if tail_names:
+            yield tail_names, self._iter_tail_group(tail_names)
+        if grid_names:
+            yield grid_names, self._iter_grid_group(grid_names)
+
     def read_chunks(self, ch: str) -> Iterator[tuple[np.ndarray, np.ndarray]]:
         if ch not in self._specs:
             raise MissingColumnError(ch, [c.name for c in self._channels])
         spec = self._specs[ch]
         kind = spec["kind"]
-        last_t = -np.inf
+        if kind == "fish_col":
+            stream = self._iter_fish_group(str(spec["fish"]), [ch])
+        elif kind == "tail_trace":
+            stream = self._iter_tail_group([ch])
+        else:
+            stream = self._iter_grid_group([ch])
+        for batch in stream:
+            yield batch[ch]
+
+    def _iter_part_groups(self) -> Iterator[tuple[Any, Any, float, Any, Any, Any]]:
         for part in self._parts:
-            for t, v in self._read_part_channel(part, kind, spec):
-                keep = t > last_t
-                if not np.all(keep):
-                    t, v = t[keep], v[keep]
-                if t.size:
-                    last_t = float(t[-1])
-                    yield t, v
+            main_p = Path(str(part["h5_path"])) if part.get("h5_path") else None
+            pre_p = Path(str(part["preproc_h5"])) if part.get("preproc_h5") else None
+            groups = [str(g) for g in part.get("groups", (part.get("repeat", "repeat00"),))]
+            start_off = float(part.get("start", 0.0))
+            origin = part.get("epoch_origin")
+            m_h5 = open_readonly_hdf5(main_p) if (main_p and main_p.is_file()) else None
+            p_h5 = open_readonly_hdf5(pre_p) if (pre_p and pre_p.is_file()) else None
+            try:
+                for gname in groups:
+                    m_grp = m_h5[gname] if (m_h5 and gname in m_h5) else None
+                    p_grp = p_h5[gname] if (p_h5 and gname in p_h5) else None
+                    yield m_grp, p_grp, start_off, origin, m_h5, p_h5
+            finally:
+                if m_h5 is not None:
+                    m_h5.close()
+                if p_h5 is not None:
+                    p_h5.close()
 
-    def _read_part_channel(
-        self, part: dict[str, Any], kind: str, spec: dict[str, Any]
-    ) -> Iterator[tuple[np.ndarray, np.ndarray]]:
-        main_p = Path(str(part["h5_path"])) if part.get("h5_path") else None
-        pre_p = Path(str(part["preproc_h5"])) if part.get("preproc_h5") else None
-        groups = [str(g) for g in part.get("groups", (part.get("repeat", "repeat00"),))]
-        start_off = float(part.get("start", 0.0))
-        origin = part.get("epoch_origin")
-        m_h5 = open_readonly_hdf5(main_p) if (main_p and main_p.is_file()) else None
-        p_h5 = open_readonly_hdf5(pre_p) if (pre_p and pre_p.is_file()) else None
-        try:
-            for gname in groups:
-                m_grp = m_h5[gname] if (m_h5 and gname in m_h5) else None
-                p_grp = p_h5[gname] if (p_h5 and gname in p_h5) else None
-                if kind == "fish_col":
-                    yield from _stream_fish_column(
-                        m_grp, spec["fish"], spec["column"], start_off, origin
-                    )
-                elif kind == "tail_trace":
-                    yield from _stream_tail_column(m_grp, p_grp, spec["column"], start_off, origin)
-                elif kind in ("stim_index", "stim_gate"):
-                    chunk = _build_stimulus_step(m_grp, p_grp, kind, spec, start_off, origin)
-                    if chunk is not None:
-                        yield chunk
-                elif kind in ("bout_active", "bout_metric"):
-                    chunk = _build_bout_step(m_grp, p_grp, kind, spec, start_off, origin)
-                    if chunk is not None:
-                        yield chunk
-        finally:
-            if m_h5 is not None:
-                m_h5.close()
-            if p_h5 is not None:
-                p_h5.close()
+    def _iter_fish_group(
+        self, fish: str, names: list[str]
+    ) -> Iterator[dict[str, tuple[np.ndarray, np.ndarray]]]:
+        col_by_ch = {ch: str(self._specs[ch]["column"]) for ch in names}
+        last_t = -np.inf
+        for m_grp, _p_grp, start_off, origin, _mh, _ph in self._iter_part_groups():
+            for batch in read_fish_group_chunks(m_grp, fish, col_by_ch, start_off, origin, last_t):
+                last_t = float(next(iter(batch.values()))[0][-1])
+                yield batch
 
+    def _iter_tail_group(
+        self, names: list[str]
+    ) -> Iterator[dict[str, tuple[np.ndarray, np.ndarray]]]:
+        col_by_ch = {ch: str(self._specs[ch]["column"]) for ch in names}
+        last_t = -np.inf
+        for m_grp, p_grp, start_off, origin, _mh, _ph in self._iter_part_groups():
+            for batch in read_tail_group_chunks(m_grp, p_grp, col_by_ch, start_off, origin, last_t):
+                last_t = float(next(iter(batch.values()))[0][-1])
+                yield batch
 
-def _rebase(times: np.ndarray, start_off: float, origin: Any) -> np.ndarray:
-    if times.size == 0:
-        return times
-    if origin is None:
-        return np.ascontiguousarray(times + start_off, dtype=np.float64) if start_off else times
-    orig_f = float(origin)
-    sample_med = float(np.median(times[: min(64, times.size)]))
-    if orig_f >= ABSOLUTE_EPOCH_FLOOR and sample_med < ABSOLUTE_EPOCH_FLOOR:
-        return np.ascontiguousarray(start_off + times, dtype=np.float64)
-    return np.ascontiguousarray(start_off + (times - orig_f), dtype=np.float64)
-
-
-def _stream_2d_table(
-    ds: h5py.Dataset, t_idx: int, v_idx: int, start_off: float, origin: Any
-) -> Iterator[tuple[np.ndarray, np.ndarray]]:
-    for r0 in range(0, int(ds.shape[0]), _CHUNK_ROWS):
-        r1 = min(int(ds.shape[0]), r0 + _CHUNK_ROWS)
-        clean_t, idx = strictly_increasing_indices(np.asarray(ds[r0:r1, t_idx], dtype=np.float64))
-        if clean_t.size:
-            vals = np.ascontiguousarray(np.asarray(ds[r0:r1, v_idx], dtype=np.float64)[idx])
-            yield _rebase(clean_t, start_off, origin), vals
-
-
-def _stream_fish_column(
-    m_grp: Any, fish: str, column: str, start_off: float, origin: Any
-) -> Iterator[tuple[np.ndarray, np.ndarray]]:
-    ds = (
-        m_grp.get(f"raw_data/{fish}/freely_swimming_tracking_data")
-        if isinstance(m_grp, h5py.Group)
-        else None
-    )
-    if not isinstance(ds, h5py.Dataset) or ds.shape[0] == 0:
-        return
-    cols = decode_h5_str_list(ds.attrs.get("column_names"))
-    if column in cols:
-        t_idx = cols.index("time") if "time" in cols else 0
-        yield from _stream_2d_table(ds, t_idx, cols.index(column), start_off, origin)
-
-
-def _stream_tail_column(
-    m_grp: Any, p_grp: Any, column: str, start_off: float, origin: Any
-) -> Iterator[tuple[np.ndarray, np.ndarray]]:
-    raw_ds = (
-        m_grp.get("raw_data/fish00/tail_tracking_data") if isinstance(m_grp, h5py.Group) else None
-    )
-    if isinstance(raw_ds, h5py.Dataset) and raw_ds.shape[0] > 0:
-        cols = decode_h5_str_list(raw_ds.attrs.get("column_names"))
-        if column in cols:
-            t_idx = cols.index("time") if "time" in cols else 0
-            yield from _stream_2d_table(raw_ds, t_idx, cols.index(column), start_off, origin)
-            return
-    pd_grp = p_grp.get("all_tail_data_pandas") if isinstance(p_grp, h5py.Group) else None
-    if isinstance(pd_grp, h5py.Group):
-        t_col = read_pandas_block_column(pd_grp, "time_absolute")
-        if t_col is None:
-            t_col = read_pandas_block_column(pd_grp, "time")
-        v_col = read_pandas_block_column(pd_grp, column)
-        if t_col is None or v_col is None or t_col.size == 0 or t_col.size != v_col.size:
-            return
-        order = np.argsort(t_col, kind="mergesort")
-        clean_t, idx = strictly_increasing_indices(t_col[order])
-        if clean_t.size == 0:
-            return
-        ordered_v = v_col[order][idx]
-        for r0 in range(0, int(clean_t.size), _CHUNK_ROWS):
-            r1 = min(int(clean_t.size), r0 + _CHUNK_ROWS)
-            yield (
-                _rebase(clean_t[r0:r1], start_off, origin),
-                np.ascontiguousarray(ordered_v[r0:r1], dtype=np.float64),
-            )
-
-
-def _build_stimulus_step(
-    m_grp: Any, p_grp: Any, kind: str, spec: dict[str, Any], start_off: float, origin: Any
-) -> tuple[np.ndarray, np.ndarray] | None:
-    ds = None
-    if isinstance(m_grp, h5py.Group) and "raw_data/stimulus_information" in m_grp:
-        ds = m_grp["raw_data/stimulus_information"]
-    elif isinstance(p_grp, h5py.Group) and "preprocessed_data/stimulus_information" in p_grp:
-        ds = p_grp["preprocessed_data/stimulus_information"]
-    if not isinstance(ds, h5py.Dataset) or ds.shape[0] == 0:
-        return None
-    arr = np.asarray(ds[:, :3], dtype=np.float64)
-    baseline = -1.0 if kind == "stim_index" else 0.0
-    target_idx = int(spec.get("stim_index", -1))
-    intervals = arr.copy()
-    if kind != "stim_index":
-        intervals[:, 2] = np.where(np.round(arr[:, 2]) == target_idx, 1.0, 0.0)
-    painted = paint_interval_grid(
-        intervals, baseline=baseline, span=group_raw_time_span(m_grp, p_grp), rate_hz=_STEP_GRID_HZ
-    )
-    if painted is None:
-        return None
-    return _rebase(painted[0], start_off, origin), painted[1]
-
-
-def _build_bout_step(
-    m_grp: Any, p_grp: Any, kind: str, spec: dict[str, Any], start_off: float, origin: Any
-) -> tuple[np.ndarray, np.ndarray] | None:
-    intervals = extract_bout_intervals(m_grp, p_grp, str(spec.get("column", "")))
-    if intervals is None or intervals.shape[0] == 0:
-        return None
-    shaped = intervals.copy()
-    if kind == "bout_active":
-        shaped[:, 2] = 1.0
-    painted = paint_interval_grid(
-        shaped, baseline=0.0, span=group_raw_time_span(m_grp, p_grp), rate_hz=_STEP_GRID_HZ
-    )
-    if painted is None:
-        return None
-    return _rebase(painted[0], start_off, origin), painted[1]
+    def _iter_grid_group(
+        self, names: list[str]
+    ) -> Iterator[dict[str, tuple[np.ndarray, np.ndarray]]]:
+        specs = {ch: self._specs[ch] for ch in names}
+        last_t = -np.inf
+        for m_grp, p_grp, start_off, origin, _mh, _ph in self._iter_part_groups():
+            batch = build_shared_grid_chunk(m_grp, p_grp, specs, start_off, origin, last_t)
+            if batch is not None:
+                last_t = float(next(iter(batch.values()))[0][-1])
+                yield batch

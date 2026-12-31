@@ -16,6 +16,9 @@ from avialsync.core.source import SessionItem, SessionLayout, SessionSource
 from avialsync.loaders.joined_parts import part_stamp
 from avialsync.loaders.video_standard import VideoStandardLoader
 from avialsync.loaders.zebrafish_format import (
+    align_cross_day_drop,
+    build_trial_segments,
+    expand_zebrafish_paths,
     is_zebrafish_experiment_dir,
     is_zebrafish_h5_file,
     resolve_single_mp4_timestamps,
@@ -56,13 +59,35 @@ class ZebrafishSessionSource(SessionSource):
     def scan_together(
         self, paths: Sequence[Path], loaded: Sequence[SessionItem], registry: Any
     ) -> tuple[SessionLayout, list[Path]] | None:
-        del loaded, registry
-        claimed = [path for path in paths if is_zebrafish_experiment_dir(path)]
-        if len(claimed) < 2:
+        del registry
+        claimed, exp_paths = expand_zebrafish_paths(paths)
+        if not claimed:
             return None
-        summaries = [inspect_experiment(path) for path in claimed]
-        summaries.sort(key=lambda exp: (exp.first_ts, exp.name))
-        return _build_layout(summaries, rebase_back_to_back=True), claimed
+        loaded_epochs = [
+            float(it.source_epoch)
+            for it in loaded
+            if it.source_epoch is not None and float(it.source_epoch) >= ABSOLUTE_EPOCH_FLOOR
+        ]
+        if len(claimed) >= 2:
+            summaries = sorted(
+                (inspect_experiment(p) for p in exp_paths), key=lambda e: (e.first_ts, e.name)
+            )
+            layout = _build_layout(summaries, rebase_back_to_back=True)
+            if loaded_epochs:
+                layout = align_cross_day_drop(layout, min(loaded_epochs), ABSOLUTE_EPOCH_FLOOR)
+            return layout, claimed
+        if loaded_epochs:
+            summaries = sorted(
+                (inspect_experiment(p) for p in exp_paths), key=lambda e: (e.first_ts, e.name)
+            )
+            first_ts = next(
+                (s.first_ts for s in summaries if s.first_ts >= ABSOLUTE_EPOCH_FLOOR), 0.0
+            )
+            anchor = min(loaded_epochs)
+            if first_ts >= ABSOLUTE_EPOCH_FLOOR and abs(first_ts - anchor) > 86_400.0:
+                layout = _build_layout(summaries, rebase_back_to_back=len(summaries) > 1)
+                return align_cross_day_drop(layout, anchor, ABSOLUTE_EPOCH_FLOOR), claimed
+        return None
 
     def scan(self, path: Path, registry: Any) -> SessionLayout:
         del registry
@@ -108,7 +133,7 @@ def _build_layout(
     )
     _append_imaging_items(items, experiments, exp_starts, declared_epoch)
 
-    segments = _build_segments(experiments, exp_starts, session_epoch, rebase_back_to_back)
+    segments = build_trial_segments(experiments, exp_starts, session_epoch, rebase_back_to_back)
     skeleton = build_fish_skeleton(all_fish) if all_fish else None
 
     return SessionLayout(
@@ -158,7 +183,7 @@ def _append_video_items(
                 loader=ZebrafishVideoSource,
                 config=cfg,
                 label=f"{exp.name} · {rep.repeat_name} full movie",
-                kind="Video",
+                kind=ZebrafishVideoSource.display_name(),
                 source_epoch=declared_epoch,
             )
         )
@@ -201,7 +226,7 @@ def _build_joined_video_item(
             loader=ZebrafishVideoSource,
             config=cfg,
             label=f"Freely-swimming full movie ({len(parts_payload)} trials joined)",
-            kind="Video",
+            kind=ZebrafishVideoSource.display_name(),
             source_epoch=declared_epoch,
         )
     )
@@ -232,7 +257,7 @@ def _append_background_video_items(
                 loader=bg_loader,
                 config=bg_cfg,
                 label=f"{exp.name} · {rep.repeat_name} background movie (optional)",
-                kind="Video",
+                kind=bg_loader.display_name(),
                 source_epoch=bg_epoch,
             )
         )
@@ -283,7 +308,7 @@ def _append_pose_item(
             loader=ZebrafishPoseSource,
             config=pose_cfg,
             label=f"{label_prefix}2D fish midline tracking ({len(all_fish)} fish)",
-            kind="Tracking Data (2D/3D)",
+            kind=ZebrafishPoseSource.display_name(),
             coverage_group="Behavior, Kinematics & Stimuli",
             source_epoch=declared_epoch,
         )
@@ -452,47 +477,3 @@ def _append_single_plane_items(
                 source_epoch=declared_epoch,
             )
         )
-
-
-def _build_segments(
-    experiments: Sequence[ExperimentSummary],
-    exp_starts: Sequence[float],
-    session_epoch: float,
-    rebase_back_to_back: bool,
-) -> list[tuple[float, float, str]]:
-    if session_epoch < ABSOLUTE_EPOCH_FLOOR:
-        return []
-    raw_segments: list[tuple[float, float, str]] = []
-    if rebase_back_to_back or len(experiments) > 1:
-        for exp, exp_start in zip(experiments, exp_starts, strict=True):
-            if exp.imaging_planes:
-                for plane in exp.imaging_planes:
-                    p0 = session_epoch + exp_start + max(0.0, plane.first_ts - exp.first_ts)
-                    p1 = session_epoch + exp_start + max(0.0, plane.last_ts - exp.first_ts)
-                    if p1 > p0:
-                        raw_segments.append((p0, p1, f"{exp.name} · {plane.plane_label}"))
-            else:
-                s0 = session_epoch + exp_start
-                s1 = s0 + max(exp.duration, 1e-3)
-                raw_segments.append((s0, s1, exp.name))
-    else:
-        exp = experiments[0]
-        if exp.imaging_planes:
-            for plane in exp.imaging_planes:
-                for rep in plane.repeats:
-                    if rep.last_ts > rep.first_ts:
-                        raw_segments.append((rep.first_ts, rep.last_ts, plane.plane_label))
-        elif len(exp.behavior_repeats) > 1:
-            for brep in exp.behavior_repeats:
-                if brep.last_ts > brep.first_ts:
-                    raw_segments.append((brep.first_ts, brep.last_ts, brep.repeat_name))
-
-    raw_segments.sort(key=lambda seg: (seg[0], seg[1]))
-    clean: list[tuple[float, float, str]] = []
-    prev_end = -1.0
-    for start, end, label in raw_segments:
-        clamped_start = max(start, prev_end) if prev_end > 0.0 else start
-        if end > clamped_start + 1e-6:
-            clean.append((clamped_start, end, label))
-            prev_end = end
-    return clean

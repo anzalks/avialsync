@@ -25,6 +25,8 @@ from pathlib import Path
 import h5py
 import numpy as np
 
+from avialsync.loaders.hdf5_io import open_readonly_hdf5
+
 logger = logging.getLogger(__name__)
 
 _FIELDS = ("EnableInFuncProtocol", "Delay", "PulseWidth", "N_Stims", "Period")
@@ -65,7 +67,7 @@ def _scalar(group: h5py.Group, name: str) -> float:
 def read_stimulus(folder: Path) -> StimulusSchedule | None:
     """The stimulus a trial commanded during acquisition, or ``None`` when it had none."""
     try:
-        with h5py.File(folder / "params.mat", "r") as handle:
+        with open_readonly_hdf5(folder / "params.mat") as handle:
             refs = handle.get("#refs#")
             if not isinstance(refs, h5py.Group):
                 return None
@@ -108,7 +110,7 @@ def trial_length(folder: Path) -> float | None:
     from avialsync.loaders.aol_microscope_trial import _cell_value
 
     try:
-        with h5py.File(folder / "params.mat", "r") as handle:
+        with open_readonly_hdf5(folder / "params.mat") as handle:
             values = _cell_value(handle, "timings/summary")
     except (OSError, KeyError, ValueError):
         return None

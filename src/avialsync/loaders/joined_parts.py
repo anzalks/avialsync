@@ -245,7 +245,11 @@ class JoinedVideoSource(VideoStandardLoader):
 
     def _build(self, cache: _PartsCache, first: Path, progress_cb: Callable[[float], None]) -> None:
         """One table per file, read once, and the manifest placing each file at its start."""
-        from avialsync.engine.segmented_media import write_manifest, write_tables
+        from avialsync.engine.segmented_media import (
+            write_exact_mapping,
+            write_manifest,
+            write_tables,
+        )
 
         staging = cache.get_temp_cache_dir(first)
         uses_recorded = self._has_recorded_part_timestamps()
@@ -263,13 +267,14 @@ class JoinedVideoSource(VideoStandardLoader):
                     master_chunks.append(part_master)
                     counts.append(keep)
                 progress_cb((number + 1) / len(self._parts))
-            write_manifest(staging / self._manifest_filename, segments)
-            write_tables(staging / self._manifest_filename, tables)
+            manifest_path = staging / self._manifest_filename
+            write_manifest(manifest_path, segments)
+            write_tables(manifest_path, tables)
             if uses_recorded and master_chunks:
-                np.savez(
-                    staging / "exact_mapping.npz",
-                    master=np.concatenate(master_chunks).astype(np.float64),
-                    counts=np.asarray(counts, dtype=np.int64),
+                write_exact_mapping(
+                    manifest_path,
+                    np.concatenate(master_chunks).astype(np.float64),
+                    np.asarray(counts, dtype=np.int64),
                 )
             cache.commit_cache(first, staging)
         except BaseException:

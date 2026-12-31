@@ -21,7 +21,7 @@ from avialsync.loaders.zebrafish_format import (
 )
 
 DEFAULT_MIDLINE_POINTS = 10
-_CHUNK_ROWS = 65_536
+_CHUNK_ROWS = 262_144
 
 
 def build_fish_skeleton(
@@ -58,7 +58,7 @@ class ZebrafishPoseSource(TimeSeriesSource):
 
     @classmethod
     def display_name(cls) -> str:
-        return "Tracking Data (2D/3D)"
+        return "2D Midline Tracking (HDF5)"
 
     @classmethod
     def pose_roles(cls) -> tuple[str, ...]:
@@ -131,7 +131,7 @@ class ZebrafishPoseSource(TimeSeriesSource):
                             unit="px",
                             dtype="float64",
                             rate_hz=rate_hz,
-                            shown=False,
+                            shown=True,
                         )
                     )
         self._schema = PoseSchema(points=tuple(points), frame_indexed=False)
@@ -244,13 +244,17 @@ class ZebrafishPoseSource(TimeSeriesSource):
             if not any(ch.startswith(f"{fish}_") for ch in wanted_set):
                 continue
             ds = raw[fish]["freely_swimming_tracking_data"]
-            xpos = np.asarray(ds[row0:row1, x_col], dtype=np.float64)[idx]
-            ypos = np.asarray(ds[row0:row1, y_col], dtype=np.float64)[idx]
-            theta = np.deg2rad(np.asarray(ds[row0:row1, ori_col], dtype=np.float64)[idx])
+            if len(wanted_set) <= 2:
+                xpos = np.asarray(ds[row0:row1, x_col], dtype=np.float64)[idx]
+                ypos = np.asarray(ds[row0:row1, y_col], dtype=np.float64)[idx]
+                theta = np.deg2rad(np.asarray(ds[row0:row1, ori_col], dtype=np.float64)[idx])
+                block: np.ndarray | None = None
+            else:
+                block = np.asarray(ds[row0:row1, :], dtype=np.float64)[idx]
+                xpos = block[:, x_col]
+                ypos = block[:, y_col]
+                theta = np.deg2rad(block[:, ori_col])
             cos_t, sin_t = np.cos(theta), np.sin(theta)
-            block: np.ndarray | None = (
-                np.asarray(ds[row0:row1, :], dtype=np.float64)[idx] if len(wanted_set) > 2 else None
-            )
             for pt_idx in range(self._num_points):
                 ch_x, ch_y = f"{fish}_pt{pt_idx:02d}_x", f"{fish}_pt{pt_idx:02d}_y"
                 if ch_x not in wanted_set and ch_y not in wanted_set:

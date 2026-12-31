@@ -389,14 +389,35 @@ class WindowMutationTarget:
         drift the source had are re-applied by the caller's command once it
         lands.
         """
+
         window = self._window
         with self.replaying():
             if record.kind == "video":
-                window._load_video(Path(record.path), record.offset, record.drift_ms_per_hour)
+                v_cfg = dict(record.payload.get("config", {}))
+                if v_cfg:
+                    window._load_video(
+                        Path(record.path), record.offset, record.drift_ms_per_hour, config=v_cfg
+                    )
+                else:
+                    window._load_video(Path(record.path), record.offset, record.drift_ms_per_hour)
             elif record.kind == "imaging":
                 imaging_integration.restore_record(window, record)
             else:
-                window._start_data_import(Path(record.path))
+                from avialsync.ui import source_records
+
+                target_path = Path(record.path)
+                loader_id = str(record.payload.get("loader_id", ""))
+                s_cfg = dict(record.payload.get("config", {}))
+                loader_cls = source_records.explicit_timeseries_loader_for(
+                    window, target_path, loader_id
+                )
+                if loader_cls is not None or s_cfg:
+                    import_kw: dict[str, Any] = {"pre_config": s_cfg, "restoring": True}
+                    if loader_cls is not None:
+                        import_kw["loader_cls"] = loader_cls
+                    window._start_data_import(target_path, **import_kw)
+                else:
+                    window._start_data_import(target_path)
 
     def remove_source(self, source_id: str) -> None:
         window = self._window

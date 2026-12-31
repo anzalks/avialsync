@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from PySide6.QtCore import QThread
@@ -22,7 +22,7 @@ from avialsync.core.settings_schema import setting_for
 from avialsync.core.source import source_exists
 from avialsync.engine.drop_worker import DropScanWorker
 from avialsync.loaders.camera_timing import relinked_video_config
-from avialsync.ui import imaging_integration, recovery, video_levels
+from avialsync.ui import imaging_integration, recovery, source_records, video_levels
 from avialsync.ui.app_settings import app_settings
 from avialsync.ui.controllers import (
     appearance,
@@ -589,8 +589,12 @@ def restore_session(window: MainWindow, state: SessionState) -> None:
             overlay_target = config.get("overlay_video")
             if isinstance(overlay_target, str):
                 config["overlay_video"] = relink_map.get(overlay_target, overlay_target)
-            if config:
-                window._start_data_import(p, pre_config=config, restoring=True)
+            resolved_loader = source_records.explicit_timeseries_loader_for(window, p, se.loader_id)
+            if config or resolved_loader is not None:
+                import_kwargs: dict[str, Any] = {"pre_config": config, "restoring": True}
+                if resolved_loader is not None:
+                    import_kwargs["loader_cls"] = resolved_loader
+                window._start_data_import(p, **import_kwargs)
             else:
                 window._start_data_import(p)
             if se.loader_id or se.import_report:

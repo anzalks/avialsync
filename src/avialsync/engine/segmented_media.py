@@ -48,6 +48,7 @@ __all__ = [
     "is_segmented",
     "manifest_size_bytes",
     "read_manifest",
+    "write_exact_mapping",
     "write_manifest",
     "write_tables",
 ]
@@ -132,6 +133,12 @@ def write_tables(path: Path, tables: list[tuple[np.ndarray, np.ndarray, float]])
         arrays[f"base{number}"] = np.asarray([base], dtype=np.float64)
     with _tables_path(path).open("wb") as handle:
         np.savez(handle, **arrays)  # type: ignore[arg-type]  # numpy stubs: **dict unpacking
+
+
+def write_exact_mapping(path: Path, master: np.ndarray, counts: np.ndarray) -> None:
+    """Store joined per-frame recorded master timestamps beside *path*'s manifest."""
+    with (path.parent / "exact_mapping.npz").open("wb") as handle:
+        np.savez(handle, master=master, counts=counts)
 
 
 def _stored_tables(

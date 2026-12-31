@@ -91,6 +91,67 @@ def test_loader_rebuilds_a_changed_but_still_ordered_index(tmp_path: Path) -> No
     assert not np.array_equal(np.load(cached_ticks, allow_pickle=False), changed)
 
 
+def test_mp4_header_index_matches_full_demux_and_rejects_bframe_streams(tmp_path: Path) -> None:
+    from fractions import Fraction
+
+    import av
+
+    from avialsync.engine.mp4_index import mp4_index_table
+
+    # 1. Non-B-frame mpeg4 VFR MP4 matches _build_pts_table bit-for-bit
+    clean_mp4 = tmp_path / "clean_mpeg4.mp4"
+    with av.open(str(clean_mp4), mode="w") as out:
+        stream = out.add_stream("mpeg4", rate=30)
+        stream.width = 64
+        stream.height = 48
+        stream.pix_fmt = "yuv420p"
+        stream.gop_size = 12
+        stream.max_b_frames = 0
+        tb = Fraction(1, 12800)
+        stream.time_base = tb
+        stream.codec_context.time_base = tb
+        for idx, t_s in enumerate(vfr_times(36)):
+            vf = av.VideoFrame.from_ndarray(
+                np.full((48, 64, 3), (idx * 7) % 255, dtype=np.uint8), format="rgb24"
+            )
+            vf.pts = round(t_s / float(tb))
+            vf.time_base = tb
+            for pkt in stream.encode(vf):
+                out.mux(pkt)
+        for pkt in stream.encode(None):
+            out.mux(pkt)
+
+    with PyAVReader(clean_mp4) as reader:
+        demux_pts, demux_kfs = reader._build_pts_table()
+    with av.open(str(clean_mp4)) as container:
+        fast = mp4_index_table(container, container.streams.video[0], clean_mp4, min_size_bytes=0)
+    assert fast is not None
+    np.testing.assert_array_equal(fast[0], demux_pts)
+    np.testing.assert_array_equal(fast[1], demux_kfs)
+
+    # 2. Non-B-frame H.264 fixture (camera_1.mp4) also matches _build_pts_table bit-for-bit
+    nob_h264 = Path("tests/fixtures/videos/camera_1.mp4")
+    if nob_h264.is_file():
+        with PyAVReader(nob_h264) as reader:
+            h264_pts, h264_kfs = reader._build_pts_table()
+        with av.open(str(nob_h264)) as container:
+            fast_h264 = mp4_index_table(
+                container, container.streams.video[0], nob_h264, min_size_bytes=0
+            )
+        assert fast_h264 is not None
+        np.testing.assert_array_equal(fast_h264[0], h264_pts)
+        np.testing.assert_array_equal(fast_h264[1], h264_kfs)
+
+    # 3. B-frame H.264 MP4 (write_video keeps B-frames / ctts on) returns None -> full sorted demux
+    bframe_mp4 = tmp_path / "bframe_h264.mp4"
+    write_video(bframe_mp4, frame_times=vfr_times(36), gop_size=12)
+    with av.open(str(bframe_mp4)) as container:
+        rejected = mp4_index_table(
+            container, container.streams.video[0], bframe_mp4, min_size_bytes=0
+        )
+    assert rejected is None
+
+
 def test_walking_forward_inside_a_gop_does_not_re_seek(
     long_gop_video: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

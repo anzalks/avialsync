@@ -29,7 +29,6 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
-import h5py
 import numpy as np
 
 from avialsync.core.errors import MissingColumnError, SourceOpenError
@@ -42,6 +41,7 @@ from avialsync.loaders.aol_trial_stimulus import (
     trial_length,
     ttl_trace,
 )
+from avialsync.loaders.hdf5_io import open_readonly_hdf5
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +58,7 @@ _TIME = "behaviour/encoder/wheel_speed_time"
 def read_wheel_speed(folder: Path) -> tuple[np.ndarray, np.ndarray] | None:
     """``(seconds from the trial's start, rpm)`` from a trial's ``params.mat``, or nothing."""
     try:
-        with h5py.File(folder / "params.mat", "r") as handle:
+        with open_readonly_hdf5(folder / "params.mat") as handle:
             speed = _cell_value(handle, _SPEED)
             times = _cell_value(handle, _TIME)
     except (OSError, KeyError, ValueError):
@@ -80,7 +80,7 @@ def read_wheel_speed(folder: Path) -> tuple[np.ndarray, np.ndarray] | None:
 def has_wheel_speed(folder: Path) -> bool:
     """Whether a trial's ``params.mat`` declares the wheel speed (names only, no samples)."""
     try:
-        with h5py.File(folder / "params.mat", "r") as handle:
+        with open_readonly_hdf5(folder / "params.mat") as handle:
             return _SPEED in handle and _TIME in handle
     except (OSError, ValueError):
         return False

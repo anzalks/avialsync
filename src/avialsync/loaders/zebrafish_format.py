@@ -12,6 +12,7 @@ import h5py
 import numpy as np
 
 from avialsync.core.interval_series import sample_interval_grid
+from avialsync.core.session_time import ABSOLUTE_EPOCH_FLOOR
 from avialsync.loaders.hdf5_io import open_readonly_hdf5
 from avialsync.loaders.joined_parts import probe_video_dimensions as _probe_video_dims
 
@@ -397,3 +398,87 @@ def extract_bout_intervals(m_grp: Any, p_grp: Any, metric_col: str = "") -> np.n
                     m_col = s_col
                 return np.column_stack((s_col, e_col, m_col))
     return None
+
+
+def expand_zebrafish_paths(paths: Any) -> tuple[list[Path], list[Path]]:
+    """Expand single experiment folders, standalone HDF5s, and collection directories."""
+    claimed: list[Path] = []
+    exp_paths: list[Path] = []
+    for path in paths:
+        if is_zebrafish_experiment_dir(path) or (path.is_file() and is_zebrafish_h5_file(path)):
+            claimed.append(path)
+            exp_paths.append(path)
+        elif children := zebrafish_child_experiments(path):
+            claimed.append(path)
+            exp_paths.extend(children)
+    return claimed, list(dict.fromkeys(exp_paths))
+
+
+def align_cross_day_drop(layout: Any, anchor_epoch: float, floor: float) -> Any:
+    """Shift a newly dropped multi-day recording (>24 h apart) onto the open session start."""
+    from dataclasses import replace
+
+    if layout.session_epoch < floor or abs(layout.session_epoch - anchor_epoch) <= 86_400.0:
+        return layout
+    delta = anchor_epoch - layout.session_epoch
+    shifted_items = [
+        replace(it, source_epoch=float(it.source_epoch) + delta)
+        if it.source_epoch is not None
+        else it
+        for it in layout.items
+    ]
+    note = (
+        "Recording date differs by more than 24 h from the open session; "
+        "aligned to session start (0.0 s) so both datasets share one viewable timeline."
+    )
+    return replace(
+        layout,
+        items=shifted_items,
+        session_epoch=anchor_epoch,
+        anchor_epoch=anchor_epoch if layout.anchor_epoch else 0.0,
+        segments=[(s0 + delta, s1 + delta, name) for s0, s1, name in layout.segments],
+        warnings=[*layout.warnings, note],
+    )
+
+
+def build_trial_segments(
+    experiments: Any,
+    exp_starts: Any,
+    session_epoch: float,
+    rebase_back_to_back: bool,
+) -> list[tuple[float, float, str]]:
+    """Build sorted, non-overlapping Unix-epoch trial segments for Data Streams and plots."""
+    if session_epoch < ABSOLUTE_EPOCH_FLOOR:
+        return []
+    raw_segments: list[tuple[float, float, str]] = []
+    if rebase_back_to_back or len(experiments) > 1:
+        for exp, exp_start in zip(experiments, exp_starts, strict=True):
+            if exp.imaging_planes:
+                for plane in exp.imaging_planes:
+                    p0 = session_epoch + exp_start + max(0.0, plane.first_ts - exp.first_ts)
+                    p1 = session_epoch + exp_start + max(0.0, plane.last_ts - exp.first_ts)
+                    if p1 > p0:
+                        raw_segments.append((p0, p1, f"{exp.name} · {plane.plane_label}"))
+            else:
+                s0 = session_epoch + exp_start
+                raw_segments.append((s0, s0 + max(exp.duration, 1e-3), exp.name))
+    else:
+        exp = experiments[0]
+        if exp.imaging_planes:
+            for plane in exp.imaging_planes:
+                for rep in plane.repeats:
+                    if rep.last_ts > rep.first_ts:
+                        raw_segments.append((rep.first_ts, rep.last_ts, plane.plane_label))
+        elif len(exp.behavior_repeats) > 1:
+            for brep in exp.behavior_repeats:
+                if brep.last_ts > brep.first_ts:
+                    raw_segments.append((brep.first_ts, brep.last_ts, brep.repeat_name))
+    raw_segments.sort(key=lambda seg: (seg[0], seg[1]))
+    clean: list[tuple[float, float, str]] = []
+    prev_end = -1.0
+    for start, end, label in raw_segments:
+        clamped_start = max(start, prev_end) if prev_end > 0.0 else start
+        if end > clamped_start + 1e-6:
+            clean.append((clamped_start, end, label))
+            prev_end = end
+    return clean

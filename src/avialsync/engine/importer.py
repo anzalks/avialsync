@@ -469,7 +469,7 @@ class ImportWorker(QObject):
         """
         staging_dir = temp_dir / _STAGING_DIR
         staging_dir.mkdir(parents=True, exist_ok=True)
-        keep_open = len(channel_names) <= 64
+        keep_open = len(channel_names) <= 128
         time_stage = ChannelStage(staging_dir, "_shared_t", keep_open=keep_open)
         value_stages = {
             channel: ChannelStage(staging_dir, channel, allow_float32=True, keep_open=keep_open)

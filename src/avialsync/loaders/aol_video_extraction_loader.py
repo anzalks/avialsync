@@ -187,7 +187,9 @@ class AOLVideoExtractionLoader(TimeSeriesSource):
         self._camera = str(meta.get("camera") or path.stem)
 
         try:
-            import h5py
+            import h5py as _h5py
+
+            del _h5py
         except ImportError as exc:  # pragma: no cover - the dependency is declared
             raise SourceOpenError(
                 f"Reading {path.name} needs h5py: the toolbox writes MATLAB v7.3, which is "
@@ -195,7 +197,9 @@ class AOLVideoExtractionLoader(TimeSeriesSource):
             ) from exc
 
         try:
-            with h5py.File(path, "r") as handle:
+            from avialsync.loaders.hdf5_io import open_readonly_hdf5
+
+            with open_readonly_hdf5(path) as handle:
                 self._read_time_axis(handle, path)
                 self._read_metrics(handle, path)
         except (SourceOpenError, NonMonotonicTimeError):

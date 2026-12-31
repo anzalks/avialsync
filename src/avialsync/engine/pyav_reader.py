@@ -259,15 +259,20 @@ class PyAVReader:
     def _index_table(self) -> tuple[np.ndarray, np.ndarray] | None:
         """The frame table from the container's own index, when it is provably complete.
 
-        An AVI of MJPEG -- every camera on the AOL rig -- carries an index of
-        every frame's timestamp, and its codec never reorders frames, so the
-        index *is* the table a full demux would build: 25 ms to read instead
-        of reading every frame's bytes (0.9 s per 370 MB trial from memory,
-        far longer from a USB drive). Used only when the index has one entry
-        per frame the header declares, none empty, in strictly increasing
-        order; anything else is read in full as before.
+        An AVI of MJPEG -- every camera on the AOL rig -- or a non-reordered
+        MP4/MOV (no B-frames or ``ctts`` composition offsets, verified against
+        leading packets) carries an index of every frame's timestamp, so the
+        index *is* the table a full demux would build: tens of milliseconds to
+        read instead of streaming multi-gigabyte media payloads over USB. Used
+        only when the index has one entry per frame the header declares, none
+        empty, in strictly increasing order; anything else is read in full.
         """
-        if (self._container.format.name or "").split(",")[0] != "avi":
+        fmt = (self._container.format.name or "").split(",")[0]
+        if fmt == "mov":
+            from avialsync.engine.mp4_index import mp4_index_table
+
+            return mp4_index_table(self._container, self._stream, self.path)
+        if fmt != "avi":
             return None
         if (self._stream.codec_context.name or "") != "mjpeg":
             return None

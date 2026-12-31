@@ -32,11 +32,11 @@ class ZebrafishVideoSource(JoinedVideoSource):
 
     @classmethod
     def display_name(cls) -> str:
-        return "Video"
+        return "Video (HDF5 Timestamps)"
 
     @classmethod
     def display_aliases(cls) -> list[str]:
-        return ["Video (Joined Parts)"]
+        return []
 
     @classmethod
     def can_open(cls, path: Path) -> float:

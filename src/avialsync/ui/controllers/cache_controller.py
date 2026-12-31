@@ -85,6 +85,10 @@ def _remove(
     state: SessionState | None = session_controller.build_session_state(window)
     path = window.session_runtime.path
     was_dirty = window.document.is_dirty
+    saved_labels = dict(window.session_runtime.item_labels)
+    saved_groups = dict(window.session_runtime.coverage_groups)
+    saved_epochs = dict(window.timebase.declared_epochs)
+    saved_trials = list(window.timebase.trial_epochs)
     protected_sources = loaded_sources(state) if state is not None and trim else []
     if state is not None and loaded_sources(state) and not trim:
         session_controller.reset_session(window, discard_recovery=False)
@@ -93,6 +97,13 @@ def _remove(
     generation = window.session_runtime.generation
     worker = CacheRemovalWorker(root, folders, trim=trim, protected_sources=protected_sources)
 
+    def _rehydrate_runtime() -> None:
+        window.session_runtime.item_labels.update(saved_labels)
+        window.session_runtime.coverage_groups.update(saved_groups)
+        window.timebase.declared_epochs.update(saved_epochs)
+        if saved_trials:
+            window.show_trial_segments(saved_trials)
+
     def on_finished(report: cache_store.RemovalReport) -> None:
         restored = False
         # A workspace the user opened meanwhile is theirs now; the one this
@@ -100,7 +111,10 @@ def _remove(
         if state is not None and generation == window.session_runtime.generation:
             window.session_runtime.path = path
             window.session_runtime.dirty_after_restore = generation if was_dirty else None
+            _rehydrate_runtime()
             session_controller.restore_session(window, state)
+            if saved_trials:
+                window.show_trial_segments(saved_trials)
             restored = True
         _report(window, report, where, restored)
 
@@ -108,7 +122,10 @@ def _remove(
         if state is not None and generation == window.session_runtime.generation:
             window.session_runtime.path = path
             window.session_runtime.dirty_after_restore = generation if was_dirty else None
+            _rehydrate_runtime()
             session_controller.restore_session(window, state)
+            if saved_trials:
+                window.show_trial_segments(saved_trials)
         window.report_failure(CacheError(message), doing="The cache could not be deleted")
 
     def _wire(thread: QThread) -> None:
