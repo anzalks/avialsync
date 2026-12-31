@@ -487,7 +487,9 @@ class ImagingPane(QWidget):
         planes or inter-plane gaps at boundaries.
         """
         stack = self._sources.get(self.source_choice.currentData())
+        covering_stack: _Stack | None = None
         if stack is not None and self._stack_covers_master(stack, t_master):
+            covering_stack = stack
             times = stack.info.frame_times
             source_time = stack.mapping.to_source(t_master)
             target = frame_index_at(times, source_time) + (1 if direction > 0 else -1)
@@ -496,7 +498,7 @@ class ImagingPane(QWidget):
 
         candidates: list[float] = []
         for cand in self._sources.values():
-            if cand.info.frame_count == 0:
+            if cand is covering_stack or cand.info.frame_count == 0:
                 continue
             c_times = cand.info.frame_times
             src_t = cand.mapping.to_source(t_master)

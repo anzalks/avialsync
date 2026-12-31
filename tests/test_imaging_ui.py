@@ -332,3 +332,119 @@ def test_stopped_reader_threads_are_released_without_connecting_to_them(qtbot):
         assert running.wait(5000)
         imaging_pane._release_finished_threads()
     assert not imaging_pane._ABANDONED & entries
+
+
+def test_slow_imaging_reader_never_starves_under_rapid_cursor_bursts(window, qtbot, tmp_path):
+    """An ImagingSource slower than key-repeat ticks still paints intermediate frames."""
+    import time
+
+    from avialsync.core.source import ImagingMetadata, ImagingSource
+
+    class _SlowSource(ImagingSource):
+        @classmethod
+        def can_open(cls, path: Path) -> float:
+            return 0.0
+
+        def open(self, path: Path, config: dict) -> ImagingMetadata:
+            return ImagingMetadata(
+                frame_count=16,
+                height=24,
+                width=24,
+                dtype="uint8",
+                frame_times=np.arange(16, dtype=np.float64) * 0.25,
+                timing_source="synthetic",
+            )
+
+        def read_frame(self, index: int, channel: int = 0) -> np.ndarray:
+            del channel
+            time.sleep(0.030)
+            return np.full((24, 24), min(255, 20 + index * 15), dtype=np.uint8)
+
+        def close(self) -> None:
+            pass
+
+    dummy = tmp_path / "slow.bin"
+    dummy.write_bytes(b"slow")
+    window.load_imaging(dummy, _SlowSource, {})
+    pane = window.imaging_pane
+    qtbot.waitUntil(lambda: pane._image is not None, timeout=_TIMEOUT)
+
+    seen_statuses: list[str] = []
+    orig_on_frame = pane._on_frame
+
+    def _record(path_s: str, idx: int, img: object) -> None:
+        orig_on_frame(path_s, idx, img)
+        seen_statuses.append(f"f {idx}")
+
+    pane._on_frame = _record  # type: ignore[method-assign]
+    for step_idx in range(1, 13):
+        pane.set_cursor(step_idx * 0.25 + 1e-4)
+        qtbot.wait(8)
+
+    # Intermediate completed frames must have painted while the burst was still in flight!
+    assert len(seen_statuses) >= 2, f"expected live intermediate frames, got {seen_statuses}"
+    qtbot.waitUntil(lambda: "f 12 / 15" in pane.status_label.text(), timeout=_TIMEOUT)
+
+
+def test_out_of_order_multi_stack_probes_keep_playhead_and_step_across_stacks(
+    window, qtbot, tmp_path
+):
+    """Out-of-order multi-stack probes preserve t=0, sort chronologically, and step across."""
+    import time
+
+    from avialsync.core.source import ImagingMetadata, ImagingSource
+
+    class _DelayedMultiStackSource(ImagingSource):
+        @classmethod
+        def can_open(cls, path: Path) -> float:
+            return 0.0
+
+        def open(self, path: Path, config: dict) -> ImagingMetadata:
+            delay_s = float(config.get("probe_delay_s", 0.0))
+            if delay_s > 0.0:
+                time.sleep(delay_s)
+            start_s = float(config["start_s"])
+            return ImagingMetadata(
+                frame_count=6,
+                height=16,
+                width=16,
+                dtype="uint8",
+                frame_times=start_s + np.arange(6, dtype=np.float64) * 0.5,
+                timing_source="synthetic",
+            )
+
+        def read_frame(self, index: int, channel: int = 0) -> np.ndarray:
+            del channel
+            return np.full((16, 16), 40 + index * 20, dtype=np.uint8)
+
+        def close(self) -> None:
+            pass
+
+    early_file = tmp_path / "z_early.bin"
+    late_file = tmp_path / "a_late.bin"
+    early_file.write_bytes(b"early")
+    late_file.write_bytes(b"late")
+
+    # Probe the later stack (50..52.5 s) immediately and the earlier stack (0..2.5 s) after 90 ms.
+    window.load_imaging(
+        late_file, _DelayedMultiStackSource, {"start_s": 50.0, "probe_delay_s": 0.0}
+    )
+    window.load_imaging(
+        early_file, _DelayedMultiStackSource, {"start_s": 0.0, "probe_delay_s": 0.09}
+    )
+    pane = window.imaging_pane
+    qtbot.waitUntil(
+        lambda: len(pane.source_paths()) == 2 and not window.imaging_pending, timeout=_TIMEOUT
+    )
+
+    assert window.clock.state.t == pytest.approx(0.0, abs=1e-4)
+    assert pane.source_choice.itemData(0) == str(early_file)
+    assert pane.source_choice.itemData(1) == str(late_file)
+    assert pane.current_source_path() == str(early_file)
+
+    # Scrubbing into late stack auto-switches; stepping back across gap returns to early stack.
+    window.player.seek(50.0 + 1e-4, exact=True)
+    assert pane.current_source_path() == str(late_file)
+    window.player.step_frame(-1)
+    assert window.clock.state.t == pytest.approx(2.5, abs=1e-3)
+    assert pane.current_source_path() == str(early_file)

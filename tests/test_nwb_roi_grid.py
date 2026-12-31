@@ -106,3 +106,26 @@ def test_the_session_offers_the_grid_beside_the_series(tmp_path: Path) -> None:
     assert grid[0].path == path / _SEGMENTATION.lstrip("/")
     assert "3 ROIs (raw crops)" in grid[0].label
     assert LoaderRegistry().find_best_loader(grid[0].path) is NWBRoiGridSource
+
+
+def test_nwb_full_field_stack_and_roi_grid_expose_polygon_roi_contours(tmp_path: Path) -> None:
+    from avialsync.loaders.nwb_stack import NWBStackSource
+
+    path = write_nwb(tmp_path / "s_contours.nwb")
+    grid_src, grid_meta = _open(path)
+    try:
+        expected_ids = {f"roi{int(i)}" for i in ROI_IDS}
+        assert set(grid_meta.roi_boxes) == expected_ids
+        assert set(grid_meta.roi_contours) == expected_ids
+        assert all(len(poly) >= 4 for poly in grid_meta.roi_contours.values())
+    finally:
+        grid_src.close()
+
+    stack_src = NWBStackSource()
+    stack_meta = stack_src.open(path / "acquisition/TwoPhotonSeries", {})
+    try:
+        assert set(stack_meta.roi_boxes) == expected_ids
+        assert set(stack_meta.roi_contours) == expected_ids
+        assert all(len(poly) >= 4 for poly in stack_meta.roi_contours.values())
+    finally:
+        stack_src.close()

@@ -257,3 +257,204 @@ def test_no_action_inherits_qts_autorepeat_default(window: MainWindow) -> None:
     repeating = {action.text() for action in window._all_actions if action.autoRepeat()}
 
     assert repeating == set(HOLD_TO_SCAN)
+
+
+# -- Populated multi-modal workspace shortcut & focus-release matrix ----
+
+
+@pytest.fixture()
+def populated_window(qtbot, tmp_path):
+    """A workspace populated with video, 2P imaging, and multi-channel sensor cards."""
+    import numpy as np
+    import tifffile
+    from shiboken6 import isValid
+
+    from avialsync.loaders.csv_loader import CSVLoader
+    from avialsync.loaders.imaging_loader import TIFFImagingLoader
+    from tests.util_pyav_fixtures import cfr_times, write_video
+
+    vid = tmp_path / "cam.mp4"
+    write_video(vid, frame_times=cfr_times(20, fps=10.0))
+    tif = tmp_path / "plane.tif"
+    tifffile.imwrite(
+        tif, np.arange(8 * 24 * 32, dtype=np.uint16).reshape(8, 24, 32), photometric="minisblack"
+    )
+    csv_path = tmp_path / "signals.csv"
+    csv_path.write_text(
+        "time,ch_a,ch_b\n0.0,1.0,2.0\n0.5,1.5,2.5\n1.0,2.0,3.0\n1.5,0.5,1.5\n",
+        encoding="utf-8",
+    )
+
+    main = MainWindow()
+    qtbot.addWidget(main)
+    main.resize(1280, 820)
+    main.show()
+    qtbot.waitExposed(main)
+    main._load_video(vid)
+    main.load_imaging(tif, TIFFImagingLoader, {"fps": 4.0})
+    main._start_data_import(
+        csv_path,
+        CSVLoader,
+        pre_config={
+            "auto_resolved": True,
+            "time_column": "time",
+            "time_unit": "s",
+            "selected_channels": ["ch_a", "ch_b"],
+        },
+    )
+    qtbot.waitUntil(
+        lambda: (
+            bool(main.video_grid.pane_paths())
+            and bool(main.imaging_pane.source_paths())
+            and main.imaging_pane._image is not None
+            and len(main.plot_pane.channels) >= 2
+            and not main.import_state.pending
+        ),
+        timeout=10_000,
+    )
+    yield main
+    if isValid(main):
+        main.player.set_playing(False)
+        main.imaging_pane.shutdown()
+        main.plot_pane.clear_sources()
+        main.close()
+
+
+def test_playhead_keys_reach_across_populated_workspace_widgets(
+    populated_window: MainWindow,
+) -> None:
+    """Every dynamically created widget in a loaded session must yield playhead shortcuts."""
+    from avialsync.ui.transport import TimelineOverview
+
+    lane_owned = {Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Home, Qt.Key.Key_End}
+    dead: list[tuple[str, str]] = []
+    probed_widgets = 0
+    for widget in _focusable(populated_window):
+        if not widget.isEnabled():
+            continue
+        counted = False
+        for name, key, modifier in PLAYHEAD_KEYS:
+            if (
+                isinstance(widget, TimelineOverview)
+                and modifier == Qt.KeyboardModifier.NoModifier
+                and key in lane_owned
+            ):
+                continue
+            result = _fires(populated_window, widget, key, modifier)
+            if result is None:
+                break
+            counted = True
+            if not result:
+                dead.append((name, f"{type(widget).__name__}({widget.accessibleName()})"))
+        if counted:
+            probed_widgets += 1
+
+    assert probed_widgets >= 15, f"expected >= 15 populated widgets, got {probed_widgets}"
+    assert not dead, f"Populated widgets swallowed playhead keys: {dead}"
+
+
+def test_single_key_shortcuts_survive_trees_combos_and_readonly_views(
+    populated_window: MainWindow,
+) -> None:
+    """Channel trees, non-editable combos, and numeric fields must not eat single-key shortcuts."""
+    from PySide6.QtWidgets import (
+        QAbstractItemView,
+        QComboBox,
+        QPlainTextEdit,
+        QTextEdit,
+    )
+
+    expected = {"j", "k", "l", "i", "o", "m", "[", "]", "+", "-", "?", *"123456789"}
+    assert expected <= populated_window._letter_shortcuts
+
+    app = QApplication.instance()
+    assert isinstance(app, QApplication)
+
+    key_for_char: dict[str, tuple[Qt.Key, Qt.KeyboardModifier]] = {
+        "j": (Qt.Key.Key_J, Qt.KeyboardModifier.NoModifier),
+        "k": (Qt.Key.Key_K, Qt.KeyboardModifier.NoModifier),
+        "l": (Qt.Key.Key_L, Qt.KeyboardModifier.NoModifier),
+        "i": (Qt.Key.Key_I, Qt.KeyboardModifier.NoModifier),
+        "o": (Qt.Key.Key_O, Qt.KeyboardModifier.NoModifier),
+        "m": (Qt.Key.Key_M, Qt.KeyboardModifier.NoModifier),
+        "[": (Qt.Key.Key_BracketLeft, Qt.KeyboardModifier.NoModifier),
+        "]": (Qt.Key.Key_BracketRight, Qt.KeyboardModifier.NoModifier),
+        "1": (Qt.Key.Key_1, Qt.KeyboardModifier.NoModifier),
+    }
+
+    candidates = [
+        w
+        for w in _focusable(populated_window)
+        if w.isEnabled()
+        and (
+            (isinstance(w, QAbstractItemView) and w.state() != QAbstractItemView.State.EditingState)
+            or (isinstance(w, QComboBox) and not w.isEditable())
+            or (isinstance(w, (QTextEdit, QPlainTextEdit)) and w.isReadOnly())
+        )
+    ]
+    assert any(isinstance(w, QAbstractItemView) for w in candidates), "channel tree must be probed"
+    assert any(isinstance(w, QComboBox) for w in candidates), "combo boxes must be probed"
+
+    dead: list[tuple[str, str]] = []
+    for widget in candidates:
+        for label, (qt_key, mod) in key_for_char.items():
+            res = _fires(populated_window, widget, qt_key, mod)
+            if res is False:
+                dead.append((label, f"{type(widget).__name__}({widget.accessibleName()})"))
+    assert not dead, f"Single-key shortcuts swallowed by non-editing widgets: {dead}"
+
+
+def test_editor_focus_releases_on_escape_return_clear_and_all_canvas_clicks(
+    populated_window: MainWindow, qtbot
+) -> None:
+    """Typing in sidebar filters must never permanently trap arrow or single-key shortcuts."""
+    app = QApplication.instance()
+    assert isinstance(app, QApplication)
+    filt = populated_window.sidebar._source_filter
+    video_surface = populated_window.video_grid.panes[0].surface
+    imaging_view = populated_window.imaging_pane.frame_label
+    plot_viewport = populated_window.plot_pane.graphics_layout.viewport()
+
+    for target_name, canvas in (
+        ("video", video_surface),
+        ("imaging", imaging_view),
+        ("plot", plot_viewport),
+    ):
+        filt.setFocus(Qt.FocusReason.MouseFocusReason)
+        QTest.keyClicks(filt, "ch")
+        app.processEvents()
+        assert filt.hasFocus() and filt.isModified()
+        qtbot.mouseClick(canvas, Qt.MouseButton.LeftButton)
+        app.processEvents()
+        assert not filt.hasFocus(), f"clicking {target_name} must release sidebar filter focus"
+        assert _fires(
+            populated_window,
+            app.focusWidget() or populated_window,
+            Qt.Key.Key_Right,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        filt.clear()
+
+    # Escape, Return, and clearing text each reset modified state and restore shortcut reach
+    for gesture in ("escape", "return", "clear"):
+        filt.setFocus(Qt.FocusReason.MouseFocusReason)
+        QTest.keyClicks(filt, "ch")
+        app.processEvents()
+        assert filt.isModified()
+        if gesture == "escape":
+            QTest.keyClick(filt, Qt.Key.Key_Escape)
+        elif gesture == "return":
+            QTest.keyClick(filt, Qt.Key.Key_Return)
+        else:
+            filt.clear()
+        app.processEvents()
+        assert not filt.isModified(), f"{gesture} must clear QLineEdit.isModified()"
+        if gesture in ("escape", "return"):
+            assert not filt.hasFocus(), f"{gesture} must release filter focus"
+        assert _fires(
+            populated_window,
+            app.focusWidget() or populated_window,
+            Qt.Key.Key_Right,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        filt.clear()
