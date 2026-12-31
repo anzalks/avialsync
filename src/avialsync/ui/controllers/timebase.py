@@ -46,6 +46,8 @@ class SessionTimebase:
     #: drawn against whatever master zero is in force (:func:`draw_trial_segments`).
     trial_epochs: list[tuple[float, float, str]] = field(default_factory=list)
     time_mode: TimeDisplayMode = TimeDisplayMode.RELATIVE
+    #: True when an async probe temporarily clamped an idle t=0 playhead above 0.
+    playhead_auto_clamped: bool = False
 
     def forget_placements(self) -> None:
         """Drop every placement and declared epoch.
@@ -56,6 +58,7 @@ class SessionTimebase:
         """
         self.base_offsets.clear()
         self.declared_epochs.clear()
+        self.playhead_auto_clamped = False
 
 
 def adopt_session_start(window: MainWindow, source_start: float) -> float:
@@ -177,3 +180,49 @@ def set_time_mode(window: MainWindow, mode: TimeDisplayMode) -> None:
     publish_session_epoch(window)
     window.transport.set_time(window.clock.state.t)
     window.time_mode_changed.emit(mode)
+
+
+def apply_timeline_bounds(window: MainWindow, bounds: tuple[float, float]) -> None:
+    """Publish one master-time range to the clock, plot pane, and transport.
+
+    Restores an idle ``0.0 s`` playhead when a later async source probed first
+    and temporarily clamped ``clock.state.t`` above zero before earlier sources
+    arrived.
+    """
+    prev = window.clock.state
+    tb = window.timebase
+    loading_more = bool(
+        window.video_load_state.pending or window.import_state.pending or window.imaging_pending
+    )
+    if not prev.playing and prev.t == 0.0 and bounds[0] > 0.0 and loading_more:
+        tb.playhead_auto_clamped = True
+    restore_early = (
+        tb.playhead_auto_clamped
+        and not prev.playing
+        and bounds[0] < prev.bounds[0]
+        and abs(prev.t - prev.bounds[0]) <= 1e-5
+    )
+    window.clock.set_bounds(*bounds)
+    if restore_early:
+        target = max(0.0, bounds[0])
+        if target <= 0.0 or not loading_more:
+            tb.playhead_auto_clamped = False
+        window.clock.seek(target)
+    elif not loading_more:
+        tb.playhead_auto_clamped = False
+    window.plot_pane.set_timeline_bounds(*bounds)
+    window.transport.set_bounds(*bounds)
+    window.transport.set_time(window.clock.state.t)
+    if restore_early:
+        window.player.seek(window.clock.state.t, exact=True)
+    if (
+        not loading_more
+        and not window.clock.state.playing
+        and window.clock.state.t <= 0.0
+        and not window.video_grid.pane_paths()
+        and bool(window.imaging_pane.source_paths())
+        and not window.imaging_pane.has_data_at(window.clock.state.t)
+    ):
+        earliest_img = window.imaging_pane.earliest_master_start()
+        if earliest_img is not None and 0.0 < earliest_img <= 5.0:
+            window.player.seek(earliest_img + 1e-7, exact=True)

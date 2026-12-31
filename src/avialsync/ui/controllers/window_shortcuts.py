@@ -182,6 +182,14 @@ def refresh_letter_shortcuts(actions: Sequence[QAction], letters: set[str]) -> N
                 letters.add(shortcut.lower())
 
 
+def restore_workspace_focus(owner: QWidget) -> None:
+    """Give *owner* keyboard focus when loaded data hides the welcome screen."""
+    app = QApplication.instance()
+    focus = app.focusWidget() if isinstance(app, QApplication) else None
+    if focus is None or not focus.isVisible():
+        owner.setFocus()
+
+
 def _has_open_popup_or_modal(app: object) -> bool:
     if not isinstance(app, QApplication):
         return False

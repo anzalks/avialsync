@@ -481,7 +481,6 @@ class MainWindow(QMainWindow):
             imaging_integration.install(self, self.tracking_3d_pane)
         )
         self.imaging_pending: set[str] = set()
-        self._playhead_auto_clamped = False
         self.tracking_3d_pane.canvas.set_custom_point_source(
             lambda t: custom_marker_controller.points_at(self, t)
         )
@@ -829,10 +828,7 @@ class MainWindow(QMainWindow):
         empty_state.setVisible(nothing_loaded)
         self.video_grid.refresh_empty()
         if not nothing_loaded:
-            app = QApplication.instance()
-            focus = app.focusWidget() if isinstance(app, QApplication) else None
-            if focus is None or not focus.isVisible():
-                self.setFocus()
+            window_shortcuts.restore_workspace_focus(self)
         if hasattr(self, "readout_panel"):
             self.readout_panel.empty_note.button.setVisible(not nothing_loaded)
         if hasattr(self, "message_panel"):
@@ -1213,7 +1209,7 @@ class MainWindow(QMainWindow):
     def reset_transient_ui_state(self) -> None:
         """Clear transient playback, bout, plot-mode, and suspect-cache state."""
         self._suspect_cache = None
-        self._playhead_auto_clamped = False
+        self.timebase.playhead_auto_clamped = False
         reset_transient_dialogs_and_readouts(self)
         self.reprojection_selection.clear()
         self.prop_tracking_selection.clear()
@@ -2286,47 +2282,5 @@ class MainWindow(QMainWindow):
         self._apply_bounds(self.transport.coverage_span() or (0.0, 0.0))
 
     def _apply_bounds(self, bounds: tuple[float, float]) -> None:
-        """Publish one master-time range to the clock and everything drawing it.
-
-        The playhead is redrawn at the time the clock actually holds. It used
-        to be redrawn at the new *start*, which moved the transport readout,
-        the slider and the overview cursor to a time playback was not at: the
-        next click on the slider then seeked relative to a position the user
-        had never chosen.
-        """
-        prev = self.clock.state
-        loading_more = bool(
-            self.video_load_state.pending or self.import_state.pending or self.imaging_pending
-        )
-        if not prev.playing and prev.t == 0.0 and bounds[0] > 0.0 and loading_more:
-            self._playhead_auto_clamped = True
-        restore_early = (
-            self._playhead_auto_clamped
-            and not prev.playing
-            and bounds[0] < prev.bounds[0]
-            and abs(prev.t - prev.bounds[0]) <= 1e-5
-        )
-        self.clock.set_bounds(*bounds)
-        if restore_early:
-            target = max(0.0, bounds[0])
-            if target <= 0.0 or not loading_more:
-                self._playhead_auto_clamped = False
-            self.clock.seek(target)
-        elif not loading_more:
-            self._playhead_auto_clamped = False
-        self.plot_pane.set_timeline_bounds(*bounds)
-        self.transport.set_bounds(*bounds)
-        self.transport.set_time(self.clock.state.t)
-        if restore_early:
-            self.player.seek(self.clock.state.t, exact=True)
-        if (
-            not loading_more
-            and not self.clock.state.playing
-            and self.clock.state.t <= 0.0
-            and not self.video_grid.pane_paths()
-            and bool(self.imaging_pane.source_paths())
-            and not self.imaging_pane.has_data_at(self.clock.state.t)
-        ):
-            earliest_img = self.imaging_pane.earliest_master_start()
-            if earliest_img is not None and 0.0 < earliest_img <= 5.0:
-                self.player.seek(earliest_img + 1e-7, exact=True)
+        """Publish one master-time range to the clock and everything drawing it."""
+        timebase.apply_timeline_bounds(self, bounds)
