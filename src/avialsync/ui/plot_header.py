@@ -122,6 +122,8 @@ class PlotHeader(QWidget):
             self.view_mode_combo,
             self.reset_button,
         )
+        for control in self._action_controls:
+            control.setFocusPolicy(Qt.FocusPolicy.TabFocus)
 
     def insert_span_control(self, control: QWidget) -> None:
         """Place the existing time-span editor in this plots control bar."""

@@ -122,6 +122,7 @@ class ImagingPane(QWidget):
         layout.setContentsMargins(gap, gap, gap, gap)
         layout.setSpacing(gap)
         self.source_choice = QComboBox(self)
+        self.source_choice.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.source_choice.setAccessibleName(tr("Imaging source"))
         self.source_choice.setAccessibleDescription(tr("Choose the imaging stack to display"))
         self.source_choice.currentIndexChanged.connect(self._activate_selected)
@@ -173,6 +174,7 @@ class ImagingPane(QWidget):
         self._axes_label = QLabel(tr("Axes"), row_widget)
         row.addWidget(self._axes_label)
         self.axes_choice = QComboBox(row_widget)
+        self.axes_choice.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.axes_choice.setAccessibleName(tr("Imaging axis order"))
         self.axes_choice.setAccessibleDescription(
             tr("Choose which dimension of the stack is time, channels or depth")
@@ -189,8 +191,15 @@ class ImagingPane(QWidget):
         self.plane_spin.setAccessibleDescription(tr("Depth plane of the stack to show"))
         self.plane_spin.setKeyboardTracking(False)
         self.plane_spin.valueChanged.connect(self._plane_picked)
+        self.plane_spin.editingFinished.connect(self._release_plane_spin_focus)
         row.addWidget(self.plane_spin)
         row_widget.setVisible(False)
+
+    @Slot()
+    def _release_plane_spin_focus(self) -> None:
+        if (le := self.plane_spin.lineEdit()) is not None:
+            le.setModified(False)
+        self.frame_label.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _show_layout(self, stack: _Stack) -> None:
         """Offer the other readings of *stack*'s dimensions, if it has any."""
@@ -467,26 +476,48 @@ class ImagingPane(QWidget):
     # ── following the clock ──────────────────────────────────────────
 
     def frame_step_master_target(self, t_master: float, direction: int) -> float | None:
-        """Master time of the shown stack's neighbouring frame, or ``None`` at an end.
+        """Master time of the neighbouring acquired frame across registered imaging stacks.
 
-        The same authority that picks the frame shown names the next one
-        (``frame_index_at``), so stepping with only imaging loaded lands on
-        each acquired frame in turn, as stepping a video does.
+        Follows the active stack while inside its span so overlapping stacks keep
+        the user's plane selection, and bridges seamlessly across sequential
+        planes or inter-plane gaps at boundaries.
         """
         stack = self._sources.get(self.source_choice.currentData())
-        if stack is None or stack.info.frame_count == 0:
-            return None
-        times = stack.info.frame_times
-        source_time = stack.mapping.to_source(t_master)
-        if source_time < times[0]:
-            target = 0 if direction > 0 else None
-        else:
+        if stack is not None and self._stack_covers_master(stack, t_master):
+            times = stack.info.frame_times
+            source_time = stack.mapping.to_source(t_master)
             target = frame_index_at(times, source_time) + (1 if direction > 0 else -1)
-        if target is None or not 0 <= target < len(times):
+            if 0 <= target < len(times):
+                return float(stack.mapping.to_master(float(times[target]))) + 1e-7
+
+        candidates: list[float] = []
+        for cand in self._sources.values():
+            if cand.info.frame_count == 0:
+                continue
+            c_times = cand.info.frame_times
+            src_t = cand.mapping.to_source(t_master)
+            if direction > 0:
+                idx = int(np.searchsorted(c_times, src_t, side="right"))
+                while (
+                    idx < len(c_times)
+                    and float(cand.mapping.to_master(float(c_times[idx]))) <= t_master + 1e-6
+                ):
+                    idx += 1
+                if idx < len(c_times):
+                    candidates.append(float(cand.mapping.to_master(float(c_times[idx]))))
+            else:
+                idx = min(len(c_times) - 1, int(np.searchsorted(c_times, src_t, side="right")))
+                while (
+                    idx >= 0
+                    and float(cand.mapping.to_master(float(c_times[idx]))) >= t_master - 1e-6
+                ):
+                    idx -= 1
+                if idx >= 0:
+                    candidates.append(float(cand.mapping.to_master(float(c_times[idx]))))
+        if not candidates:
             return None
-        # A hair past the frame's own time, so float round trips cannot land
-        # on the instant before it and show the previous frame.
-        return float(stack.mapping.to_master(float(times[target]))) + 1e-7
+        chosen = min(candidates) if direction > 0 else max(candidates)
+        return chosen + 1e-7
 
     def set_cursor(self, t_master: float) -> None:
         """Request the presentation plane containing this master instant."""

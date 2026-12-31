@@ -168,6 +168,7 @@ class PlotCanvasNavigator(QObject):
     def _handle_press(
         self, graphics: pg.GraphicsLayoutWidget, viewport: QWidget, event: QMouseEvent
     ) -> bool:
+        self._pane.setFocus(Qt.FocusReason.MouseFocusReason)
         is_pan = event.button() == Qt.MouseButton.MiddleButton or (
             event.button() == Qt.MouseButton.LeftButton
             and bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)

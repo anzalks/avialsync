@@ -170,12 +170,14 @@ class SweepWindowControl(QWidget):
         self.unit_combo.setToolTip(
             tr("Choose the adjustment unit without changing the current duration")
         )
+        self.unit_combo.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.unit_combo.currentIndexChanged.connect(self._on_unit_changed)
         self.unit_combo.activated.connect(self._release_editor_focus)
         field_layout.addWidget(self.unit_combo)
         layout.addWidget(self.span_field)
 
         self.slider = QSlider(Qt.Orientation.Horizontal, self)
+        self.slider.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.slider.setRange(1, self._SLIDER_STEPS)
         self.slider.setMinimumWidth(84)
         self.slider.setAccessibleName(tr("Shared plot window slider"))
@@ -423,6 +425,8 @@ class SweepWindowControl(QWidget):
 
     def _release_editor_focus(self) -> None:
         """Return accepted editor input to the containing playback surface."""
+        if (le := self.limit_spin.lineEdit()) is not None:
+            le.setModified(False)
         target = self._focus_target() if self._focus_target is not None else None
         if target is not None:
             target.setFocus(Qt.FocusReason.OtherFocusReason)

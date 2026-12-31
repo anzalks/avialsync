@@ -13,7 +13,16 @@ from typing import Any
 
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QAction, QKeyEvent, QKeySequence, QValidator
-from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QLineEdit, QWidget
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QAbstractSpinBox,
+    QApplication,
+    QComboBox,
+    QLineEdit,
+    QPlainTextEdit,
+    QTextEdit,
+    QWidget,
+)
 
 from avialsync.core.timeline import MasterClock
 from avialsync.engine.player import Player
@@ -70,7 +79,7 @@ class KeyboardActions:
         self.context.actions.append(action)
         for sequence in action.shortcuts():
             shortcut = sequence.toString()
-            if len(shortcut) == 1 and shortcut.isalpha():
+            if len(shortcut) == 1 and shortcut.isprintable():
                 self.context.letters.add(shortcut.lower())
         return action
 
@@ -164,19 +173,31 @@ class KeyboardActions:
 
 
 def refresh_letter_shortcuts(actions: Sequence[QAction], letters: set[str]) -> None:
-    """Rebuild *letters* from every current single-letter shortcut on *actions*."""
+    """Rebuild *letters* from every current single-character shortcut on *actions*."""
     letters.clear()
     for action in actions:
         for sequence in action.shortcuts():
             shortcut = sequence.toString()
-            if len(shortcut) == 1 and shortcut.isalpha():
+            if len(shortcut) == 1 and shortcut.isprintable():
                 letters.add(shortcut.lower())
+
+
+def _has_open_popup_or_modal(app: object) -> bool:
+    if not isinstance(app, QApplication):
+        return False
+    return app.activePopupWidget() is not None or app.activeModalWidget() is not None
 
 
 def _belongs_to_workspace(owner: QWidget, focus: QWidget | None) -> bool:
     """Return whether *focus* sits inside *owner* or one of its detached panes."""
     if focus is None:
-        return False
+        app = QApplication.instance()
+        active = app.activeWindow() if isinstance(app, QApplication) else None
+        if active is None:
+            return owner.isVisible()
+        return active is owner or (
+            active.parent() is owner and bool(active.property("av_workspace_window"))
+        )
     top = focus.window()
     return top is owner or (top.parent() is owner and bool(top.property("av_workspace_window")))
 
@@ -186,20 +207,31 @@ def reserve_playhead_key(owner: QWidget, event: QEvent) -> bool:
     if not isinstance(event, QKeyEvent) or event.key() not in _PLAYHEAD_KEYS:
         return False
     app = QApplication.instance()
-    focus = app.focusWidget() if isinstance(app, QApplication) else None
-    if focus is None or not _belongs_to_workspace(owner, focus):
+    if _has_open_popup_or_modal(app):
         return False
+    focus = app.focusWidget() if isinstance(app, QApplication) else None
+    if not _belongs_to_workspace(owner, focus):
+        return False
+    if focus is None:
+        return True
     return event.key() == Qt.Key.Key_Space or not _is_mid_edit(focus)
 
 
 def reserve_letter_shortcut(owner: QWidget, letters: set[str], event: QEvent) -> bool:
-    """Return letters only from editors whose own validator would reject them."""
+    """Reclaim single-key shortcuts from non-editors and editors rejecting the character."""
     if not isinstance(event, QKeyEvent) or event.text().lower() not in letters:
         return False
-    app = QApplication.instance()
-    focus = app.focusWidget() if isinstance(app, QApplication) else None
-    if focus is None or not _belongs_to_workspace(owner, focus):
+    mods = event.modifiers() & ~Qt.KeyboardModifier.ShiftModifier
+    if mods != Qt.KeyboardModifier.NoModifier:
         return False
+    app = QApplication.instance()
+    if _has_open_popup_or_modal(app):
+        return False
+    focus = app.focusWidget() if isinstance(app, QApplication) else None
+    if not _belongs_to_workspace(owner, focus):
+        return False
+    if focus is None:
+        return True
     return _editor_rejects_text(focus, event.text())
 
 
@@ -256,6 +288,15 @@ def _editor_rejects_text(widget: QWidget, text: str) -> bool:
         position = widget.cursorPosition()
         candidate = current[:position] + text + current[position:]
         return _validates_as_invalid(validator.validate(candidate, position + 1))
+    if isinstance(widget, (QTextEdit, QPlainTextEdit)):
+        return bool(widget.isReadOnly())
+    if isinstance(widget, QComboBox):
+        combo_edit = widget.lineEdit()
+        if widget.isEditable() and combo_edit is not None:
+            return _editor_rejects_text(combo_edit, text)
+        return True
+    if isinstance(widget, QAbstractItemView):
+        return widget.state() != QAbstractItemView.State.EditingState
     return False
 
 

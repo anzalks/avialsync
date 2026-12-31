@@ -234,3 +234,109 @@ def test_mainwindow_end_to_end_joined_multi_trial_video(qtbot, tmp_path: Path) -
     qtbot.waitUntil(lambda: pane.surface.video_size == (192, 192), timeout=4000)
 
     window.plot_pane.clear_sources()
+    window.close()
+
+
+def test_multiplane_keyboard_stepping_and_focus_release(qtbot, tmp_path: Path) -> None:
+    import pytest
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+
+    from avialsync.ui.controllers.drop_controller import apply_session_layout
+    from avialsync.ui.main_window import MainWindow
+    from avialsync.ui.sidebar import SensorInfoWidget
+
+    registry = LoaderRegistry(plugin_dirs=[])
+    img_dir = build_2p_imaging_dir(
+        tmp_path / "m_keys", include_main_h5=True, include_curated_csv=True
+    )
+    img_layout = ZebrafishSessionSource().scan(img_dir, registry)
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.resize(1100, 720)
+    window.show()
+    qtbot.waitExposed(window)
+
+    apply_session_layout(window, img_layout)
+    for item in img_layout.items:
+        if "_exclusive_group" in item.config:
+            continue
+        window._route_import_candidate(item.path, item.loader, dict(item.config))
+
+    qtbot.waitUntil(
+        lambda: (
+            len(window.imaging_pane.source_paths()) == 2
+            and window.import_state.active_thread is None
+            and not window.import_state.pending
+            and not window.plot_pane._pending_rows
+            and window.imaging_pane._image is not None
+        ),
+        timeout=8000,
+    )
+    app = QApplication.instance()
+    assert isinstance(app, QApplication)
+
+    # 1. Multi-plane Left/Right stepping bridges z001 -> z000 -> z001 and switches active stack
+    assert "z001" in str(window.imaging_pane.current_source_path())
+    window.player.seek(7.5 + 1e-7, exact=True)  # last frame of z001 (16 frames * 0.5 s)
+    assert "z001" in str(window.imaging_pane.current_source_path())
+
+    QTest.keyClick(app.focusWidget() or window, Qt.Key.Key_Right)
+    app.processEvents()
+    assert window.clock.state.t == pytest.approx(55.0, abs=1e-3)
+    assert "z000" in str(window.imaging_pane.current_source_path())
+
+    QTest.keyClick(app.focusWidget() or window, Qt.Key.Key_Left)
+    app.processEvents()
+    assert window.clock.state.t == pytest.approx(7.5, abs=1e-3)
+    assert "z001" in str(window.imaging_pane.current_source_path())
+
+    # 2. Typing in sidebar filter and clicking 2P image releases editor focus for arrow stepping
+    filt = window.sidebar._source_filter
+    filt.setFocus(Qt.FocusReason.MouseFocusReason)
+    QTest.keyClicks(filt, "roi")
+    app.processEvents()
+    assert filt.hasFocus() and filt.isModified()
+
+    qtbot.mouseClick(window.imaging_pane.frame_label, Qt.MouseButton.LeftButton)
+    app.processEvents()
+    assert not filt.hasFocus()
+    t_before = window.clock.state.t
+    QTest.keyClick(app.focusWidget() or window, Qt.Key.Key_Left)
+    app.processEvents()
+    assert window.clock.state.t == pytest.approx(t_before - 0.5, abs=1e-3)
+
+    # 3. Escape exits sidebar filter and clears modified state so playhead & letter keys work
+    filt.setFocus(Qt.FocusReason.MouseFocusReason)
+    QTest.keyClicks(filt, "z1")
+    app.processEvents()
+    assert filt.hasFocus() and filt.isModified()
+    QTest.keyClick(filt, Qt.Key.Key_Escape)
+    app.processEvents()
+    assert not filt.hasFocus() and not filt.isModified()
+    filt.clear()
+
+    # 4. Channel tree and non-editable QComboBox yield single-key shortcuts ([ / L / K)
+    sensor_cards = window.sidebar.findChildren(SensorInfoWidget)
+    assert sensor_cards
+    tree = sensor_cards[0].tree
+    tree.setFocus(Qt.FocusReason.MouseFocusReason)
+    app.processEvents()
+    QTest.keyClick(tree, Qt.Key.Key_BracketLeft)
+    app.processEvents()
+    assert window.transport._ab_in_t is not None
+
+    window.imaging_pane.source_choice.setFocus(Qt.FocusReason.MouseFocusReason)
+    app.processEvents()
+    QTest.keyClick(window.imaging_pane.source_choice, Qt.Key.Key_L)
+    app.processEvents()
+    assert window.clock.state.playing
+    QTest.keyClick(window.imaging_pane.source_choice, Qt.Key.Key_K)
+    app.processEvents()
+    assert not window.clock.state.playing
+
+    window.imaging_pane.shutdown()
+    window.plot_pane.clear_sources()
+    window.close()

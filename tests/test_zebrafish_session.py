@@ -494,6 +494,12 @@ def test_2p_imaging_cellpose_curated_csv_and_preprocessed_only_fallback(tmp_path
         "stim_luminance_on",
         "swim_bout_active",
     } <= ch_names
+    # Preprocessed pandas datetime64[ns] timestamps rebase to >= 0.0 s (never -1.7e9)
+    bout_t = np.concatenate([t for t, _v in beh_src.read_chunks("swim_bout_active")])
+    tail_t = np.concatenate([t for t, _v in beh_src.read_chunks("tail_tip_deflection")])
+    assert float(bout_t[0]) >= 0.0
+    assert float(tail_t[0]) >= 0.0
+    assert np.all(np.diff(bout_t) > 0.0)
 
     # Enclosed container paths produce distinct valid cache keys and reject missing containers
     cm = CacheManager(root=tmp_path / "cache_root")

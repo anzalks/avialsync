@@ -397,6 +397,7 @@ class PlotInteractionController:
 
     def on_scene_clicked(self, event: Any, scene: object = None) -> None:
         """Seek on left-clicks and show actions for right-clicks in visible rows."""
+        self._pane.setFocus(Qt.FocusReason.MouseFocusReason)
         nav = getattr(self._pane, "_navigator", None)
         if nav is not None and nav.suppress_click:
             nav.suppress_click = False

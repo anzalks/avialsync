@@ -48,6 +48,7 @@ class ImagingFrameView(QWidget):
         # holds the pane at the size of the last frame shown.
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.setMinimumSize(80, 80)
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setMouseTracking(True)
         self._image: QImage | None = None
         self._message = ""
@@ -315,6 +316,7 @@ class ImagingFrameView(QWidget):
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         """Start middle or Ctrl/Shift+left pan when magnified, or report an ROI/pixel click."""
+        self.setFocus(Qt.FocusReason.MouseFocusReason)
         if self._starts_pan(event):
             self._pan_origin = event.position()
             self._pan_button = event.button()

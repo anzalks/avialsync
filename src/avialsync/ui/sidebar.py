@@ -342,6 +342,10 @@ class SensorInfoWidget(QFrame):
         )
         self._external_filter = ""
         self._filter.textChanged.connect(self._on_local_filter_changed)
+        self._filter.textChanged.connect(
+            lambda txt: self._filter.setModified(False) if not txt else None
+        )
+        self._filter.returnPressed.connect(self._release_local_filter_focus)
         if len(channels) > _FILTER_THRESHOLD:
             layout.addWidget(self._filter)
         else:
@@ -672,6 +676,11 @@ class SensorInfoWidget(QFrame):
                 )
             finally:
                 self.last_group_before = None
+
+    def _release_local_filter_focus(self) -> None:
+        self._filter.setModified(False)
+        self._filter.clearFocus()
+        self.window().setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _leaf_channel(self, item: QTreeWidgetItem) -> str | None:
         """Return canonical channel ID when *item* is one of our leaf items."""
@@ -1297,6 +1306,10 @@ class SidebarPane(QWidget):
             tr("Search source names and channel names across the inspector.")
         )
         self._source_filter.textChanged.connect(self._apply_source_filter)
+        self._source_filter.textChanged.connect(
+            lambda txt: self._source_filter.setModified(False) if not txt else None
+        )
+        self._source_filter.returnPressed.connect(self._release_source_filter_focus)
         self.content_layout.addWidget(self._source_filter)
 
         # Row 2: Videos (Grid View toggle lives in ViewToolbar below the videos)
@@ -1753,3 +1766,8 @@ class SidebarPane(QWidget):
             if True and w.path == path:
                 w.set_inspection(inspection)
                 break
+
+    def _release_source_filter_focus(self) -> None:
+        self._source_filter.setModified(False)
+        self._source_filter.clearFocus()
+        self.window().setFocus(Qt.FocusReason.OtherFocusReason)

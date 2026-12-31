@@ -120,6 +120,8 @@ class _ChannelRow:
             tr("Narrow the display window for more contrast, widen it for less"),
         )
         self.widgets = (self.shown, self.color, self.brightness, self.contrast)
+        for widget in self.widgets:
+            widget.setFocusPolicy(Qt.FocusPolicy.TabFocus)
 
     @staticmethod
     def _slider(parent: QWidget, name: str, description: str) -> QSlider:
@@ -212,6 +214,7 @@ class ImagingControls(QWidget):
             tr("Centred on the current frame, so averaging never shifts an event in time")
         )
         self.average.valueChanged.connect(self._on_average)
+        self.average.editingFinished.connect(self._release_average_focus)
         average_row.addWidget(self.average)
         self.projection_combo = QComboBox(self)
         self.projection_combo.addItem(tr("Mean"), PROJECTION_MEAN)
@@ -243,7 +246,23 @@ class ImagingControls(QWidget):
         average_row.addWidget(self.all_rois_check)
         average_row.addStretch(1)
         self._add_level_buttons(average_row)
+        for control in (
+            self.projection_combo,
+            self.clipping_check,
+            self.all_rois_check,
+            self.auto_button,
+            self.full_range_button,
+        ):
+            control.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         return average_row
+
+    @Slot()
+    def _release_average_focus(self) -> None:
+        if (le := self.average.lineEdit()) is not None:
+            le.setModified(False)
+        host = self.parentWidget()
+        if host is not None:
+            host.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _add_level_buttons(self, average_row: QHBoxLayout) -> None:
         # Auto and Full range, the same pair the video's Display Levels offers.

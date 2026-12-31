@@ -194,6 +194,9 @@ def commit_on_edit(spin: QDoubleSpinBox) -> None:
     decided". The digits in between are not decisions.
     """
     spin.setKeyboardTracking(False)
+    spin.editingFinished.connect(
+        lambda s=spin: le.setModified(False) if (le := s.lineEdit()) is not None else None
+    )
 
 
 def show_value(spin: QDoubleSpinBox, value: float) -> None:

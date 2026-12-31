@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QKeyEvent
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QLineEdit, QWidget
 
 from avialsync.core.physical_props import BallProp, BeltProp
 from avialsync.ui import prop_context
@@ -179,6 +179,15 @@ def handle_escape_key(window: MainWindow, watched: QObject, event: QEvent) -> bo
     act_fix = getattr(window, "_act_fix_tracker", None)
     if act_fix is not None and act_fix.isChecked():
         act_fix.setChecked(False)
+        return True
+    focus = app.focusWidget() if isinstance(app, QApplication) else None
+    if isinstance(focus, (QLineEdit, QAbstractSpinBox)) and _belongs_to_window(window, focus):
+        if isinstance(focus, QLineEdit):
+            focus.setModified(False)
+        elif (le := focus.lineEdit()) is not None:
+            le.setModified(False)
+        focus.clearFocus()
+        window.setFocus(Qt.FocusReason.ShortcutFocusReason)
         return True
     return False
 

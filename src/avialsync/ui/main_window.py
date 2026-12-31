@@ -828,6 +828,11 @@ class MainWindow(QMainWindow):
         nothing_loaded = not self._anything_loaded()
         empty_state.setVisible(nothing_loaded)
         self.video_grid.refresh_empty()
+        if not nothing_loaded:
+            app = QApplication.instance()
+            focus = app.focusWidget() if isinstance(app, QApplication) else None
+            if focus is None or not focus.isVisible():
+                self.setFocus()
         if hasattr(self, "readout_panel"):
             self.readout_panel.empty_note.button.setVisible(not nothing_loaded)
         if hasattr(self, "message_panel"):
