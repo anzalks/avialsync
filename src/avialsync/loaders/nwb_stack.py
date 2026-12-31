@@ -19,6 +19,7 @@ from avialsync.core.errors import SourceOpenError
 from avialsync.core.source import ImagingMetadata, ImagingSource
 from avialsync.loaders import nwb_format, nwb_read
 from avialsync.loaders.nwb_format import SeriesInfo
+from avialsync.loaders.nwb_roi_grid import plane_rois_for_series
 from avialsync.loaders.nwb_storage import children, is_group
 
 #: Series whose third frame axis is depth. NWB stores an imaging frame as
@@ -73,6 +74,7 @@ class NWBStackSource(ImagingSource):
             self._info = info
             height, width = info.frame_shape[:2]
             channels = self._channel_count(info)
+            roi_boxes, roi_contours = plane_rois_for_series(container, self._handle, info)
             return ImagingMetadata(
                 frame_count=len(self._frames),
                 height=height,
@@ -84,6 +86,8 @@ class NWBStackSource(ImagingSource):
                 channel_count=channels,
                 depth_planes=info.frame_shape[2] if self._depth is not None else 1,
                 channel_names=self._channel_names(info),
+                roi_boxes=roi_boxes,
+                roi_contours=roi_contours,
             )
         except BaseException:
             self.close()

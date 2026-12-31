@@ -31,13 +31,14 @@ from typing import Any
 import numpy as np
 
 from avialsync.core.errors import SourceOpenError
+from avialsync.core.imaging_rois import extract_cropped_mask_rois
 from avialsync.core.source import ImagingMetadata, ImagingSource
 from avialsync.loaders import nwb_format, nwb_read
 from avialsync.loaders.nwb_format import SeriesInfo
 from avialsync.loaders.nwb_storage import children, is_dataset, is_group
 from avialsync.loaders.roi_grid_layout import geometry, pack
 
-__all__ = ["NWBRoiGridSource", "RoiGrid", "find_roi_grids"]
+__all__ = ["NWBRoiGridSource", "RoiGrid", "find_roi_grids", "plane_rois_for_series"]
 
 #: Response series preferred for the mask view, most interpretable first.
 _RESPONSE_PARENTS = ("DfOverF", "Fluorescence")
@@ -238,6 +239,41 @@ def find_roi_grids(path: Path, contents: nwb_format.FileContents | None = None) 
     return grids
 
 
+def plane_rois_for_series(
+    container: Path, handle: Any, series_info: SeriesInfo
+) -> tuple[dict[str, tuple[int, int, int, int]], dict[str, tuple[tuple[float, float], ...]]]:
+    """Return full-field ``(roi_boxes, roi_contours)`` for a 2D series plane segmentation."""
+    if len(series_info.frame_shape) != 2:
+        return {}, {}
+    try:
+        series_group = handle[series_info.path]
+    except (KeyError, ValueError, OSError):
+        return {}, {}
+    plane = _link_target(series_group, "imaging_plane")
+    if plane is None:
+        return {}, {}
+    for table in _segmentations(handle):
+        if _link_target(table, "imaging_plane") != plane:
+            continue
+        try:
+            crops, corners = _cached_masks(container, table)
+        except SourceOpenError:
+            continue
+        if not crops or any(top < 0 or left < 0 for top, left in corners):
+            continue
+        extent = _extent(crops, corners)
+        if series_info.frame_shape[0] < extent[0] or series_info.frame_shape[1] < extent[1]:
+            continue
+        table_ids = (
+            np.asarray(table["id"][()], dtype=np.int64)
+            if is_dataset(table.get("id"))
+            else np.arange(len(crops), dtype=np.int64)
+        )
+        names = [f"roi{int(i)}" for i in table_ids[: len(crops)]]
+        return extract_cropped_mask_rois(crops, corners, names)
+    return {}, {}
+
+
 def _extent(crops: list[np.ndarray], corners: list[tuple[int, int]]) -> tuple[int, int]:
     return (
         max(top + crop.shape[0] for crop, (top, _) in zip(crops, corners, strict=True)),
@@ -346,16 +382,13 @@ class NWBRoiGridSource(ImagingSource):
             self._layout()
             grid_cols = max(1, self._grid[1])
             tile_h, tile_w = self._tile
-            roi_boxes = {
-                roi_names[pos]: (
-                    (pos % grid_cols) * tile_w,
-                    (pos // grid_cols) * tile_h,
-                    crop.shape[1],
-                    crop.shape[0],
-                )
-                for pos, crop in enumerate(self._crops)
-                if pos < len(roi_names)
-            }
+            tile_corners = [
+                ((pos // grid_cols) * tile_h, (pos % grid_cols) * tile_w)
+                for pos in range(min(len(self._crops), len(roi_names)))
+            ]
+            roi_boxes, roi_contours = extract_cropped_mask_rois(
+                self._crops[: len(tile_corners)], tile_corners, roi_names[: len(tile_corners)]
+            )
             return ImagingMetadata(
                 frame_count=len(self._frames),
                 height=self._shape[0],
@@ -366,6 +399,7 @@ class NWBRoiGridSource(ImagingSource):
                 dataset=table_path,
                 channel_count=1,
                 roi_boxes=roi_boxes,
+                roi_contours=roi_contours,
             )
         except BaseException:
             self.close()

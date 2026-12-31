@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 import h5py
 
 from avialsync.core.errors import FileUnreadableError
+from avialsync.loaders.hdf5_io import open_readonly_hdf5
 
 LINK_SUFFIX = ".nwb-link"
 
@@ -220,7 +221,7 @@ def open_remote(path: Path) -> RemoteFile:
 
         stream = fsspec.open(url, "rb", block_size=256 * 1024).open()
         try:
-            handle = h5py.File(stream, "r")
+            handle = open_readonly_hdf5(stream)
         except BaseException:
             stream.close()
             raise

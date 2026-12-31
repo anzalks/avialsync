@@ -11,6 +11,10 @@ from typing import Any
 import h5py
 import numpy as np
 
+from avialsync.core.interval_series import sample_interval_grid
+from avialsync.loaders.hdf5_io import open_readonly_hdf5
+from avialsync.loaders.joined_parts import probe_video_dimensions as _probe_video_dims
+
 REPEAT_BEHAVIOR_RE = re.compile(r"^repeat(?P<repeat>\d+)$")
 PLANE_GROUP_RE = re.compile(
     r"^repeat(?P<repeat>\d+)_tile(?P<tile>\d+)_z(?P<z>\d+)_(?P<wavelength>\d+)nm$"
@@ -43,25 +47,6 @@ def decode_h5_str_list(value: Any) -> list[str]:
     if arr.ndim == 0:
         return [decode_h5_str(arr.item())]
     return [decode_h5_str(item) for item in arr.tolist()]
-
-
-def strictly_increasing_indices(times: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Filter non-finite timestamps, sort if needed, and keep the final sample on duplicates."""
-    raw = np.asarray(times, dtype=np.float64).reshape(-1)
-    finite_idx = np.flatnonzero(np.isfinite(raw))
-    if finite_idx.size == 0:
-        return np.empty(0, dtype=np.float64), np.empty(0, dtype=np.intp)
-    t = raw[finite_idx]
-    if t.size > 1 and bool(np.any(np.diff(t) < 0)):
-        order = np.argsort(t, kind="mergesort")
-        finite_idx = finite_idx[order]
-        t = t[order]
-    if t.size > 1:
-        keep = np.ones(t.size, dtype=bool)
-        keep[:-1] = np.diff(t) > 0.0
-        t = t[keep]
-        finite_idx = finite_idx[keep]
-    return np.ascontiguousarray(t, dtype=np.float64), finite_idx
 
 
 def is_curated_roi_csv(path: Path) -> bool:
@@ -127,7 +112,7 @@ def is_zebrafish_h5_file(path: Path) -> bool:
     except OSError:
         return False
     try:
-        with h5py.File(path, "r") as h5:
+        with open_readonly_hdf5(path) as h5:
             attrs = set(h5.attrs.keys())
             if "experiment_ID" in attrs or ("setup_index" in attrs and "arena_index" in attrs):
                 if any(REPEAT_BEHAVIOR_RE.match(k) or PLANE_GROUP_RE.match(k) for k in h5.keys()):
@@ -204,14 +189,7 @@ def parse_elabftw_json(folder: Path) -> dict[str, Any]:
 
 def probe_video_dimensions(video_path: Path) -> tuple[int, int]:
     """Read ``(width, height)`` from a video container header via PyAV without decoding."""
-    import av
-
-    try:
-        with av.open(str(video_path)) as container:
-            ctx = container.streams.video[0].codec_context
-            return int(ctx.width or 0), int(ctx.height or 0)
-    except Exception:  # noqa: BLE001 - header probe fallback
-        return 0, 0
+    return _probe_video_dims(video_path) or (0, 0)
 
 
 def resolve_single_mp4_timestamps(video_path: Path) -> tuple[Path, str] | None:
@@ -219,7 +197,7 @@ def resolve_single_mp4_timestamps(video_path: Path) -> tuple[Path, str] | None:
     sibling_h5 = video_path.with_suffix(".hdf5")
     if sibling_h5.is_file():
         try:
-            with h5py.File(sibling_h5, "r") as h5:
+            with open_readonly_hdf5(sibling_h5) as h5:
                 if "timestamps" in h5 and isinstance(h5["timestamps"], h5py.Dataset):
                     return sibling_h5, "/timestamps"
         except OSError:
@@ -236,7 +214,7 @@ def resolve_single_mp4_timestamps(video_path: Path) -> tuple[Path, str] | None:
         if cand == sibling_h5:
             continue
         try:
-            with h5py.File(cand, "r") as h5:
+            with open_readonly_hdf5(cand) as h5:
                 if ds_path in h5 and isinstance(h5[ds_path], h5py.Dataset):
                     return cand, ds_path
         except OSError:
@@ -292,12 +270,7 @@ def paint_interval_grid(
     span: tuple[float, float] | None = None,
     rate_hz: float = 25.0,
 ) -> tuple[np.ndarray, np.ndarray] | None:
-    """Sample ``(t_start, t_end, value)`` intervals onto a uniform time grid.
-
-    A uniform step grid (default 25 Hz, 40 ms spacing) avoids bimodal sub-millisecond
-    step-edge timestamps that ``build_gap_mask`` would otherwise misclassify as
-    recording dropouts across every hold plateau and inter-bout baseline.
-    """
+    """Sample ``(t_start, t_end, value)`` intervals onto a uniform time grid."""
     if intervals.ndim != 2 or intervals.shape[0] == 0 or intervals.shape[1] < 3:
         return None
     finite_mask = (
@@ -309,33 +282,29 @@ def paint_interval_grid(
     valid = intervals[finite_mask]
     if valid.shape[0] == 0 and span is None:
         return None
-    dt = 1.0 / max(rate_hz, 1.0)
-    t_candidates_min: list[float] = []
-    t_candidates_max: list[float] = []
+    merged_span: tuple[float, float] | None = None
+    mins: list[float] = []
+    maxs: list[float] = []
     if valid.shape[0] > 0:
-        t_candidates_min.append(float(np.min(valid[:, 0])))
-        t_candidates_max.append(float(np.max(valid[:, 1])))
+        mins.append(float(np.min(valid[:, 0])))
+        maxs.append(float(np.max(valid[:, 1])))
     if span is not None and np.isfinite(span[0]) and np.isfinite(span[1]) and span[1] > span[0]:
-        t_candidates_min.append(float(span[0]))
-        t_candidates_max.append(float(span[1]))
-    if not t_candidates_min:
+        mins.append(float(span[0]))
+        maxs.append(float(span[1]))
+    if not mins:
         return None
-    g0, g1 = min(t_candidates_min), max(t_candidates_max)
-    n_pts = max(2, int(round((g1 - g0) / dt)) + 1)
-    grid_t = np.ascontiguousarray(g0 + np.arange(n_pts, dtype=np.float64) * dt, dtype=np.float64)
-    grid_v = np.full(n_pts, baseline, dtype=np.float64)
-    if valid.shape[0] > 0:
-        order = np.argsort(valid[:, 0], kind="mergesort")
-        ordered = valid[order]
-        starts = np.searchsorted(grid_t, ordered[:, 0], side="left")
-        stops = np.searchsorted(grid_t, ordered[:, 1], side="right")
-        for i0, i1, val in zip(
-            starts.tolist(), stops.tolist(), ordered[:, 2].tolist(), strict=True
-        ):
-            clamped0 = min(max(0, i0), n_pts - 1)
-            clamped1 = max(clamped0 + 1, min(n_pts, i1))
-            grid_v[clamped0:clamped1] = val
-    return grid_t, grid_v
+    merged_span = (min(mins), max(maxs))
+    order = np.argsort(valid[:, 0], kind="mergesort") if valid.shape[0] > 0 else np.empty(0, int)
+    ordered = valid[order] if valid.shape[0] > 0 else np.empty((0, 3), dtype=np.float64)
+    sampled = sample_interval_grid(
+        ordered[:, 0],
+        ordered[:, 1],
+        ordered[:, 2],
+        span=merged_span,
+        target_rate_hz=max(rate_hz, 1.0),
+        baseline=baseline,
+    )
+    return (sampled[0], sampled[1]) if sampled is not None else None
 
 
 def dataset_end_bounds(ds: Any) -> tuple[float, float] | None:

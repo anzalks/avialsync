@@ -14,6 +14,7 @@ import numpy as np
 
 from avialsync.core.errors import SourceOpenError
 from avialsync.core.trials import Part, PartPlan, Placement, place
+from avialsync.loaders.hdf5_io import open_readonly_hdf5
 
 logger = logging.getLogger(__name__)
 _ROI_FILE = re.compile(r"^RibbonScan_ROI_(\d+)_repeat_(\d+)_timepoints_(\d+)\.mat$", re.IGNORECASE)
@@ -84,7 +85,7 @@ def is_microscope_trial(path: Path) -> bool:
     if not _safe_is_dir(path) or not _safe_is_file(path / "params.mat") or not _roi_files(path):
         return False
     try:
-        with h5py.File(path / "params.mat", "r") as handle:
+        with open_readonly_hdf5(path / "params.mat") as handle:
             return "controller/aol_params" in handle
     except (OSError, ValueError):
         return False
@@ -122,7 +123,7 @@ def _cell_first(handle: h5py.File, name: str) -> float | None:
 
 
 def _volume_shape(source: Path) -> tuple[int, ...] | None:
-    with h5py.File(source, "r") as handle:
+    with open_readonly_hdf5(source) as handle:
         if "volume" not in handle:
             return None
         return tuple(int(size) for size in handle["volume"].shape)
@@ -190,7 +191,7 @@ def read_trial(path: Path, *, verify: bool = True) -> MicroscopeTrial:
     duration: float | None = None
     line_time: np.ndarray | None = None
     try:
-        with h5py.File(folder / "params.mat", "r") as handle:
+        with open_readonly_hdf5(folder / "params.mat") as handle:
             start_ms = _cell_first(handle, "timings/timing_FIFO/STARTTIME")
             duration = _cell_first(handle, "timings/summary")
             ticks = _cell_value(handle, "timings/timing_FIFO/line_time")
@@ -296,7 +297,7 @@ def declared_green_channel(folder: Path) -> int | None:
     if source is None:
         return None
     try:
-        with h5py.File(source, "r") as handle:
+        with open_readonly_hdf5(source) as handle:
             info = handle.get("correction_info")
             groups: list[h5py.Group] = []
             if isinstance(info, h5py.Group):

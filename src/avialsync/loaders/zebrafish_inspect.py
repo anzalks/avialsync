@@ -9,7 +9,9 @@ from typing import Any
 import h5py
 import numpy as np
 
+from avialsync.core.interval_series import strictly_increasing_indices
 from avialsync.core.session_time import ABSOLUTE_EPOCH_FLOOR
+from avialsync.loaders.hdf5_io import open_readonly_hdf5
 from avialsync.loaders.zebrafish_format import (
     FISH_GROUP_RE,
     PLANE_GROUP_RE,
@@ -23,7 +25,6 @@ from avialsync.loaders.zebrafish_format import (
     parse_experiment_info_txt,
     probe_video_dimensions,
     resolve_single_mp4_timestamps,
-    strictly_increasing_indices,
 )
 
 
@@ -173,7 +174,7 @@ def _resolve_repeat_bounds(
         resolved = resolve_single_mp4_timestamps(full_video)
         if resolved is not None:
             ts_h5, ts_ds = resolved
-            with h5py.File(ts_h5, "r") as th5:
+            with open_readonly_hdf5(ts_h5) as th5:
                 bounds = _first_last_from_1d_or_col0(th5[ts_ds])
     if bounds is None and "freely_swimming_full_movie_timestamps" in raw:
         ts_h5 = main_h5
@@ -188,7 +189,7 @@ def _resolve_repeat_bounds(
 
 def _inspect_behavior_repeats(folder: Path, main_h5: Path) -> list[BehaviorRepeatSpec]:
     specs: list[BehaviorRepeatSpec] = []
-    with h5py.File(main_h5, "r") as h5:
+    with open_readonly_hdf5(main_h5) as h5:
         for key in sorted(h5.keys()):
             if not REPEAT_BEHAVIOR_RE.match(key):
                 continue
@@ -239,8 +240,8 @@ def _inspect_imaging_planes(
     main_h5: Path | None, preproc_h5: Path | None
 ) -> list[ImagingPlaneSpec]:
     group_names: set[str] = set()
-    main_file = h5py.File(main_h5, "r") if main_h5 is not None else None
-    pre_file = h5py.File(preproc_h5, "r") if preproc_h5 is not None else None
+    main_file = open_readonly_hdf5(main_h5) if main_h5 is not None else None
+    pre_file = open_readonly_hdf5(preproc_h5) if preproc_h5 is not None else None
     try:
         for h5 in (main_file, pre_file):
             if h5 is not None:
@@ -367,7 +368,7 @@ def _compose_metadata_lines(folder: Path, primary_h5: Path | None) -> list[str]:
     attrs: dict[str, str] = {}
     if primary_h5 is not None:
         try:
-            with h5py.File(primary_h5, "r") as h5:
+            with open_readonly_hdf5(primary_h5) as h5:
                 for k in (
                     "experiment_ID",
                     "experimenter_name",
@@ -438,8 +439,8 @@ def _collect_auxiliary_bounds(
 ) -> list[tuple[float, float]]:
     """Collect raw stimulus and tail-tracking bounds so master t=0 never underflows."""
     spans: list[tuple[float, float]] = []
-    m_file = h5py.File(main_h5, "r") if main_h5 is not None else None
-    p_file = h5py.File(preproc_h5, "r") if preproc_h5 is not None else None
+    m_file = open_readonly_hdf5(main_h5) if main_h5 is not None else None
+    p_file = open_readonly_hdf5(preproc_h5) if preproc_h5 is not None else None
     try:
         gnames = {
             k

@@ -36,8 +36,10 @@ import numpy as np
 
 from avialsync.core.cache import CacheManager, cache_dir_for, source_identity
 from avialsync.core.errors import SourceOpenError
+from avialsync.core.interval_series import strictly_increasing_indices
 from avialsync.core.pose import PoseSchema
 from avialsync.core.source import ChannelInfo, TimeSeriesSource
+from avialsync.loaders.hdf5_io import open_readonly_hdf5
 from avialsync.loaders.video_standard import VideoStandardLoader
 
 #: Last path part of a joined video's source id: ``<first part's file>/joined_parts``.
@@ -62,35 +64,87 @@ def part_stamp(path: Path) -> dict[str, Any]:
     return {"size": stat.st_size, "mtime": stat.st_mtime_ns}
 
 
-class _PartsCache(CacheManager):
-    """A cache entry keyed on every part, named inside the first part's file."""
+def _part_media_path(part: dict[str, Any]) -> Path:
+    raw = part.get("path") if "path" in part else part.get("video")
+    if not raw:
+        raise SourceOpenError("A joined video part requires a media path.")
+    return Path(str(raw))
 
-    def __init__(self, parts: list[dict[str, Any]]) -> None:
-        listing = [
-            {
-                "path": str(part["path"]),
-                "start": float(part["start"]),
-                **part_stamp(Path(part["path"])),
+
+def probe_video_dimensions(video_path: Path) -> tuple[int, int] | None:
+    """Read ``(width, height)`` from a video stream header without decoding frames."""
+    import av
+
+    try:
+        with av.open(str(video_path)) as container:
+            if not container.streams.video:
+                return None
+            ctx = container.streams.video[0].codec_context
+            w, h = int(ctx.width), int(ctx.height)
+            return (w, h) if (w > 0 and h > 0) else None
+    except (av.FFmpegError, OSError, ValueError):
+        return None
+
+
+def read_h5_timestamps(h5_path: Path, dataset_path: str) -> np.ndarray:
+    """Read and sanitize a 1D float64 timestamp array from an HDF5 dataset."""
+    try:
+        with open_readonly_hdf5(h5_path) as h5:
+            if dataset_path not in h5:
+                raise SourceOpenError(f"Dataset {dataset_path} missing in {h5_path.name}")
+            raw = np.asarray(h5[dataset_path][:], dtype=np.float64).reshape(-1)
+    except OSError as error:
+        raise SourceOpenError(f"Cannot read timestamps from {h5_path.name}: {error}") from error
+    clean, _ = strictly_increasing_indices(raw)
+    if clean.size < 2:
+        raise SourceOpenError(f"Too few valid frame timestamps in {h5_path.name}:{dataset_path}")
+    return clean
+
+
+class _PartsCache(CacheManager):
+    """A cache entry keyed on every part (and optional timing sidecars), named inside the first."""
+
+    def __init__(self, parts: list[dict[str, Any]], *, tag_prefix: str = "parts") -> None:
+        listing: list[dict[str, Any]] = []
+        for part in parts:
+            media = _part_media_path(part)
+            entry: dict[str, Any] = {
+                "path": str(media),
+                "start": float(part.get("start", 0.0)),
+                **part_stamp(media),
             }
-            for part in parts
-        ]
+            ts_h5 = part.get("timestamps_h5")
+            if ts_h5:
+                entry["ts_h5"] = str(ts_h5)
+                entry["ts_ds"] = str(part.get("timestamps_dataset", "/timestamps"))
+                entry["ts_stamp"] = part_stamp(Path(str(ts_h5)))
+                if "epoch_origin" in part and part["epoch_origin"] is not None:
+                    entry["epoch_origin"] = float(part["epoch_origin"])
+            listing.append(entry)
         super().__init__(loader_version=_VERSION, cache_config={"parts": listing})
-        self._digest = hashlib.sha1(json.dumps(listing, sort_keys=True).encode("utf-8")).hexdigest()
+        self._digest = hashlib.sha1(
+            json.dumps(listing, sort_keys=True).encode("utf-8"), usedforsecurity=False
+        ).hexdigest()
         self._count = len(parts)
+        self._tag_prefix = tag_prefix
 
     def get_cache_dir(self, source_path: Path) -> Path:
-        tag = f"{source_identity(source_path)}#parts{self._count}-{self._digest[:12]}"
+        tag = f"{source_identity(source_path)}#{self._tag_prefix}{self._count}-{self._digest[:12]}"
         return cache_dir_for(tag, self._root)
 
 
 class JoinedVideoSource(VideoStandardLoader):
     """A camera's part files as one video, each at its part's start, read in place."""
 
+    _cache_tag_prefix = "parts"
+    _manifest_filename = _MANIFEST_NAME
+
     def __init__(self) -> None:
         super().__init__()
         self._parts: list[dict[str, Any]] = []
         self._joined: Path | None = None
         self._parts_config: dict[str, Any] = {}
+        self._timing_summary_text: str = ""
 
     @classmethod
     def display_name(cls) -> str:
@@ -111,50 +165,120 @@ class JoinedVideoSource(VideoStandardLoader):
     def prepare_is_atomic(self) -> bool:
         return True
 
+    def _has_recorded_part_timestamps(self) -> bool:
+        return any(
+            bool(p.get("timestamps_h5") and p.get("timestamps_dataset")) for p in self._parts
+        )
+
     def prepare(self, progress_cb: Callable[[float], None]) -> Path:
         if not self._parts:
             raise SourceOpenError("A joined video has not been opened.")
-        first = Path(self._parts[0]["path"])
-        cache = _PartsCache(self._parts)
+        first = _part_media_path(self._parts[0])
+        cache = _PartsCache(self._parts, tag_prefix=self._cache_tag_prefix)
         entry = cache.get_cache_dir(first)
-        if not (cache.is_cache_valid(first) and (entry / _MANIFEST_NAME).is_file()):
+        manifest = entry / self._manifest_filename
+        stamps_npz = entry / "exact_mapping.npz"
+        uses_recorded = self._has_recorded_part_timestamps()
+        ready = (
+            cache.is_cache_valid(first)
+            and manifest.is_file()
+            and (not uses_recorded or stamps_npz.is_file())
+        )
+        if not ready:
             self._build(cache, first, progress_cb)
-        manifest = entry / _MANIFEST_NAME
         config = {key: value for key, value in self._config.items() if key != "parts"}
         super().open(manifest, config)
+        if uses_recorded and stamps_npz.is_file():
+            self._install_joined_exact_mapping(stamps_npz)
         self._joined = manifest
         progress_cb(1.0)
         return manifest
 
+    def _install_joined_exact_mapping(self, stamps_npz: Path) -> None:
+        with np.load(stamps_npz, allow_pickle=False) as saved:
+            master = np.asarray(saved["master"], dtype=np.float64)
+            counts = [int(c) for c in saved["counts"].tolist()]
+        if self._frame_times is not None and len(self._frame_times) >= len(master) >= 2:
+            source = np.asarray(self._frame_times[: len(master)], dtype=np.float64)
+            valid = (np.r_[True, np.diff(master) > 0.0]) & (np.r_[True, np.diff(source) > 0.0])
+            if int(np.count_nonzero(valid)) >= 2:
+                self._exact_master = np.ascontiguousarray(master[valid], dtype=np.float64)
+                self._exact_source = np.ascontiguousarray(source[valid], dtype=np.float64)
+        self._timing_summary_text = f"HDF5 timestamps ({len(counts)} parts joined)"
+        if "session_epoch" in self._parts_config:
+            self._timing_start_epoch = float(self._parts_config["session_epoch"])
+
+    def _measure_part(
+        self, part: dict[str, Any], prev_end: float | None, uses_recorded: bool
+    ) -> tuple[Any, tuple[np.ndarray, np.ndarray, float], np.ndarray | None, int]:
+        from avialsync.engine.segmented_media import Segment, file_table
+
+        media = _part_media_path(part)
+        ticks, keys, base = file_table(media)
+        if not len(ticks):
+            raise SourceOpenError(f"{media.name} holds no frames.")
+        start = float(part.get("start", 0.0))
+        if not uses_recorded:
+            return (
+                Segment(str(media.resolve()), 0, len(ticks), start),
+                (ticks, keys, base),
+                None,
+                len(ticks),
+            )
+        ts_h5, ts_ds = part.get("timestamps_h5"), str(part.get("timestamps_dataset") or "")
+        if ts_h5 and ts_ds:
+            recorded = read_h5_timestamps(Path(str(ts_h5)), ts_ds)
+            origin = float(part.get("epoch_origin", recorded[0]))
+            keep = min(len(ticks), len(recorded))
+            part_master = start + (recorded[:keep] - origin)
+        else:
+            keep = len(ticks)
+            part_master = start + (ticks[:keep] - ticks[0]) * base
+        if keep < 2:
+            raise SourceOpenError(f"{media.name} has fewer than 2 timed frames.")
+        if prev_end is not None and part_master[0] <= prev_end:
+            part_master = part_master + ((prev_end - part_master[0]) + 1e-3)
+        seg = Segment(
+            str(media.resolve()), 0, keep, start=float(part_master[0]), end=float(part_master[-1])
+        )
+        return seg, (ticks, keys, base), part_master, keep
+
     def _build(self, cache: _PartsCache, first: Path, progress_cb: Callable[[float], None]) -> None:
         """One table per file, read once, and the manifest placing each file at its start."""
-        from avialsync.engine.segmented_media import (
-            Segment,
-            file_table,
-            write_manifest,
-            write_tables,
-        )
+        from avialsync.engine.segmented_media import write_manifest, write_tables
 
         staging = cache.get_temp_cache_dir(first)
+        uses_recorded = self._has_recorded_part_timestamps()
         try:
             tables = []
             segments = []
+            master_chunks: list[np.ndarray] = []
+            counts: list[int] = []
             for number, part in enumerate(self._parts):
-                ticks, keys, base = file_table(part["path"])
-                if not len(ticks):
-                    raise SourceOpenError(f"{Path(part['path']).name} holds no frames.")
-                tables.append((ticks, keys, base))
-                segments.append(
-                    Segment(str(Path(part["path"]).resolve()), 0, len(ticks), float(part["start"]))
-                )
+                prev_end = float(master_chunks[-1][-1]) if master_chunks else None
+                seg, table, part_master, keep = self._measure_part(part, prev_end, uses_recorded)
+                tables.append(table)
+                segments.append(seg)
+                if part_master is not None:
+                    master_chunks.append(part_master)
+                    counts.append(keep)
                 progress_cb((number + 1) / len(self._parts))
-            write_manifest(staging / _MANIFEST_NAME, segments)
-            write_tables(staging / _MANIFEST_NAME, tables)
+            write_manifest(staging / self._manifest_filename, segments)
+            write_tables(staging / self._manifest_filename, tables)
+            if uses_recorded and master_chunks:
+                np.savez(
+                    staging / "exact_mapping.npz",
+                    master=np.concatenate(master_chunks).astype(np.float64),
+                    counts=np.asarray(counts, dtype=np.int64),
+                )
             cache.commit_cache(first, staging)
         except BaseException:
             # Our own staging directory under the cache root, never a recording.
             shutil.rmtree(staging, ignore_errors=True)
             raise
+
+    def timing_summary(self) -> str:
+        return self._timing_summary_text or super().timing_summary()
 
     def media_path(self) -> Path:
         if self._joined is None:

@@ -10,14 +10,13 @@ import h5py
 import numpy as np
 
 from avialsync.core.errors import SourceOpenError
+from avialsync.core.imaging_rois import extract_label_mask_rois, paint_roi_values_on_lut
+from avialsync.core.interval_series import strictly_increasing_indices
 from avialsync.core.source import ImagingMetadata, ImagingSource
-from avialsync.loaders.zebrafish_format import strictly_increasing_indices
+from avialsync.loaders.hdf5_io import open_readonly_hdf5
 
 _CELLPOSE_BG_LABEL = 9999
 _MAX_CACHED_F_ELEMENTS = 8_000_000
-#: Raw-data chunk cache sized for multi-frame gzipped 2P chunks (e.g. 52x799x399 uint16 = 33 MB).
-_HDF5_RDCC_NBYTES = 128 * 1024 * 1024
-_HDF5_RDCC_NSLOTS = 10007
 
 
 @dataclass
@@ -57,62 +56,25 @@ def _extract_rois_from_cellpose(
     """Read ROI bounding boxes, polygon contours, and fast ``(H, W) -> unit_slot`` LUT."""
     masks = np.asarray(cp_grp["masks"][:, :], dtype=np.int64)
     unit_names = np.asarray(cp_grp["unit_names"][:], dtype=np.int64).reshape(-1)
-    max_label = int(
-        max(
-            int(masks.max()) if masks.size else 0,
-            int(unit_names.max()) if unit_names.size else 0,
-        )
-    )
-    lut = np.full(max_label + 1, -1, dtype=np.int32)
-    valid_units = unit_names[(unit_names >= 0) & (unit_names != _CELLPOSE_BG_LABEL)]
-    for pos, uid in enumerate(unit_names.tolist()):
-        if 0 <= uid <= max_label and uid != _CELLPOSE_BG_LABEL:
-            lut[uid] = pos
-    pixel_unit_idx = lut[np.clip(masks, 0, max_label)]
-
-    roi_boxes: dict[str, tuple[int, int, int, int]] = {}
-    roi_contours: dict[str, tuple[tuple[float, float], ...]] = {}
     contours_grp = cp_grp.get("unit_contours")
     masks_grp = cp_grp.get("unit_masks")
-
-    for uid in valid_units.tolist():
-        roi_key = f"roi{int(uid)}"
-        uid_str = str(int(uid))
-        box, poly = _unit_geometry(uid, uid_str, masks, contours_grp, masks_grp)
-        if box is not None:
-            roi_boxes[roi_key] = box
-        if poly is not None:
-            roi_contours[roi_key] = poly
-
-    return roi_boxes, roi_contours, pixel_unit_idx
-
-
-def _unit_geometry(
-    uid: int,
-    uid_str: str,
-    masks: np.ndarray,
-    contours_grp: Any,
-    masks_grp: Any,
-) -> tuple[tuple[int, int, int, int] | None, tuple[tuple[float, float], ...] | None]:
-    if isinstance(contours_grp, h5py.Group) and uid_str in contours_grp:
-        raw_c = np.asarray(contours_grp[uid_str][:, :], dtype=np.float64)
-        if raw_c.ndim == 2 and raw_c.shape[0] >= 3 and raw_c.shape[1] >= 2:
-            pts = raw_c[:, :2]
-            x0, x1 = int(np.floor(pts[:, 0].min())), int(np.ceil(pts[:, 0].max()))
-            y0, y1 = int(np.floor(pts[:, 1].min())), int(np.ceil(pts[:, 1].max()))
-            box = (x0, y0, max(1, x1 - x0 + 1), max(1, y1 - y0 + 1))
-            return box, tuple((float(pt[0]), float(pt[1])) for pt in pts)
-    if isinstance(masks_grp, h5py.Group) and uid_str in masks_grp:
-        coords = np.asarray(masks_grp[uid_str][:, :], dtype=np.int64)
-        if coords.ndim == 2 and coords.shape[0] >= 2 and coords.shape[1] > 0:
-            ys_i, xs_i = coords[0], coords[1]
-            x0, x1, y0, y1 = int(xs_i.min()), int(xs_i.max()), int(ys_i.min()), int(ys_i.max())
-            return (x0, y0, max(1, x1 - x0 + 1), max(1, y1 - y0 + 1)), None
-    ys_m, xs_m = np.nonzero(masks == uid)
-    if xs_m.size > 0:
-        x0, x1, y0, y1 = int(xs_m.min()), int(xs_m.max()), int(ys_m.min()), int(ys_m.max())
-        return (x0, y0, max(1, x1 - x0 + 1), max(1, y1 - y0 + 1)), None
-    return None, None
+    explicit_contours: dict[int, np.ndarray] = {}
+    explicit_coords: dict[int, np.ndarray] = {}
+    for uid in unit_names.tolist():
+        if uid < 0 or uid == _CELLPOSE_BG_LABEL:
+            continue
+        key = str(int(uid))
+        if isinstance(contours_grp, h5py.Group) and key in contours_grp:
+            explicit_contours[int(uid)] = np.asarray(contours_grp[key][:, :], dtype=np.float64)
+        elif isinstance(masks_grp, h5py.Group) and key in masks_grp:
+            explicit_coords[int(uid)] = np.asarray(masks_grp[key][:, :], dtype=np.int64)
+    return extract_label_mask_rois(
+        masks,
+        unit_names,
+        background_labels=(_CELLPOSE_BG_LABEL,),
+        explicit_contours=explicit_contours,
+        explicit_coords=explicit_coords,
+    )
 
 
 class ZebrafishImagingSource(ImagingSource):
@@ -144,13 +106,7 @@ class ZebrafishImagingSource(ImagingSource):
             return None
         resolved = path.resolve()
         if resolved not in self._handles:
-            self._handles[resolved] = h5py.File(
-                resolved,
-                "r",
-                rdcc_nbytes=_HDF5_RDCC_NBYTES,
-                rdcc_nslots=_HDF5_RDCC_NSLOTS,
-                rdcc_w0=0.75,
-            )
+            self._handles[resolved] = open_readonly_hdf5(resolved)
         return self._handles[resolved]
 
     def open(self, path: Path, config: dict[str, Any]) -> ImagingMetadata:
@@ -406,10 +362,7 @@ class ZebrafishImagingSource(ImagingSource):
                 f_vec = np.asarray(rep.f_ds[:, raw_idx], dtype=np.float32)
             else:
                 return np.full((self._height, self._width), np.nan, dtype=np.float32)
-            padded = np.empty(f_vec.shape[0] + 1, dtype=np.float32)
-            padded[:-1] = f_vec
-            padded[-1] = np.nan
-            return np.ascontiguousarray(padded[rep.pixel_unit_idx])
+            return paint_roi_values_on_lut(rep.pixel_unit_idx, f_vec)
 
         return np.full((self._height, self._width), np.nan, dtype=np.float32)
 

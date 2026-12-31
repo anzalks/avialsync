@@ -11,12 +11,13 @@ import h5py
 import numpy as np
 
 from avialsync.core.errors import MissingColumnError, SourceOpenError
+from avialsync.core.interval_series import strictly_increasing_indices
 from avialsync.core.pose import PosePoint, PoseSchema
 from avialsync.core.source import ChannelInfo, TimeSeriesSource
+from avialsync.loaders.hdf5_io import open_readonly_hdf5
 from avialsync.loaders.zebrafish_format import (
     FISH_GROUP_RE,
     decode_h5_str_list,
-    strictly_increasing_indices,
 )
 
 DEFAULT_MIDLINE_POINTS = 10
@@ -96,7 +97,7 @@ class ZebrafishPoseSource(TimeSeriesSource):
             h5_file = Path(str(part["h5_path"]))
             repeat = str(part["repeat"])
             try:
-                with h5py.File(h5_file, "r") as h5:
+                with open_readonly_hdf5(h5_file) as h5:
                     raw = h5.get(f"{repeat}/raw_data")
                     if not isinstance(raw, h5py.Group):
                         continue
@@ -174,7 +175,7 @@ class ZebrafishPoseSource(TimeSeriesSource):
         start_offset = float(part.get("start", 0.0))
         origin_cfg = part.get("epoch_origin")
 
-        with h5py.File(h5_file, "r") as h5:
+        with open_readonly_hdf5(h5_file) as h5:
             raw = h5.get(f"{repeat}/raw_data")
             if not isinstance(raw, h5py.Group):
                 return

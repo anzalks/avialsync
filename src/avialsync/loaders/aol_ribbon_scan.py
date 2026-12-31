@@ -39,6 +39,7 @@ from avialsync.loaders.aol_microscope_trial import (
     roi_file_parts,
 )
 from avialsync.loaders.aol_mosaic_layout import MosaicLayout, choose_layout
+from avialsync.loaders.hdf5_io import open_readonly_hdf5
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +74,7 @@ def _is_ribbon_file(path: Path) -> bool:
     if roi_file_parts(path) is None or not path.is_file():
         return False
     try:
-        with h5py.File(path, "r") as handle:
+        with open_readonly_hdf5(path) as handle:
             volume = handle.get("volume")
             return isinstance(volume, h5py.Dataset) and volume.ndim == 4
     except (OSError, ValueError):
@@ -212,7 +213,7 @@ class AOLRibbonScanSource(ImagingSource):
         volumes: dict[int, np.ndarray] = {}
         for roi, source in zip(trial.roi_numbers, trial.roi_files, strict=True):
             try:
-                with h5py.File(source, "r") as handle:
+                with open_readonly_hdf5(source) as handle:
                     volumes[roi] = np.asarray(handle["volume"][()], dtype=np.uint16)
             except (OSError, KeyError, ValueError):
                 logger.warning("Could not read ribbon ROI file %s", source, exc_info=True)
@@ -235,7 +236,7 @@ class AOLRibbonScanSource(ImagingSource):
             raise SourceOpenError(f"{path.name} is not a ribbon-scan ROI file.")
         roi, _repeat, _timepoints = parts
         try:
-            with h5py.File(path, "r") as handle:
+            with open_readonly_hdf5(path) as handle:
                 volume = np.asarray(handle["volume"][()])
         except (OSError, KeyError, ValueError) as exc:
             raise SourceOpenError(f"Could not read {path.name}: {exc}") from exc

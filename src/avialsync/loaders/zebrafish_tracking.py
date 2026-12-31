@@ -11,10 +11,12 @@ import h5py
 import numpy as np
 
 from avialsync.core.errors import MissingColumnError, SourceOpenError
+from avialsync.core.interval_series import strictly_increasing_indices
 from avialsync.core.messages import Message
 from avialsync.core.session_time import ABSOLUTE_EPOCH_FLOOR
 from avialsync.core.source import ChannelInfo, TimeSeriesSource
 from avialsync.core.triggers import TriggerKind
+from avialsync.loaders.hdf5_io import open_readonly_hdf5
 from avialsync.loaders.zebrafish_format import (
     FISH_GROUP_RE,
     decode_h5_str_list,
@@ -22,7 +24,6 @@ from avialsync.loaders.zebrafish_format import (
     group_raw_time_span,
     paint_interval_grid,
     read_pandas_block_column,
-    strictly_increasing_indices,
 )
 
 _CHUNK_ROWS = 65_536
@@ -101,8 +102,8 @@ class ZebrafishBehaviorSource(TimeSeriesSource):
         groups = [str(g) for g in part.get("groups", (part.get("repeat", "repeat00"),))]
         start_off = float(part.get("start", 0.0))
         origin = part.get("epoch_origin")
-        m_h5 = h5py.File(main_p, "r") if (main_p and main_p.is_file()) else None
-        p_h5 = h5py.File(pre_p, "r") if (pre_p and pre_p.is_file()) else None
+        m_h5 = open_readonly_hdf5(main_p) if (main_p and main_p.is_file()) else None
+        p_h5 = open_readonly_hdf5(pre_p) if (pre_p and pre_p.is_file()) else None
         any_stim = False
         any_bouts = False
         names_seen: list[str] = []
@@ -326,8 +327,8 @@ class ZebrafishBehaviorSource(TimeSeriesSource):
         groups = [str(g) for g in part.get("groups", (part.get("repeat", "repeat00"),))]
         start_off = float(part.get("start", 0.0))
         origin = part.get("epoch_origin")
-        m_h5 = h5py.File(main_p, "r") if (main_p and main_p.is_file()) else None
-        p_h5 = h5py.File(pre_p, "r") if (pre_p and pre_p.is_file()) else None
+        m_h5 = open_readonly_hdf5(main_p) if (main_p and main_p.is_file()) else None
+        p_h5 = open_readonly_hdf5(pre_p) if (pre_p and pre_p.is_file()) else None
         try:
             for gname in groups:
                 m_grp = m_h5[gname] if (m_h5 and gname in m_h5) else None

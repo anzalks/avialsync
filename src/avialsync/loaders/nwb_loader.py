@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import functools
 import logging
-import math
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -35,6 +34,7 @@ from typing import Any
 import numpy as np
 
 from avialsync.core.errors import SourceOpenError
+from avialsync.core.interval_series import sample_interval_grid
 from avialsync.core.messages import MAX_MESSAGES, Message, clean
 from avialsync.core.source import ChannelInfo, TimeSeriesSource, display_unit
 from avialsync.loaders import nwb_format, nwb_read
@@ -313,41 +313,13 @@ def _interval_series_edges(handle: Any, info: SeriesInfo) -> tuple[np.ndarray, n
 def interval_grid(
     starts: np.ndarray, stops: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, float] | None:
-    """Sample a set of intervals as a 0/1 channel on a regular grid.
-
-    A plot joins samples with straight lines, and the pyramid breaks the stroke
-    wherever two samples sit further apart than ten times the median spacing.
-    Edge samples alone therefore draw an eight-second trial as an eight-second
-    ramp, or not at all; on a regular grid the same trial is a box with
-    one-sample edges.
-
-    A grid point reads 1 when *any* interval overlaps its cell, not only when
-    the point itself falls inside one, so an interval shorter than a cell still
-    shows -- a grid coarsened for a long session thins the edges, never the
-    intervals. An interval without a usable stop occupies one cell.
-    """
-    finite = np.isfinite(starts)
-    starts = starts[finite]
-    stops = stops[finite]
-    if len(starts) == 0:
-        return None
-    stops = np.where(np.isfinite(stops) & (stops >= starts), stops, starts)
-    low, high = float(np.min(starts)), float(np.max(stops))
-    span = max(high - low, 0.0)
-    rate = _GRID_MAX_RATE if span == 0.0 else min(_GRID_MAX_RATE, _GRID_MAX_SAMPLES / span)
-    step = 1.0 / rate
-    origin = low - step
-    count = int(math.ceil((high - origin) / step)) + 2
-    first = np.floor((starts - origin) / step).astype(np.int64)
-    last = np.maximum(first + 1, np.ceil((stops - origin) / step).astype(np.int64))
-    np.clip(first, 0, count, out=first)
-    np.clip(last, 0, count, out=last)
-    marks = np.zeros(count + 1, dtype=np.int64)
-    np.add.at(marks, first, 1)
-    np.add.at(marks, last, -1)
-    values = (np.cumsum(marks[:count]) > 0).astype(np.float64)
-    times = origin + np.arange(count, dtype=np.float64) * step
-    return times, values, rate
+    """Sample a set of intervals as a 0/1 channel on a regular grid."""
+    return sample_interval_grid(
+        starts,
+        stops,
+        target_rate_hz=_GRID_MAX_RATE,
+        max_samples=_GRID_MAX_SAMPLES,
+    )
 
 
 def _spike_chunks(

@@ -11,11 +11,10 @@ import h5py
 import numpy as np
 
 from avialsync.core.errors import MissingColumnError, SourceOpenError
+from avialsync.core.interval_series import strictly_increasing_indices
 from avialsync.core.source import ChannelInfo, TimeSeriesSource
-from avialsync.loaders.zebrafish_format import (
-    parse_curated_roi_csv,
-    strictly_increasing_indices,
-)
+from avialsync.loaders.hdf5_io import open_readonly_hdf5
+from avialsync.loaders.zebrafish_format import parse_curated_roi_csv
 from avialsync.loaders.zebrafish_imaging import read_plane_timestamps
 
 _DEFAULT_TOP_VARIANCE_SHOWN = 10
@@ -107,7 +106,7 @@ class ZebrafishROISource(TimeSeriesSource):
         main_p = Path(str(first["main_h5"])) if first.get("main_h5") else None
         gname = str(first["group"])
         try:
-            with h5py.File(pre_p, "r") as p_h5:
+            with open_readonly_hdf5(pre_p) as p_h5:
                 p_grp = p_h5.get(gname)
                 cp = (
                     p_grp.get("preprocessed_data/fish00/cellpose_segmentation")
@@ -121,7 +120,7 @@ class ZebrafishROISource(TimeSeriesSource):
                 variances = [
                     float(v) if np.isfinite(v := np.nanvar(row)) else 0.0 for row in f_sample
                 ]
-                m_h5 = h5py.File(main_p, "r") if (main_p and main_p.is_file()) else None
+                m_h5 = open_readonly_hdf5(main_p) if (main_p and main_p.is_file()) else None
                 try:
                     m_grp = m_h5[gname] if (m_h5 and gname in m_h5) else None
                     raw_t = read_plane_timestamps(m_grp, p_grp)
@@ -163,7 +162,7 @@ class ZebrafishROISource(TimeSeriesSource):
         pre_p = Path(str(rep["preproc_h5"]))
         main_p = Path(str(rep["main_h5"])) if rep.get("main_h5") else None
         gname = str(rep["group"])
-        with h5py.File(pre_p, "r") as p_h5:
+        with open_readonly_hdf5(pre_p) as p_h5:
             p_grp = p_h5.get(gname)
             cp = (
                 p_grp.get("preprocessed_data/fish00/cellpose_segmentation")
@@ -172,7 +171,7 @@ class ZebrafishROISource(TimeSeriesSource):
             )
             if not isinstance(cp, h5py.Group) or "F" not in cp or "unit_names" not in cp:
                 return None
-            m_h5 = h5py.File(main_p, "r") if (main_p and main_p.is_file()) else None
+            m_h5 = open_readonly_hdf5(main_p) if (main_p and main_p.is_file()) else None
             try:
                 m_grp = m_h5[gname] if (m_h5 and gname in m_h5) else None
                 raw_t = read_plane_timestamps(m_grp, p_grp)

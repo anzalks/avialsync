@@ -21,6 +21,7 @@ import tifffile
 from avialsync.core.errors import ImagingChoiceRequired, SourceOpenError
 from avialsync.core.imaging_axes import default_axes, valid_axes
 from avialsync.core.source import ImagingMetadata, ImagingSource
+from avialsync.loaders.hdf5_io import open_readonly_hdf5
 
 #: Axis letters a stack may carry. T, Y and X are required.
 _AXES = "TCZYX"
@@ -235,13 +236,7 @@ class HDF5ImagingLoader(ImagingSource):
         """Choose a dataset and resolve axes and timing from metadata/config."""
         self.close()
         try:
-            handle = h5py.File(
-                path,
-                "r",
-                rdcc_nbytes=128 * 1024 * 1024,
-                rdcc_nslots=10007,
-                rdcc_w0=0.75,
-            )
+            handle = open_readonly_hdf5(path)
             self._file = handle
             dataset, chosen = self._dataset_for(handle, config)
             shape = tuple(int(length) for length in dataset.shape)

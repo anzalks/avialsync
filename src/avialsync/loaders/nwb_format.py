@@ -39,6 +39,7 @@ import numpy as np
 
 from avialsync.core.errors import FileUnreadableError, SourceOpenError
 from avialsync.core.source import container_of
+from avialsync.loaders.hdf5_io import open_readonly_hdf5
 from avialsync.loaders.nwb_storage import (
     LINK_SUFFIX,
     is_dataset,
@@ -219,7 +220,7 @@ def open_file(path: Path) -> Any:
         raise FileUnreadableError(f"{path.name} is a folder, not an NWB file.")
     else:
         try:
-            handle = h5py.File(path, "r", locking=False)
+            handle = open_readonly_hdf5(path)
         except (OSError, ValueError) as error:
             raise FileUnreadableError(
                 f"{path.name} could not be opened as HDF5 ({error})."
