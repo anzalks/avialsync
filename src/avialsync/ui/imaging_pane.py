@@ -115,6 +115,7 @@ class ImagingPane(QWidget):
         self._highlighted_roi: str | None = None
         self._show_all_rois = False
         self._user_toggled_all_rois = False
+        self._show_roi_names = False
         self._out_of_range = False
         self._reported_frame_failure = False
 
@@ -147,6 +148,7 @@ class ImagingPane(QWidget):
         self.controls.view_edited.connect(self._on_view_edited)
         self.controls.projection_changed.connect(self._on_projection_changed)
         self.controls.all_rois_toggled.connect(self._on_all_rois_toggled)
+        self.controls.roi_names_toggled.connect(self._on_roi_names_toggled)
         status_row = QHBoxLayout()
         status_row.setSpacing(gap)
         self.status_label = ElidedLabel("", self, mode=Qt.TextElideMode.ElideRight)
@@ -381,8 +383,10 @@ class ImagingPane(QWidget):
         self.source_choice.clear()
         self.controls.set_has_rois(False)
         self.controls.set_all_rois_checked(False)
+        self.controls.set_roi_names_checked(False)
         self._show_all_rois = False
         self._user_toggled_all_rois = False
+        self._show_roi_names = False
         self.controls.set_projection_mode(PROJECTION_MEAN)
         self.controls.set_view(ImagingView())
         self._show_message(tr("No imaging source"))
@@ -390,6 +394,7 @@ class ImagingPane(QWidget):
         self.pixel_label.clear()
         self._current_planes = ()
         self.frame_label.set_all_rois(())
+        self.frame_label.set_show_roi_names(False)
         self.frame_label.set_roi_highlight(None)
         self.layout_row.setVisible(False)
 
@@ -453,6 +458,11 @@ class ImagingPane(QWidget):
         self._user_toggled_all_rois = True
         self._show_all_rois = bool(checked)
         self.frame_label.set_show_all_rois(self._show_all_rois)
+
+    @Slot(bool)
+    def _on_roi_names_toggled(self, checked: bool) -> None:
+        self._show_roi_names = bool(checked)
+        self.frame_label.set_show_roi_names(self._show_roi_names)
 
     @Slot(str, float, float)
     def _on_range_measured(self, path: str, low: float, high: float) -> None:
@@ -618,6 +628,7 @@ class ImagingPane(QWidget):
                 has_rois and (stack.config.get("show_rois_by_default") or stack.info.roi_contours)
             )
         self.controls.set_all_rois_checked(self._show_all_rois)
+        self.controls.set_roi_names_checked(self._show_roi_names)
         self.controls.set_projection_mode(self._projections.get(path, PROJECTION_MEAN))
         self.controls.set_view(stack.view)
         um_px = stack.config.get("pixel_size_um")
@@ -625,6 +636,7 @@ class ImagingPane(QWidget):
             float(um_px) if isinstance(um_px, (int, float)) else None
         )
         self.frame_label.set_show_all_rois(self._show_all_rois)
+        self.frame_label.set_show_roi_names(self._show_roi_names)
         worker = ProjectingImagingReadWorker(
             Path(path), stack.loader, stack.config, stack.info.frame_count
         )

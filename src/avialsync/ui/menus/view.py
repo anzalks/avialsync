@@ -253,6 +253,7 @@ def _view_overlays(window: MainWindow, view_menu: QMenu, _reg: Register) -> None
     window.wheel_tab.install_overlay_actions(
         window._overlay_actions["tracking.wheel"], window._overlay_actions["tracking.wheel_hidden"]
     )
+    window.view_toolbar.install_tracking_points_action(window._overlay_actions["tracking.points"])
     window._act_show_original_tracker = view_menu.addAction(tr("Show Original Tracking"))
     window._act_show_original_tracker.setCheckable(True)
     window._act_show_original_tracker.toggled.connect(window._set_show_original_tracker)

@@ -26,6 +26,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QGridLayout, QSizePolicy, QWidget
 
+from avialsync.ui.i18n import tr
 from avialsync.ui.imaging_projection import draw_all_rois_layer, draw_imaging_overlays
 from avialsync.ui.zoom_controls import ZOOM_STEP, ZoomControls
 
@@ -42,6 +43,8 @@ class ImagingFrameView(QWidget):
     pixel_hovered = Signal(object)
     #: ``(ix, iy)`` in image pixels when left-clicked.
     pixel_clicked = Signal(int, int)
+    #: Emitted when the left-drag pan tool button is toggled on or off.
+    pan_mode_changed = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -55,6 +58,7 @@ class ImagingFrameView(QWidget):
         self._message = ""
         self._zoom = 1.0
         self._pan = QPointF()
+        self._pan_mode = False
         self._pan_origin: QPointF | None = None
         self._pan_button: Qt.MouseButton | None = None
         self._roi_highlight: tuple[float, float, float, float] | None = None
@@ -64,12 +68,26 @@ class ImagingFrameView(QWidget):
         self._all_roi_contours: dict[str, tuple[tuple[float, float], ...]] = {}
         self._rois_pixmap_cache: tuple[tuple[object, ...], QPixmap] | None = None
         self._show_all_rois = False
+        self._show_roi_names = False
         self._pixel_size_um: float | None = None
 
         self.zoom_controls = ZoomControls(self)
         self.zoom_controls.zoom_in_requested.connect(lambda: self.zoom_by(ZOOM_STEP))
         self.zoom_controls.zoom_out_requested.connect(lambda: self.zoom_by(1.0 / ZOOM_STEP))
         self.zoom_controls.reset_requested.connect(self.reset_view)
+        self.pan_button = self.zoom_controls.add_glyph_button(
+            "pan",
+            tr("Pan imaging view"),
+            tr(
+                "Pan the magnified imaging view by left-dragging "
+                "(middle-drag or Ctrl/Shift+drag also pans; Escape exits)"
+            ),
+        )
+        self.pan_button.setCheckable(True)
+        self.pan_button.setAccessibleDescription(
+            tr("Toggle left-button drag panning on the magnified imaging view")
+        )
+        self.pan_button.toggled.connect(self.set_pan_mode)
         grid = QGridLayout(self)
         grid.setContentsMargins(0, 0, 0, 0)
         grid.addWidget(
@@ -87,6 +105,7 @@ class ImagingFrameView(QWidget):
         self._image = None
         self._message = text
         self.zoom_controls.setVisible(False)
+        self._sync_pan_cursor()
         self.update()
 
     def set_image(self, image: QImage) -> None:
@@ -97,6 +116,7 @@ class ImagingFrameView(QWidget):
         self.zoom_controls.setVisible(True)
         if resized:
             self._clamp_pan()
+        self._sync_pan_cursor()
         self.update()
 
     def set_roi_highlight(
@@ -142,6 +162,14 @@ class ImagingFrameView(QWidget):
         flag = bool(visible)
         if flag != self._show_all_rois:
             self._show_all_rois = flag
+            self.update()
+
+    def set_show_roi_names(self, visible: bool) -> None:
+        """Toggle drawing ROI identifier labels over contours and active highlights."""
+        flag = bool(visible)
+        if flag != self._show_roi_names:
+            self._show_roi_names = flag
+            self._rois_pixmap_cache = None
             self.update()
 
     def set_pixel_size_um(self, um_per_px: float | None) -> None:
@@ -211,6 +239,7 @@ class ImagingFrameView(QWidget):
                 anchor.y() - new_top - source_y * new_scale,
             )
         self._clamp_pan()
+        self._sync_pan_cursor()
         self.update()
 
     def pan_by(self, delta: QPointF) -> None:
@@ -223,7 +252,37 @@ class ImagingFrameView(QWidget):
         """Back to the fitted, centred picture."""
         self._zoom = 1.0
         self._pan = QPointF()
+        self._sync_pan_cursor()
         self.update()
+
+    @property
+    def pan_mode(self) -> bool:
+        """Whether plain left-button dragging pans the magnified imaging frame."""
+        return self._pan_mode
+
+    def set_pan_mode(self, enabled: bool) -> None:
+        """Enable or disable left-button drag panning on this imaging view."""
+        flag = bool(enabled)
+        if self.pan_button.isChecked() != flag:
+            blocked = self.pan_button.blockSignals(True)
+            self.pan_button.setChecked(flag)
+            self.pan_button.blockSignals(blocked)
+        if flag == self._pan_mode:
+            return
+        self._pan_mode = flag
+        if not flag:
+            self._pan_origin = None
+            self._pan_button = None
+        self._sync_pan_cursor()
+        self.pan_mode_changed.emit(flag)
+
+    def _sync_pan_cursor(self) -> None:
+        if self._pan_origin is not None and self._pan_button is not None:
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+        elif self._pan_mode and self._image is not None and self._zoom > 1.0:
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+        else:
+            self.unsetCursor()
 
     def _geometry(self) -> tuple[float, float, float] | None:
         """``(scale, left, top)`` of the picture in widget pixels, pan included."""
@@ -267,6 +326,7 @@ class ImagingFrameView(QWidget):
             round(dpr, 3),
             skip,
             round(self._zoom, 4),
+            self._show_roi_names,
         )
         if self._rois_pixmap_cache is not None and self._rois_pixmap_cache[0] == key:
             return self._rois_pixmap_cache[1]
@@ -285,6 +345,7 @@ class ImagingFrameView(QWidget):
             self._all_roi_contours,
             skip,
             self._zoom,
+            show_roi_names=self._show_roi_names,
         )
         layer_painter.end()
         self._rois_pixmap_cache = (key, pixmap)
@@ -317,6 +378,7 @@ class ImagingFrameView(QWidget):
                 all_roi_contours=self._all_roi_contours,
                 roi_highlight_contour=self._roi_highlight_contour,
                 cached_rois_pixmap=self._cached_all_rois_pixmap(left, top, scale),
+                show_roi_names=self._show_roi_names,
             )
         elif self._message:
             painter.setPen(self.palette().windowText().color())
@@ -345,6 +407,8 @@ class ImagingFrameView(QWidget):
         if event.button() == Qt.MouseButton.MiddleButton:
             return True
         if event.button() == Qt.MouseButton.LeftButton:
+            if self._pan_mode:
+                return True
             mods = event.modifiers()
             return bool(
                 mods
@@ -357,15 +421,18 @@ class ImagingFrameView(QWidget):
         return False
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
-        """Start middle or Ctrl/Shift+left pan when magnified, or report an ROI/pixel click."""
+        """Start middle, modifier+left, or pan-mode drag, or report an ROI/pixel click."""
         self.setFocus(Qt.FocusReason.MouseFocusReason)
         if self._starts_pan(event):
             self._pan_origin = event.position()
             self._pan_button = event.button()
-            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            self._sync_pan_cursor()
             event.accept()
             return
         if event.button() == Qt.MouseButton.LeftButton:
+            if self._pan_mode:
+                event.accept()
+                return
             px = self.image_pixel_at(event.position())
             if px is not None:
                 self.pixel_clicked.emit(px[0], px[1])
@@ -398,7 +465,7 @@ class ImagingFrameView(QWidget):
         if self._pan_origin is not None and event.button() == self._pan_button:
             self._pan_origin = None
             self._pan_button = None
-            self.unsetCursor()
+            self._sync_pan_cursor()
             event.accept()
             return
         super().mouseReleaseEvent(event)

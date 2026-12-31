@@ -238,6 +238,196 @@ def test_the_imaging_picture_zooms_like_the_video(window, qtbot, tmp_path):
     assert window.tracking_3d_pane.canvas.zoom_controls is not strip, "each pane zooms alone"
 
 
+def test_imaging_pan_button_drags_zoomed_view_and_escape_exits_pan_mode(window, qtbot, tmp_path):
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtTest import QTest
+
+    from avialsync.core.source import ImagingMetadata, ImagingSource
+
+    class _RoiStack(ImagingSource):
+        @classmethod
+        def can_open(cls, path: Path) -> float:
+            return 0.0
+
+        def open(self, path: Path, config: dict) -> ImagingMetadata:
+            return ImagingMetadata(
+                frame_count=4,
+                height=64,
+                width=64,
+                dtype="uint8",
+                frame_times=np.arange(4, dtype=np.float64) * 0.5,
+                timing_source="synthetic",
+                roi_boxes={"roi1": (4, 20, 56, 24)},
+            )
+
+        def read_frame(self, index: int, channel: int = 0) -> np.ndarray:
+            del index, channel
+            img = np.zeros((64, 64), dtype=np.uint8)
+            img[20:44, 16:48] = 200
+            return img
+
+        def close(self) -> None:
+            pass
+
+    dummy = tmp_path / "pan_rois.bin"
+    dummy.write_bytes(b"rois")
+    window.resize(960, 640)
+    window.show()
+    qtbot.waitExposed(window)
+    window.load_imaging(dummy, _RoiStack, {})
+    pane = window.imaging_pane
+    qtbot.waitUntil(lambda: pane._image is not None, timeout=_TIMEOUT)
+
+    view = pane.frame_label
+    strip = view.zoom_controls
+    layout = strip.layout()
+    buttons = [layout.itemAt(i).widget() for i in range(layout.count())]
+    assert buttons == [
+        strip.zoom_in_button,
+        strip.zoom_out_button,
+        strip.reset_zoom_button,
+        view.pan_button,
+    ]
+    assert view.pan_button.isCheckable()
+    assert not view.pan_button.icon().isNull()
+    assert view.pan_button.accessibleName() == "Pan imaging view"
+    assert view.pan_button.accessibleDescription() != ""
+
+    clicked_rois: list[str] = []
+    pane.roi_clicked.connect(clicked_rois.append)
+
+    # Enable Pan mode and zoom in so left-button drag pans without clicking ROIs.
+    view.pan_button.click()
+    assert view.pan_mode is True
+    for _ in range(4):
+        strip.zoom_in_button.click()
+    assert view.zoom() > 2.0
+    assert view.cursor().shape() == Qt.CursorShape.OpenHandCursor
+
+    before_frac = view.visible_fraction()
+    assert before_frac is not None
+    p0 = QPointF(view.width() * 0.5, view.height() * 0.5)
+    p1 = QPointF(p0.x() - 28.0, p0.y() - 18.0)
+    press = QMouseEvent(
+        QEvent.Type.MouseButtonPress,
+        p0,
+        view.mapToGlobal(p0.toPoint()),
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    view.mousePressEvent(press)
+    assert view.cursor().shape() == Qt.CursorShape.ClosedHandCursor
+    move = QMouseEvent(
+        QEvent.Type.MouseMove,
+        p1,
+        view.mapToGlobal(p1.toPoint()),
+        Qt.MouseButton.NoButton,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    view.mouseMoveEvent(move)
+    release = QMouseEvent(
+        QEvent.Type.MouseButtonRelease,
+        p1,
+        view.mapToGlobal(p1.toPoint()),
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    view.mouseReleaseEvent(release)
+    assert view.cursor().shape() == Qt.CursorShape.OpenHandCursor
+    after_frac = view.visible_fraction()
+    assert after_frac is not None and after_frac[:2] != before_frac[:2]
+    assert clicked_rois == [], "left-dragging in pan mode must not select ROIs"
+
+    # Escape exits imaging pan mode just like video pan mode.
+    QTest.keyClick(view, Qt.Key.Key_Escape)
+    assert view.pan_mode is False
+    assert not view.pan_button.isChecked()
+
+
+def test_imaging_roi_names_checkbox_is_optional_and_off_by_default(window, qtbot, tmp_path):
+    from PySide6.QtGui import QImage, QPainter
+
+    from avialsync.core.source import ImagingMetadata, ImagingSource
+    from avialsync.ui.imaging_projection import draw_imaging_overlays
+
+    class _NamedRoiStack(ImagingSource):
+        @classmethod
+        def can_open(cls, path: Path) -> float:
+            return 0.0
+
+        def open(self, path: Path, config: dict) -> ImagingMetadata:
+            return ImagingMetadata(
+                frame_count=2,
+                height=40,
+                width=40,
+                dtype="uint8",
+                frame_times=np.array([0.0, 0.5], dtype=np.float64),
+                timing_source="synthetic",
+                roi_boxes={"roi42": (10, 20, 8, 8)},
+            )
+
+        def read_frame(self, index: int, channel: int = 0) -> np.ndarray:
+            del index, channel
+            return np.zeros((40, 40), dtype=np.uint8)
+
+        def close(self) -> None:
+            pass
+
+    dummy = tmp_path / "named_rois.bin"
+    dummy.write_bytes(b"rois")
+    window.load_imaging(dummy, _NamedRoiStack, {"show_rois_by_default": True})
+    pane = window.imaging_pane
+    qtbot.waitUntil(lambda: pane._image is not None, timeout=_TIMEOUT)
+
+    ctrl = pane.controls
+    assert ctrl.all_rois_check.isEnabled() and ctrl.all_rois_check.isChecked()
+    assert ctrl.roi_names_check.isEnabled()
+    assert not ctrl.roi_names_check.isChecked(), "ROI name text starts hidden by default"
+    assert pane.frame_label._show_roi_names is False
+
+    ctrl.roi_names_check.click()
+    assert ctrl.roi_names_check.isChecked()
+    assert pane.frame_label._show_roi_names is True
+
+    def _render_label_band(show_names: bool) -> int:
+        canvas = QImage(160, 160, QImage.Format.Format_RGB32)
+        canvas.fill(0)
+        painter = QPainter(canvas)
+        try:
+            draw_imaging_overlays(
+                painter,
+                160,
+                160,
+                0.0,
+                0.0,
+                3.0,
+                40,
+                [("roi42", 10.0, 20.0, 8.0, 8.0)],
+                True,
+                (10.0, 20.0, 8.0, 8.0),
+                "roi42",
+                3.0,
+                None,
+                show_roi_names=show_names,
+            )
+        finally:
+            painter.end()
+        # Region strictly above the ROI top edge (y = 20 * 3 = 60 -> rows 36..56).
+        lit = 0
+        for y in range(36, 56):
+            for x in range(24, 110):
+                if (canvas.pixel(x, y) & 0x00FFFFFF) != 0:
+                    lit += 1
+        return lit
+
+    assert _render_label_band(False) == 0
+    assert _render_label_band(True) > 0
+
+
 def test_a_stack_opens_with_a_default_reading_that_can_be_changed_and_undone(
     window, qtbot, tmp_path
 ):

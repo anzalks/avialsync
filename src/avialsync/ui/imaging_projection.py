@@ -228,10 +228,12 @@ def draw_all_rois_layer(
     all_roi_contours: Mapping[str, Sequence[tuple[float, float]]] | None,
     skip_label: str,
     zoom: float,
+    *,
+    show_roi_names: bool = False,
 ) -> None:
     """Rasterize every non-highlighted ROI contour or bounding box onto *painter*."""
+    del zoom
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    show_labels = len(all_rois) <= 24 or zoom >= 2.5
     under_pen = QPen(QColor(0, 0, 0, 140), 2.5)
     roi_pen = QPen(QColor(255, 205, 70, 175), 1.2)
     painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -262,7 +264,7 @@ def draw_all_rois_layer(
             painter.drawRect(rect)
             painter.setPen(roi_pen)
             painter.drawRect(rect)
-        if show_labels and label:
+        if show_roi_names and label:
             painter.drawText(QPointF(sx0 + 1.0, sy0 - 2.0), label)
 
 
@@ -284,6 +286,7 @@ def draw_imaging_overlays(
     all_roi_contours: Mapping[str, Sequence[tuple[float, float]]] | None = None,
     roi_highlight_contour: Sequence[tuple[float, float]] | None = None,
     cached_rois_pixmap: object | None = None,
+    show_roi_names: bool = False,
 ) -> None:
     """Paint All-ROIs contours, active ROI highlight, and spatial scale/zoom readout."""
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -303,6 +306,7 @@ def draw_imaging_overlays(
                 all_roi_contours,
                 skip,
                 zoom,
+                show_roi_names=show_roi_names,
             )
 
     if roi_highlight is not None:
@@ -327,7 +331,7 @@ def draw_imaging_overlays(
             painter.drawRect(box_rect)
             painter.setPen(QPen(QColor(0, 255, 255, 240), 2.0))
             painter.drawRect(box_rect)
-        if roi_label:
+        if show_roi_names and roi_label:
             painter.setPen(QColor(0, 255, 255))
             painter.drawText(box_rect.adjusted(0, -16, 80, 0).topLeft(), roi_label)
 

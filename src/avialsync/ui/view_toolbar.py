@@ -71,6 +71,9 @@ class ViewToolbar(QWidget):
         self.pan_button = ActionButton(self)
         self.fix_tracker_button = ActionButton(self)
         self.add_marker_button = ActionButton(self)
+        # Driven by View -> Overlays -> Tracking points (Rule 15 single authority)
+        # so the primary video tracking overlay switch sits directly under the cameras.
+        self.tracking_points_box = ActionCheckBox(self)
         # Ticked, the panes draw what the model predicted instead of what the
         # accepted swaps make of it -- beside the other video controls, because
         # it changes what the video shows.
@@ -79,6 +82,7 @@ class ViewToolbar(QWidget):
             self.pan_button,
             self.fix_tracker_button,
             self.add_marker_button,
+            self.tracking_points_box,
             self.original_tracker_box,
         ):
             row.addWidget(button)
@@ -170,6 +174,16 @@ class ViewToolbar(QWidget):
         )
         self.fix_tracker_button.setStatusTip(
             tr("Drag mis-tracked pose landmarks on any camera frame to correct them")
+        )
+
+    def install_tracking_points_action(self, action: QAction) -> None:
+        """Show the Tracking points toggle under the cameras, driven by View → Overlays."""
+        self.tracking_points_box.set_action(action)
+        self.tracking_points_box.setAccessibleDescription(
+            tr("Show or hide predicted tracking points drawn over the camera footage")
+        )
+        self.tracking_points_box.setStatusTip(
+            tr("Show or hide predicted tracking points drawn over the camera footage")
         )
 
     def install_original_tracker_action(self, action: QAction) -> None:

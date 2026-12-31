@@ -297,7 +297,8 @@ def on_import_finished(
         if isinstance(inspection, SourceInspection)
         else {}
     )
-    channel_visibility.update(window._pending_channel_visibility.pop(path, {}))
+    pending_vis = window._pending_channel_visibility.pop(path, {})
+    channel_visibility.update(pending_vis)
 
     combined_role = "pose3d_overlay2d"
     if role in ("pose3d", "overlay2d", combined_role):
@@ -348,6 +349,8 @@ def on_import_finished(
         # plotted: 27 3D channels or 81 per-camera 2D channels would bury
         # the recorded signals a plot row is meant to show. The source card
         # can opt into plot presentation later; visual overlays begin enabled.
+        if not pending_vis and channel_visibility and not any(channel_visibility.values()):
+            channel_visibility = dict.fromkeys(channels, True)
         restored = window._pending_tracking_visibility.pop(path, None)
         tracking_state = {
             "overlay": (bool(restored.get("overlay", True)) if restored is not None else True),

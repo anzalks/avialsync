@@ -149,6 +149,8 @@ class ImagingControls(QWidget):
     projection_changed = Signal(str)
     #: Emitted when the All ROIs contour overlay checkbox is toggled.
     all_rois_toggled = Signal(bool)
+    #: Emitted when the ROI names label visibility checkbox is toggled.
+    roi_names_toggled = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -194,17 +196,12 @@ class ImagingControls(QWidget):
         average_row.setContentsMargins(0, spacing("s", self), 0, 0)
         average_row.setSpacing(spacing("s", self))
         average_row.addWidget(QLabel(tr("Average"), self))
-        # The average is centred, so its length is always odd. The box
-        # counts the frames either side -- Off, ±1, ±2 ... -- so every value it
-        # accepts is a real window; a frame count would have to reject or
-        # silently round every even number typed.
+        # Centred odd-length window counted as half-width (±N frames).
         self.average = QSpinBox(self)
         self.average.setRange(0, MAX_AVERAGE // 2)
         self.average.setSpecialValueText(tr("Off"))
         self.average.setPrefix("±")
         self.average.setSuffix(tr(" frames"))
-        # Commit on Enter or focus loss: the unit follows the value, and
-        # rewriting it mid-entry would move the cursor under the user's typing.
         self.average.setKeyboardTracking(False)
         self.average.setAccessibleName(tr("Moving average half-width in frames"))
         self.average.setAccessibleDescription(
@@ -237,24 +234,39 @@ class ImagingControls(QWidget):
         apply_role(self.clipping_check, ControlRole.SECONDARY)
         self.clipping_check.toggled.connect(self._on_clipping)
         average_row.addWidget(self.clipping_check)
-        self.all_rois_check = QCheckBox(tr("All ROIs"), self)
-        self.all_rois_check.setAccessibleName(tr("Show all ROI contours"))
-        self.all_rois_check.setToolTip(tr("This imaging source carries no ROI bounding boxes"))
-        self.all_rois_check.setEnabled(False)
-        apply_role(self.all_rois_check, ControlRole.SECONDARY)
-        self.all_rois_check.toggled.connect(self.all_rois_toggled.emit)
-        average_row.addWidget(self.all_rois_check)
+        self._add_roi_checks(average_row)
         average_row.addStretch(1)
         self._add_level_buttons(average_row)
         for control in (
             self.projection_combo,
             self.clipping_check,
             self.all_rois_check,
+            self.roi_names_check,
             self.auto_button,
             self.full_range_button,
         ):
             control.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         return average_row
+
+    def _add_roi_checks(self, average_row: QHBoxLayout) -> None:
+        no_rois_tip = tr("This imaging source carries no ROI bounding boxes")
+        self.all_rois_check = QCheckBox(tr("All ROIs"), self)
+        self.all_rois_check.setAccessibleName(tr("Show all ROI contours"))
+        self.all_rois_check.setToolTip(no_rois_tip)
+        self.all_rois_check.setEnabled(False)
+        apply_role(self.all_rois_check, ControlRole.SECONDARY)
+        self.all_rois_check.toggled.connect(self.all_rois_toggled.emit)
+        average_row.addWidget(self.all_rois_check)
+        self.roi_names_check = QCheckBox(tr("ROI names"), self)
+        self.roi_names_check.setAccessibleName(tr("Show ROI names"))
+        self.roi_names_check.setAccessibleDescription(
+            tr("Draw each ROI identifier beside its contour or highlight on the imaging frame")
+        )
+        self.roi_names_check.setToolTip(no_rois_tip)
+        self.roi_names_check.setEnabled(False)
+        apply_role(self.roi_names_check, ControlRole.SECONDARY)
+        self.roi_names_check.toggled.connect(self.roi_names_toggled.emit)
+        average_row.addWidget(self.roi_names_check)
 
     @Slot()
     def _release_average_focus(self) -> None:
@@ -308,12 +320,18 @@ class ImagingControls(QWidget):
         self._sync_full_range_enabled()
 
     def set_has_rois(self, has_rois: bool) -> None:
-        """Enable or disable the All ROIs contour switch for the active stack."""
-        self.all_rois_check.setEnabled(bool(has_rois))
+        """Enable or disable the All ROIs and ROI names switches for the active stack."""
+        enabled = bool(has_rois)
+        no_rois_tip = tr("This imaging source carries no ROI bounding boxes")
+        self.all_rois_check.setEnabled(enabled)
         self.all_rois_check.setToolTip(
-            tr("Outline every ROI in the field of view")
-            if has_rois
-            else tr("This imaging source carries no ROI bounding boxes")
+            tr("Outline every ROI in the field of view") if enabled else no_rois_tip
+        )
+        self.roi_names_check.setEnabled(enabled)
+        self.roi_names_check.setToolTip(
+            tr("Show or hide ROI identifier labels on the imaging frame")
+            if enabled
+            else no_rois_tip
         )
 
     def set_all_rois_checked(self, checked: bool) -> None:
@@ -321,6 +339,12 @@ class ImagingControls(QWidget):
         blocked = self.all_rois_check.blockSignals(True)
         self.all_rois_check.setChecked(bool(checked))
         self.all_rois_check.blockSignals(blocked)
+
+    def set_roi_names_checked(self, checked: bool) -> None:
+        """Synchronize the ROI names checkbox without emitting a user-toggle signal."""
+        blocked = self.roi_names_check.blockSignals(True)
+        self.roi_names_check.setChecked(bool(checked))
+        self.roi_names_check.blockSignals(blocked)
 
     def set_projection_mode(self, mode: str) -> None:
         """Display *mode* in the projection selector without emitting a change signal."""

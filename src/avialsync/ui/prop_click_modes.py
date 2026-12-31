@@ -115,20 +115,25 @@ def _belongs_to_window(window: MainWindow, watched: QObject | None) -> bool:
 
 def _cancel_drag_or_pan(window: MainWindow) -> bool:
     grid = getattr(window, "video_grid", None)
-    if grid is None:
-        return False
-    for pane in getattr(grid, "panes", ()):
-        canvas = getattr(pane, "paint_canvas", None)
-        if canvas is not None and hasattr(canvas, "cancel_active_drag"):
-            if canvas.cancel_active_drag():
-                window.transport.set_status(tr("Point drag cancelled."), "info")
-                return True
-    if getattr(grid, "pan_mode", False):
-        act_pan = getattr(window, "_act_pan_videos", None)
-        if act_pan is not None and act_pan.isChecked():
-            act_pan.setChecked(False)
-        else:
-            grid.set_pan_mode(False)
+    if grid is not None:
+        for pane in getattr(grid, "panes", ()):
+            canvas = getattr(pane, "paint_canvas", None)
+            if canvas is not None and hasattr(canvas, "cancel_active_drag"):
+                if canvas.cancel_active_drag():
+                    window.transport.set_status(tr("Point drag cancelled."), "info")
+                    return True
+        if getattr(grid, "pan_mode", False):
+            act_pan = getattr(window, "_act_pan_videos", None)
+            if act_pan is not None and act_pan.isChecked():
+                act_pan.setChecked(False)
+            else:
+                grid.set_pan_mode(False)
+            window.transport.set_status(tr("Pan mode off."), "info")
+            return True
+    imaging_pane = getattr(window, "imaging_pane", None)
+    frame_view = getattr(imaging_pane, "frame_label", None)
+    if frame_view is not None and getattr(frame_view, "pan_mode", False):
+        frame_view.set_pan_mode(False)
         window.transport.set_status(tr("Pan mode off."), "info")
         return True
     return False
