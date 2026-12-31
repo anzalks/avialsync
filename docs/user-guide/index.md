@@ -152,10 +152,10 @@ Covered in [Tutorial: flag frames and export](../tutorials/annotating-and-export
 ## Useful controls
 
 Controls sit with what they act on. Under the videos: **Grid View**, **Flag Frame**, **Pan Videos**,
-**Fix Tracker**, **Add 3D Marker**, **Show Original Tracking**, **Snapshot**, **Fit All Videos** and
-**Fullscreen** — glyph buttons by default (except **Show Original Tracking**), with optional text
-beside them under **Preferences → Appearance → Show text labels on video toolbar**; hover for the
-name and shortcut.
+**Fix Tracker**, **Add 3D Marker**, **Tracking points**, **Show Original Tracking**, **Snapshot**,
+**Fit All Videos** and **Fullscreen** — glyph buttons by default (except the **Tracking points**
+and **Show Original Tracking** checkboxes), with optional text beside them under **Preferences →
+Appearance → Show text labels on video toolbar**. Hover any control for its name and shortcut.
 The strip under the plots (wrapping cleanly onto two rows on narrow panes) holds the visible page
 readout, **Time span** and its logarithmic slider, the plot display mode (**Stacked**, **Grouped**,
 **Overlaid**, or **Heatmap**), **Fit Y**, row density (Compact, Comfortable or Large), and **Reset
@@ -167,8 +167,11 @@ Numbers use a full stop as the decimal separator everywhere, whatever your syste
 settings, and spin boxes accept it the same way; imported files are still read in their own
 format.
 The playback row holds back/forward jumps, frame steps, **Play**, editable time, the scrubber,
-end time, loop controls and playback rate. With no video open, the frame steps (and the Left and
-Right keys) walk the imaging stack's frames, or the plotted samples when there is no imaging. The status bar reports activity and short status
+end time, loop controls and playback rate. Holding a step or jump button (or the `Left`, `Right`,
+`Shift+Left`, and `Shift+Right` keys) repeats continuously, scaling `Shift+Left` and `Shift+Right`
+jumps by the active playback rate while playing. With no video open, the frame steps (and the Left
+and Right keys) walk the imaging stack's frames across sequential Z-planes, or the plotted samples
+when there is no imaging. The status bar reports activity and short status
 messages. Hover over a glyph button to read its action name. Physical props are managed in the
 **Props** tab; see [Physical props](#physical-props).
 

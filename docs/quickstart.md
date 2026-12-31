@@ -27,8 +27,8 @@ avialsync demo
 
 This creates and opens a complete synchronized example in a `2 × 2` camera grid: four calibrated
 camera angles (three 30 fps CFR views and one VFR view) of a mouse crossing an 11-rung horizontal
-ladder prop, editable per-camera 2D forelimb-and-head points (**Fix Tracker** and **Show Original
-Tracking** ready out of the box), a 9-point 3D pose view, and six sensor and ephys/TTL channels. It
+ladder prop, editable per-camera 2D forelimb-and-head points (**Fix Tracker**, **Tracking points**,
+and **Show Original Tracking** ready out of the box), a 9-point 3D pose view, and six sensor and ephys/TTL channels. It
 works from the installer, a pip installation, or a source checkout, and needs nothing else
 installed. The first run shows generation progress, and later runs validate and reuse the
 application-data cache. Once the demo loads, a non-modal **Welcome to Demo Mode** workspace guide

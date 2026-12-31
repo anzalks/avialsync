@@ -393,6 +393,13 @@ def test_imaging_roi_names_checkbox_is_optional_and_off_by_default(window, qtbot
     assert ctrl.roi_names_check.isChecked()
     assert pane.frame_label._show_roi_names is True
 
+    # Narrow docked widths wrap the ROI/level row cleanly instead of clipping into Auto.
+    ctrl.resize(440, ctrl.sizeHint().height())
+    assert ctrl._compact_average_rows is True
+    assert ctrl.roi_names_check.geometry().right() < ctrl.auto_button.geometry().left()
+    ctrl.resize(900, ctrl.sizeHint().height())
+    assert ctrl._compact_average_rows is False
+
     def _render_label_band(show_names: bool) -> int:
         canvas = QImage(160, 160, QImage.Format.Format_RGB32)
         canvas.fill(0)

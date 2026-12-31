@@ -13,8 +13,8 @@ from __future__ import annotations
 
 import dataclasses
 
-from PySide6.QtCore import Qt, Signal, Slot
-from PySide6.QtGui import QColor, QIcon, QPixmap
+from PySide6.QtCore import QEvent, Qt, Signal, Slot
+from PySide6.QtGui import QColor, QIcon, QPixmap, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -189,13 +189,23 @@ class ImagingControls(QWidget):
             tr("Current low and high intensity limits applied before 8-bit display mapping")
         )
         layout.addWidget(self.window_label)
-        layout.addLayout(self._build_average_row())
+        self._compact_average_rows = False
+        self._average_box = QVBoxLayout()
+        self._average_box.setContentsMargins(0, spacing("s", self), 0, 0)
+        self._average_box.setSpacing(spacing("xs", self))
+        self._primary_avg_row = QHBoxLayout()
+        self._primary_avg_row.setContentsMargins(0, 0, 0, 0)
+        self._primary_avg_row.setSpacing(spacing("s", self))
+        self._secondary_avg_row = QHBoxLayout()
+        self._secondary_avg_row.setContentsMargins(0, 0, 0, 0)
+        self._secondary_avg_row.setSpacing(spacing("s", self))
+        self._average_box.addLayout(self._primary_avg_row)
+        self._init_average_controls()
+        self._rebuild_average_rows(False)
+        layout.addLayout(self._average_box)
 
-    def _build_average_row(self) -> QHBoxLayout:
-        average_row = QHBoxLayout()
-        average_row.setContentsMargins(0, spacing("s", self), 0, 0)
-        average_row.setSpacing(spacing("s", self))
-        average_row.addWidget(QLabel(tr("Average"), self))
+    def _init_average_controls(self) -> None:
+        self._average_label = QLabel(tr("Average"), self)
         # Centred odd-length window counted as half-width (±N frames).
         self.average = QSpinBox(self)
         self.average.setRange(0, MAX_AVERAGE // 2)
@@ -212,7 +222,6 @@ class ImagingControls(QWidget):
         )
         self.average.valueChanged.connect(self._on_average)
         self.average.editingFinished.connect(self._release_average_focus)
-        average_row.addWidget(self.average)
         self.projection_combo = QComboBox(self)
         self.projection_combo.addItem(tr("Mean"), PROJECTION_MEAN)
         self.projection_combo.addItem(tr("Max"), PROJECTION_MAX)
@@ -222,7 +231,6 @@ class ImagingControls(QWidget):
             tr("Combine frames using centered Mean, Max intensity, or Std activity projection")
         )
         self.projection_combo.currentIndexChanged.connect(self._on_projection_changed)
-        average_row.addWidget(self.projection_combo)
         self.clipping_check = QCheckBox(tr("Clip"), self)
         self.clipping_check.setAccessibleName(tr("Highlight clipped pixels"))
         self.clipping_check.setAccessibleDescription(
@@ -233,10 +241,8 @@ class ImagingControls(QWidget):
         )
         apply_role(self.clipping_check, ControlRole.SECONDARY)
         self.clipping_check.toggled.connect(self._on_clipping)
-        average_row.addWidget(self.clipping_check)
-        self._add_roi_checks(average_row)
-        average_row.addStretch(1)
-        self._add_level_buttons(average_row)
+        self._init_roi_checks()
+        self._init_level_buttons()
         for control in (
             self.projection_combo,
             self.clipping_check,
@@ -246,9 +252,73 @@ class ImagingControls(QWidget):
             self.full_range_button,
         ):
             control.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        return average_row
 
-    def _add_roi_checks(self, average_row: QHBoxLayout) -> None:
+    def _single_row_min_width(self) -> int:
+        items = (
+            self._average_label,
+            self.average,
+            self.projection_combo,
+            self.clipping_check,
+            self.all_rois_check,
+            self.roi_names_check,
+            self.auto_button,
+            self.full_range_button,
+        )
+        gap = max(0, self._primary_avg_row.spacing())
+        total = sum(max(w.minimumWidth(), w.sizeHint().width()) for w in items)
+        return total + gap * (len(items) - 1) + 16
+
+    def _rebuild_average_rows(self, compact: bool) -> None:
+        while self._primary_avg_row.count():
+            self._primary_avg_row.takeAt(0)
+        while self._secondary_avg_row.count():
+            self._secondary_avg_row.takeAt(0)
+        sec_idx = self._average_box.indexOf(self._secondary_avg_row)
+        if sec_idx >= 0:
+            self._average_box.takeAt(sec_idx)
+        for widget in (
+            self._average_label,
+            self.average,
+            self.projection_combo,
+            self.clipping_check,
+        ):
+            self._primary_avg_row.addWidget(widget)
+        if compact:
+            self._primary_avg_row.addStretch(1)
+            self._secondary_avg_row.addWidget(self.all_rois_check)
+            self._secondary_avg_row.addWidget(self.roi_names_check)
+            self._secondary_avg_row.addStretch(1)
+            self._secondary_avg_row.addWidget(self.auto_button)
+            self._secondary_avg_row.addWidget(self.full_range_button)
+            self._average_box.addLayout(self._secondary_avg_row)
+        else:
+            self._primary_avg_row.addWidget(self.all_rois_check)
+            self._primary_avg_row.addWidget(self.roi_names_check)
+            self._primary_avg_row.addStretch(1)
+            self._primary_avg_row.addWidget(self.auto_button)
+            self._primary_avg_row.addWidget(self.full_range_button)
+        self._compact_average_rows = compact
+        self.updateGeometry()
+
+    def _sync_average_rows(self, available_width: int) -> None:
+        want_compact = 0 < available_width < self._single_row_min_width()
+        if want_compact != self._compact_average_rows:
+            self._rebuild_average_rows(want_compact)
+
+    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._sync_average_rows(self.width())
+
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._sync_average_rows(event.size().width())
+
+    def changeEvent(self, event: QEvent) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+            self._sync_average_rows(self.width())
+
+    def _init_roi_checks(self) -> None:
         no_rois_tip = tr("This imaging source carries no ROI bounding boxes")
         self.all_rois_check = QCheckBox(tr("All ROIs"), self)
         self.all_rois_check.setAccessibleName(tr("Show all ROI contours"))
@@ -256,7 +326,6 @@ class ImagingControls(QWidget):
         self.all_rois_check.setEnabled(False)
         apply_role(self.all_rois_check, ControlRole.SECONDARY)
         self.all_rois_check.toggled.connect(self.all_rois_toggled.emit)
-        average_row.addWidget(self.all_rois_check)
         self.roi_names_check = QCheckBox(tr("ROI names"), self)
         self.roi_names_check.setAccessibleName(tr("Show ROI names"))
         self.roi_names_check.setAccessibleDescription(
@@ -266,7 +335,6 @@ class ImagingControls(QWidget):
         self.roi_names_check.setEnabled(False)
         apply_role(self.roi_names_check, ControlRole.SECONDARY)
         self.roi_names_check.toggled.connect(self.roi_names_toggled.emit)
-        average_row.addWidget(self.roi_names_check)
 
     @Slot()
     def _release_average_focus(self) -> None:
@@ -276,7 +344,7 @@ class ImagingControls(QWidget):
         if host is not None:
             host.setFocus(Qt.FocusReason.OtherFocusReason)
 
-    def _add_level_buttons(self, average_row: QHBoxLayout) -> None:
+    def _init_level_buttons(self) -> None:
         # Auto and Full range, the same pair the video's Display Levels offers.
         self.auto_button = QPushButton(tr("Auto"), self)
         self.auto_button.setAccessibleName(tr("Automatic display levels"))
@@ -285,12 +353,10 @@ class ImagingControls(QWidget):
         )
         self.auto_button.setToolTip(tr("Choose black and white from what this frame contains"))
         self.auto_button.clicked.connect(self.apply_auto_levels)
-        average_row.addWidget(self.auto_button)
         self.full_range_button = QPushButton(tr("Full range"), self)
         self.full_range_button.setAccessibleName(tr("Full display range"))
         self.full_range_button.setToolTip(tr("Show the whole recorded range"))
         self.full_range_button.clicked.connect(self.apply_full_range)
-        average_row.addWidget(self.full_range_button)
 
     # ── state in ─────────────────────────────────────────────────────
 

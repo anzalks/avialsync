@@ -293,9 +293,9 @@ status bar     │ activity & cancel · notifications · Cache: … [⋯] · Tas
 - The title is exactly **Data Streams**, with **Hide** above its lanes. Playback **Loop** (Set In /
   Set Out / Clear Loop) and **Speed** sit in the transport bar beside the master scrubber, and
   application activity, notifications, **Cache**, and **Tasks** sit in the bottom status surface
-  (D-170). **Grid View**, **Flag Frame**, **Pan Videos**, **Fix Tracker**, **Add 3D Marker**, **Show
-  Original Tracking**, **Snapshot**, **Fit All Videos**, and **Fullscreen** sit in the toolbar
-  directly below the videos,
+  (D-170). **Grid View**, **Flag Frame**, **Pan Videos**, **Fix Tracker**, **Add 3D Marker**,
+  **Tracking points**, **Show Original Tracking**, **Snapshot**, **Fit All Videos**, and
+  **Fullscreen** sit in the toolbar directly below the videos,
   and **Reset Plots** is the plot header's face of the **View → Reset Plots** `QAction`. Each visible lane has a text label and an accessible name;
   colour is supporting information, never the only meaning. Do not print a long inline list of all
   source names in the header.

@@ -118,9 +118,7 @@ The viewer and the stack's card on the Sources page show its acquisition rate, w
 the stack's own frame times rather than from a stated rate, so a joined experiment or a stack with
 a pause reports what it actually ran at (*unknown* for a single frame). A session that names its
 stacks, such as an AOL experiment, labels them by that name (*experiment_2 — 16 trials*) instead
-of by file name. With several stacks open, the selector above the picture switches between them;
-picking one while the playhead is outside it moves the playhead to its first frame. How AOL
-trials, experiments and their cameras load is described under
+of by file name. With several stacks open, the selector above the picture orders them by their first-frame time on the session clock and switches automatically to the stack covering the playhead as you scrub, play, or step frames across sequential Z-planes. Picking a stack while the playhead is outside its span moves the playhead to its first frame. How AOL trials, experiments and zebrafish behavior or two-photon sessions load is described under
 [Supported formats](../formats.md).
 
 - **Channel** lists each acquired channel by the name the file gives it (an OME channel name, an
@@ -139,14 +137,9 @@ trials, experiments and their cameras load is described under
 ![Two-photon imaging viewer with perceptual Viridis lookup table, clipping indicator, and pixel readout](../_static/screenshots/feature_imaging_colormaps.png)
 - **Brightness** and **Contrast** act per channel and report the effective numeric `[low .. high]` intensity window (with **Full range** probing finite `float32` bounds on ΔF/F or processed stacks). Both start from levels measured from the data, ignoring the brightest and darkest 0.5 % of pixels, and **Auto levels** measures again from the picture now shown and returns the sliders to the middle.
 - **Average** and **Projection** summarize frames around the playhead: **Average** selects a centred window from **Off** up to ±15 (31 frames), and **Projection** switches between **Mean**, **Max**, and **Std** temporal projections across that span without shifting events in time.
-- **All ROIs** overlays every segmented ROI contour on the imaging plane simultaneously, and a calibrated `µm` scale bar appears automatically when the stack declares physical pixel spacing.
+- **All ROIs** overlays every segmented ROI polygon contour or bounding box on the imaging plane simultaneously, **ROI names** draws each ROI identifier beside its contour or active highlight (unchecked by default so dense segmentation outlines remain unobstructed), and a calibrated `µm` scale bar appears automatically when the stack declares physical pixel spacing.
 - **Offset** and **Clock drift** place the stack on the session clock, like any other source.
-- **Zoom** with the strip in the picture's bottom-left corner (zoom in, zoom out, reset), the
-  same buttons the video and 3D panes carry, or with the scroll wheel around the cursor. On camera
-  panes, drag with the middle mouse button, hold `Ctrl` and left-drag, or toggle **Pan Videos** in
-  the toolbar below the videos (where **Grid View** sits leftmost ahead of **Flag Frame**) to pan a
-  magnified picture; on the imaging viewer, drag with the middle button to pan; double-click to fit
-  it again. Each pane keeps its own zoom.
+- **Zoom** with the strip in the picture's bottom-left corner (zoom in, zoom out, reset, and **Pan imaging view**), or with the scroll wheel around the cursor. On camera panes, drag with the middle mouse button, hold `Ctrl` and left-drag, or toggle **Pan Videos** in the toolbar below the videos (where **Grid View** sits leftmost ahead of **Flag Frame**) to pan a magnified picture. On the imaging viewer, toggle **Pan imaging view** on the zoom strip to left-drag while magnified (`Escape` exits pan mode), or drag with the middle mouse button (`Ctrl`+left-drag and `Shift`+left-drag also pan). Double-click to fit the picture again. Each pane keeps its own zoom.
 
 An NWB file opens each of its image series here. In NWB a `TwoPhotonSeries` or `OnePhotonSeries`
 with a third frame axis holds depth planes, not channels, so AvialSync asks which plane to show;

@@ -42,10 +42,12 @@ pane draws. Nothing in AvialSync knows this lab's format.*
 - Sensor, electrode, and tracking traces beside the video, up to 50 kHz across many channels, with
   `Ctrl`-wheel cursor zoom, `Shift`-drag panning, sticky pinned reference rows, and `Stacked`,
   `Grouped`, `Overlaid`, or 2D Viridis `Heatmap` plot modes.
-- Two-photon HDF5, OME-TIFF and ScanImage stacks on the same clock, with channel overlays,
-  perceptual colormaps (`Viridis`, `Magma`, `Inferno`, `Turbo`), false-colour clipping indicators,
-  live pixel intensity readouts, bidirectional ROI-tile ↔ `ΔF/F` trace linking, and a centred moving
-  average, read one image plane at a time.
+- Two-photon HDF5, OME-TIFF, ScanImage, NWB, and zebrafish behavior/2P sessions on the same clock,
+  with multi-plane Z-plane switching, channel overlays, perceptual colormaps (`Viridis`, `Magma`,
+  `Inferno`, `Turbo`), false-colour clipping indicators, live pixel intensity readouts, clickable
+  polygon ROI contours (**All ROIs** and optional **ROI names**) linked bidirectionally to `ΔF/F`
+  or `F` traces, and centred **Mean** / **Max** / **Std** temporal projections, read one image plane
+  at a time.
 - Alignment by offset, clock drift, per-camera frame-timing sidecars (`Align → Align Camera Frame
   Timings…`), or TTL/event evidence, with the original files left unchanged.
 - Notes the acquisition system itself recorded — read out of the file, placed on the same clock,
@@ -127,8 +129,8 @@ angles (three 30 fps CFR views and one VFR view) of a mouse crossing an 11-rung 
 prop, editable 2D forelimb-and-head tracking points and a 3D pose view, and six sensor and ephys
 traces. Once loaded, a non-modal **Welcome to Demo Mode** workspace guide marks all 11 regions of
 the window (including the **Status Bar** and **Cache & Tasks** controls) so you can confirm the
-install and try **Fix Tracker**, **Show Original Tracking**, and alignment before touching your own
-data. With your own recordings:
+install and try **Fix Tracker**, **Tracking points**, **Show Original Tracking**, and alignment
+before touching your own data. With your own recordings:
 
 1. Drag video, data, imaging, or session folders onto the window, or use **Open Videos…**,
    **Open Sensor/Ephys Data…**, **Open NWB…**, **Open Imaging…**, and **Open Session…** in the left
