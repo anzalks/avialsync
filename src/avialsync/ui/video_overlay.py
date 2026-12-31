@@ -15,13 +15,14 @@ from typing import Any, cast
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, QSizeF, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPaintEvent, QPen
+from PySide6.QtGui import QColor, QFont, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import QWidget
 
 from avialsync.core.point_edits import PointKey
 from avialsync.core.pose import split_channel
 from avialsync.engine.blinker_render import draw_blinker_circles
 from avialsync.ui.i18n import tr
+from avialsync.ui.label_stamps import draw_haloed_label
 from avialsync.ui.marker_overlay import (
     MarkerOverlayMixin,
     ResolvedPoint,
@@ -790,25 +791,16 @@ class PaintCanvas(MarkerOverlayMixin):
         of arbitrary video: plain coloured text vanishes over pale fur or a lit
         background.
         """
-        # A stroked path, not two `drawText` calls: `drawText` fills glyphs and
-        # ignores pen width, so the "outline" sat exactly under the coloured
-        # text and a cyan label on a cyan blob was unreadable.
-        path = QPainterPath()
-        path.addText(QPointF(int(x) + _LABEL_DX, int(y) + _LABEL_DY), font, name)
-        painter.save()
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.strokePath(
-            path,
-            QPen(
-                QColor(0, 0, 0, 200),
-                3,
-                Qt.PenStyle.SolidLine,
-                Qt.PenCapStyle.RoundCap,
-                Qt.PenJoinStyle.RoundJoin,
-            ),
+        draw_haloed_label(
+            painter,
+            font,
+            color,
+            name,
+            float(int(x) + _LABEL_DX),
+            float(int(y) + _LABEL_DY),
+            outline_width=3.0,
+            outline_alpha=200,
         )
-        painter.fillPath(path, color)
-        painter.restore()
 
     def _draw_loose_readers(
         self,

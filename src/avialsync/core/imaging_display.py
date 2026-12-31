@@ -268,25 +268,46 @@ def compose(
         raise ValueError("compose() needs at least one visible plane")
     if not show_clipping and len(planes) == 1 and planes[0][1].color == "grey":
         plane, channel = planes[0]
-        return _to_byte(_windowed(plane, channel))
+        return _to_byte(_windowed_255(plane, channel))
 
     height, width = planes[0][0].shape
-    total = np.zeros((height, width, 3), dtype=np.float32)
+    acc: list[np.ndarray | None] = [None, None, None]
     for plane, channel in planes:
-        scaled = _windowed(plane, channel)
+        scaled = _windowed_255(plane, channel)
         lut = PERCEPTUAL_COLORMAPS.get(channel.color)
         if lut is not None:
-            valid = np.isfinite(plane)
-            indices = np.clip(scaled * 255.0 + 0.5, 0.0, 255.0).astype(np.uint8)
-            mapped = lut[indices].astype(np.float32) * np.float32(1.0 / 255.0)
-            mapped *= valid[..., np.newaxis]
-            total += mapped
+            indices = (scaled + np.float32(0.5)).astype(np.uint8)
+            nonfinite = ~np.isfinite(plane) if plane.dtype.kind == "f" else None
+            for c_idx in range(3):
+                mapped_c = lut[:, c_idx].astype(np.float32)[indices]
+                if nonfinite is not None:
+                    mapped_c[nonfinite] = 0.0
+                prev = acc[c_idx]
+                acc[c_idx] = mapped_c if prev is None else prev + mapped_c
         else:
-            rgb = np.asarray(
-                CHANNEL_COLORS.get(channel.color, CHANNEL_COLORS["grey"]), dtype=np.float32
-            ) * np.float32(1.0 / 255.0)
-            total += np.clip(scaled, 0.0, 1.0)[..., np.newaxis] * rgb
-    out = _to_byte(total)
+            rgb = CHANNEL_COLORS.get(channel.color, CHANNEL_COLORS["grey"])
+            for c_idx, weight in enumerate(rgb):
+                if weight:
+                    prev = acc[c_idx]
+                    acc[c_idx] = scaled if prev is None else prev + scaled
+
+    converted: dict[int, np.ndarray] = {}
+    zero: np.ndarray | None = None
+    planes_u8: list[np.ndarray] = []
+    for buf in acc:
+        if buf is None:
+            if zero is None:
+                zero = np.zeros((height, width), dtype=np.uint8)
+            planes_u8.append(zero)
+        else:
+            key = id(buf)
+            byte_plane = converted.get(key)
+            if byte_plane is None:
+                byte_plane = _to_byte(buf)
+                converted[key] = byte_plane
+            planes_u8.append(byte_plane)
+    out = np.stack(planes_u8, axis=-1)
+
     if show_clipping:
         under = np.zeros((height, width), dtype=bool)
         over = np.zeros((height, width), dtype=bool)
@@ -300,20 +321,24 @@ def compose(
     return out
 
 
-def _windowed(plane: np.ndarray, channel: ChannelView) -> np.ndarray:
+def _windowed_255(plane: np.ndarray, channel: ChannelView) -> np.ndarray:
     low, high = channel.window()
-    scaled = (plane.astype(np.float32, copy=False) - np.float32(low)) * np.float32(
-        1.0 / (high - low)
-    )
-    np.nan_to_num(scaled, copy=False, nan=0.0)
-    return scaled
+    inv = np.float32(255.0 / (high - low))
+    offset = np.float32(-low * (255.0 / (high - low)))
+    buf = np.empty(plane.shape, dtype=np.float32)
+    np.multiply(plane, inv, out=buf, casting="unsafe")
+    buf += offset
+    # IEEE-754 `fmax`/`fmin` ignore NaN operands in C SIMD, mapping NaN and <0 to 0
+    # and >255 / +inf to 255 in two in-place vector passes without `nan_to_num`.
+    np.fmax(buf, np.float32(0.0), out=buf)
+    np.fmin(buf, np.float32(255.0), out=buf)
+    return buf
 
 
-def _to_byte(values: np.ndarray) -> np.ndarray:
-    np.clip(values, 0.0, 1.0, out=values)
-    values *= 255.0
-    values += 0.5
-    return np.ascontiguousarray(values, dtype=np.uint8)
+def _to_byte(values_255: np.ndarray) -> np.ndarray:
+    np.fmin(values_255, np.float32(255.0), out=values_255)
+    values_255 += np.float32(0.5)
+    return values_255.astype(np.uint8)
 
 
 def _clamp(value: float) -> float:

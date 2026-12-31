@@ -572,8 +572,10 @@ class ImagingPane(QWidget):
         req_proj = getattr(self._worker, "request_projected", None)
         if callable(req_proj):
             req_proj(index, stack.view, proj, self._view_revision)
-        else:
+        elif self._view_revision:
             self._worker.request(index, stack.view, self._view_revision)
+        else:
+            self._worker.request(index, stack.view)
         self.decode_requested.emit()
 
     def _rerender(self) -> None:

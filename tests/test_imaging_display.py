@@ -88,6 +88,29 @@ def test_two_channels_overlay_additively_in_their_colours():
     assert image[1, 0].tolist() == [255, 0, 255]
     assert image[1, 1].tolist() == [255, 255, 255], "co-localised signal reads as white"
 
+    # Single green channel leaves red/blue zero; overlapping channels saturate cleanly at 255.
+    solo_green = compose(
+        [(np.array([[100]], np.uint16), ChannelView(color="green", auto_low=0.0, auto_high=100.0))]
+    )
+    assert solo_green[0, 0].tolist() == [0, 255, 0]
+    overlap = compose(
+        [
+            (
+                np.array([[50]], np.uint16),
+                ChannelView(color="viridis", auto_low=0.0, auto_high=100.0),
+            ),
+            (
+                np.array([[100]], np.uint16),
+                ChannelView(color="yellow", auto_low=0.0, auto_high=100.0),
+            ),
+            (
+                np.array([[100]], np.uint16),
+                ChannelView(color="green", auto_low=0.0, auto_high=100.0),
+            ),
+        ]
+    )
+    assert overlap[0, 0, 0] == 255 and overlap[0, 0, 1] == 255
+
 
 def test_nan_pixels_show_black_rather_than_poisoning_the_frame():
     plane = np.array([[np.nan, 1.0]], np.float32)

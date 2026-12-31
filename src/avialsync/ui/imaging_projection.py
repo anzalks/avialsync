@@ -21,6 +21,7 @@ from avialsync.core.imaging_display import (
 from avialsync.core.source import ImagingSource
 from avialsync.engine.imaging_reader import ImagingReadWorker
 from avialsync.ui.i18n import tr
+from avialsync.ui.label_stamps import draw_haloed_label
 
 __all__ = [
     "PROJECTION_MAX",
@@ -265,7 +266,16 @@ def draw_all_rois_layer(
             painter.setPen(roi_pen)
             painter.drawRect(rect)
         if show_roi_names and label:
-            painter.drawText(QPointF(sx0 + 1.0, sy0 - 2.0), label)
+            draw_haloed_label(
+                painter,
+                painter.font(),
+                QColor(255, 215, 90),
+                label,
+                sx0 + 1.0,
+                sy0 - 2.0,
+                outline_width=2.5,
+                outline_alpha=180,
+            )
 
 
 def draw_imaging_overlays(
@@ -332,8 +342,17 @@ def draw_imaging_overlays(
             painter.setPen(QPen(QColor(0, 255, 255, 240), 2.0))
             painter.drawRect(box_rect)
         if show_roi_names and roi_label:
-            painter.setPen(QColor(0, 255, 255))
-            painter.drawText(box_rect.adjusted(0, -16, 80, 0).topLeft(), roi_label)
+            hl_top = box_rect.adjusted(0, -4, 80, 0).topLeft()
+            draw_haloed_label(
+                painter,
+                painter.font(),
+                QColor(0, 255, 255),
+                roi_label,
+                hl_top.x(),
+                hl_top.y(),
+                outline_width=2.5,
+                outline_alpha=200,
+            )
 
     _draw_scale_bar_overlay(
         painter, widget_width, widget_height, image_width, scale, zoom, um_per_px
